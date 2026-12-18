@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/CoeusInstitute/hermes-workstation-os/security/advisories/new
+    about: Do not open a public issue for a suspected vulnerability.
+  - name: Hermes Agent documentation
+    url: https://hermes-agent.nousresearch.com/docs
+    about: Questions about Hermes Agent itself belong upstream.

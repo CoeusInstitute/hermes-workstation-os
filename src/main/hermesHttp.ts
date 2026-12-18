@@ -1,0 +1,301 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { statSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { cleanEnv, endpoint } from './attach'
+
+/** Default idle timeout before the on-demand ticket service exits to release its Python interpreter (~67 MB PrivWS). */
+export const TICKET_IDLE_MS = 60_000
+let currentIdleMs = TICKET_IDLE_MS
+
+/** Adjusts the ticket service idle window (e.g. extended to 30 min while Voice Control is armed so Left Alt avoids 6 s cold starts). */
+export function setTicketIdleMs(ms: number): void {
+  const clamped = Math.max(10_000, Math.min(60 * 60_000, Math.round(ms)))
+  if (currentIdleMs === clamped) return
+  currentIdleMs = clamped
+  service?.touchIdle()
+}
+
+const isRegularFile = (filePath: string): boolean => {
+  try { return statSync(filePath).isFile() } catch { return false }
+}
+
+/** Resolves `hermes.exe` directly on PATH on Windows so main spawns it without a `cmd.exe` shell wrapper,
+ *  preserving Windows PATH/PATHEXT precedence (returns `null` for shell fallback if an earlier PATH entry has `hermes.cmd`/`hermes.bat`). */
+export function resolveHermesExe(env: Record<string, string | undefined> = process.env): string | null {
+  if (process.platform !== 'win32') return null
+  const pathKey = Object.keys(env).find(k => k.toLowerCase() === 'path')
+  const pathVal = pathKey ? (env[pathKey] ?? '') : ''
+  for (const raw of pathVal.split(delimiter)) {
+    const dir = raw.trim().replace(/^"|"$/g, '')
+    if (!dir) continue
+    const exePath = join(dir, 'hermes.exe')
+    if (isRegularFile(exePath)) return exePath
+    // Respect earlier PATH entry carrying a batch/cmd shim instead of skipping to a stale .exe later on PATH.
+    if (isRegularFile(join(dir, 'hermes.cmd')) || isRegularFile(join(dir, 'hermes.bat'))) return null
+  }
+  return null
+}
+
+/**
+ * Authenticated loopback HTTP client for the running Hermes gateway.
+ *
+ * Native Hermes Desktop talks to the gateway's local HTTP routes (`/api/config`, `/api/env`, `/api/skills`,
+ * `/api/tools/toolsets`, `/api/mcp/*`, `/api/plugins/*`, `/api/sessions/*`, `/api/audio/transcribe`, ...) using
+ * single-use `native-http` tickets minted by `hermes gateway tickets --serve --json`. Keeping one ticket service in
+ * main gives Workstation the exact same Hermes backend while keeping every ticket strictly inside main (never logged,
+ * never sent to the renderer, loopback `apiOrigin` only).
+ */
+
+/** The text of a ticket-service error: a plain string, or Hermes's `{code, message}` object. */
+const ticketMessage = (e: unknown): string | undefined => typeof e === 'string' ? e : typeof (e as { message?: unknown })?.message === 'string' ? (e as { message: string }).message : undefined
+
+/** One answer line of the ticket service, or null when the line is not one (its hello line, a notice). */
+export function readTicketLine(line: string): { id: number; ticket?: string; error?: string } | null {
+  try {
+    const out = JSON.parse(line)
+    if (typeof out?.id !== 'number') return null
+    return typeof out.ticket === 'string' && out.ok !== false
+      ? { id: out.id, ticket: out.ticket }
+      : { id: out.id, error: ticketMessage(out.error) ?? ticketMessage(out.message) ?? 'no ticket' }
+  } catch { return null }
+}
+
+const loopback = (origin: unknown) => (typeof origin === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin) ? origin : null)
+
+export type TicketPurpose = 'native-http' | 'interactive'
+interface TicketService { child: ChildProcess; ready: Promise<string>; ticket(purpose?: TicketPurpose): Promise<string>; clearIdle(): void; touchIdle(): void }
+let service: TicketService | null = null
+let restarting: Promise<TicketService> | null = null
+
+/** Single-flight restart when concurrent requests hit 401 after a gateway restart. */
+function restartTickets(failed: TicketService): Promise<TicketService> {
+  if (service !== failed) return Promise.resolve(tickets())
+  if (!restarting) {
+    restarting = Promise.resolve().then(() => {
+      if (service === failed) {
+        failed.clearIdle()
+        try { failed.child.stdin?.end() } catch { /* ignore */ }
+        service = null
+      }
+      return tickets()
+    }).finally(() => { restarting = null })
+  }
+  return restarting
+}
+
+/** Starts (or reuses) the gateway ticket service on demand and retires it after `TICKET_IDLE_MS` of inactivity. */
+function tickets(): TicketService {
+  if (service && service.child.exitCode === null && !service.child.killed) return service
+  const env = cleanEnv(process.env)
+  const exe = resolveHermesExe(env)
+  const child = exe
+    ? spawn(exe, ['gateway', 'tickets', '--serve', '--json'], { shell: false, windowsHide: true, env })
+    : spawn('hermes gateway tickets --serve --json', { shell: true, windowsHide: true, env })
+  const waiting = new Map<number, { resolve(ticket: string): void; reject(error: Error): void }>()
+  let next = 0
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null } }
+  const touchIdle = () => {
+    clearIdle()
+    if (waiting.size > 0) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (waiting.size === 0 && service?.child === child) stopTickets()
+    }, currentIdleMs)
+    idleTimer.unref()
+  }
+  let hello: (origin: string) => void = () => {}
+  let failed: (error: Error) => void = () => {}
+  const ready = new Promise<string>((resolve, reject) => { hello = resolve; failed = reject })
+  ready.catch(() => {}) // a service that never starts is reported by the call that waited for it
+  const helloTimer = setTimeout(() => {
+    failed(new Error('the gateway ticket service did not become ready in 25 s'))
+    try { child.kill() } catch { /* ignore */ }
+  }, 25_000)
+  helloTimer.unref()
+  createInterface({ input: child.stdout! }).on('line', line => {
+    const answer = readTicketLine(line)
+    if (!answer) {
+      try {
+        const out = JSON.parse(line)
+        if (out?.type === 'error') { // no gateway to attach to: Hermes says why, then exits without a hello
+          clearTimeout(helloTimer)
+          failed(new Error(ticketMessage(out.error) ?? 'the gateway is not attachable'))
+        }
+        if (out?.type === 'hello') {
+          clearTimeout(helloTimer)
+          const origin = loopback(out.endpoint?.api_origin) ?? endpoint.apiOrigin
+          if (origin) { hello(origin); touchIdle() }
+          else failed(new Error('the gateway named no loopback address'))
+        }
+      } catch { /* a notice, not an answer */ }
+      return
+    }
+    const pending = waiting.get(answer.id)
+    waiting.delete(answer.id)
+    if (answer.ticket) pending?.resolve(answer.ticket)
+    else pending?.reject(new Error(answer.error))
+    touchIdle()
+  })
+  child.stderr?.resume()
+  child.once('error', err => {
+    clearTimeout(helloTimer)
+    clearIdle()
+    const error = err instanceof Error ? err : new Error(String(err))
+    failed(error)
+    for (const pending of waiting.values()) pending.reject(error)
+    waiting.clear()
+    if (service?.child === child) service = null
+  })
+  child.once('exit', () => {
+    clearTimeout(helloTimer)
+    clearIdle()
+    failed(new Error('the ticket service of the gateway ended'))
+    for (const pending of waiting.values()) pending.reject(new Error('the ticket service of the gateway ended'))
+    waiting.clear()
+    if (service?.child === child) service = null
+  })
+  child.stdin?.on('error', () => {}) // EPIPE after the service ended: the write callback below and the exit handler reject the ticket
+  const ticket = async (purpose: TicketPurpose = 'native-http') => {
+    await ready
+    clearIdle()
+    const id = ++next
+    return new Promise<string>((resolve, reject) => {
+      const stdin = child.stdin
+      if (!stdin?.writable) return reject(new Error('the ticket service of the gateway ended'))
+      const timer = setTimeout(() => { if (waiting.delete(id)) { touchIdle(); reject(new Error('the gateway gave no ticket')) } }, 15_000)
+      waiting.set(id, { resolve: t => { clearTimeout(timer); resolve(t) }, reject: e => { clearTimeout(timer); reject(e) } })
+      stdin.write(`${JSON.stringify({ id, purpose })}\n`, err => {
+        if (err && waiting.delete(id)) { clearTimeout(timer); touchIdle(); reject(err) }
+      })
+    })
+  }
+  service = { child, ready, ticket, clearIdle, touchIdle }
+  return service
+}
+
+export function warmTickets(): void {
+  void tickets().ready.catch(() => {})
+}
+
+export function stopTickets(): void {
+  if (service) {
+    service.clearIdle()
+    try { service.child.stdin?.end() } catch { /* ignore */ }
+    service = null
+  }
+}
+
+export interface HermesHttpOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  body?: unknown
+  timeoutMs?: number
+}
+
+export function safeApiPath(path: string): string {
+  if (typeof path !== 'string' || !path.startsWith('/api/') || path.includes('\\') || path.includes('\0')) throw new Error(`invalid Hermes API path: ${String(path)}`)
+  const pathname = path.split(/[?#]/, 1)[0]
+  // Decode percent-escapes before checking traversal so `%2e%2e` can never walk out of `/api/` or `/api/plugins/<id>/` (A7).
+  let decoded = pathname
+  try { decoded = decodeURIComponent(pathname) } catch { throw new Error(`malformed percent-encoding in ${path}`) }
+  // An Obsidian note id is a Windows relative path (`folder\note.md`), so only that route may carry an encoded backslash.
+  const note = pathname.startsWith('/api/plugins/obsidian-memory/notes/')
+  if ((!note && decoded.includes('\\')) || decoded.includes('\0') || decoded.split(/[\\/]/).includes('..')) {
+    throw new Error(`illegal path traversal in ${path}`)
+  }
+  // Starlette decodes the path before routing, so the guard looks at the decoded, slash-collapsed one.
+  const normalized = new URL(decoded.replace(/\/{2,}/g, '/'), 'http://127.0.0.1').pathname.toLowerCase()
+  if (!normalized.startsWith('/api/') || normalized.startsWith('/api/env/reveal')) {
+    throw new Error(`disallowed Hermes API path: ${path}`)
+  }
+  return path
+}
+
+async function rawFetch(path: string, opts: HermesHttpOptions = {}): Promise<Response> {
+  const safe = safeApiPath(path)
+  const method = opts.method ?? 'GET'
+  const timeoutMs = opts.timeoutMs ?? 20_000
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    const origin = await current.ready
+    let answer: Response
+    let sent = false
+    try {
+      const ticket = await current.ticket()
+      const headers: Record<string, string> = { 'X-Hermes-Gateway-Ticket': ticket }
+      let body: string | undefined
+      if (opts.body !== undefined) {
+        headers['Content-Type'] = 'application/json'
+        body = JSON.stringify(opts.body)
+      }
+      sent = true
+      answer = await fetch(`${origin}${safe}`, {
+        method,
+        signal: AbortSignal.timeout(timeoutMs),
+        headers,
+        ...(body !== undefined ? { body } : {})
+      })
+    } catch (error) {
+      // A ticket service that ended, or a refused connection (the gateway may be back on another port): restart it once.
+      // A timed-out request means Hermes is slow, not that the ticket service is dead: never kick healthy in-flight requests or double-wait.
+      const timedOut = (error as { name?: string })?.name === 'TimeoutError'
+      const refused = ((error as { cause?: { code?: string } })?.cause?.code) === 'ECONNREFUSED'
+      if (attempt === 0 && !timedOut && (!sent || refused || method === 'GET')) { await restartTickets(current); continue }
+      throw error
+    }
+    // A gateway that restarted refuses tickets minted for the previous instance: restart the service once (single-flight).
+    if (answer.status === 401 && attempt === 0) {
+      await restartTickets(current)
+      continue
+    }
+    return answer
+  }
+}
+
+function sanitizeDetail(text: string): string {
+  return text
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+    .replace(/\b(sk-(?:or-v1-|ant-|proj-)?|ghp_|gho_|sbp_|xox[baprs]-)[A-Za-z0-9_-]{8,}/g, '$1[REDACTED]')
+}
+
+function parseErrorDetail(status: number, text: string): string {
+  try {
+    const parsed = JSON.parse(text)
+    if (typeof parsed?.detail === 'string') return sanitizeDetail(parsed.detail)
+    if (typeof parsed?.error?.message === 'string') return sanitizeDetail(parsed.error.message)
+    if (typeof parsed?.error === 'string') return sanitizeDetail(parsed.error)
+    if (typeof parsed?.message === 'string') return sanitizeDetail(parsed.message)
+  } catch { /* plain text */ }
+  return sanitizeDetail(text.slice(0, 240)) || `HTTP ${status}`
+}
+
+export async function hermesFetchJson<T = unknown>(path: string, opts: HermesHttpOptions = {}): Promise<T> {
+  const res = await rawFetch(path, opts)
+  const text = await res.text()
+  if (!res.ok) throw new Error(`${res.status}: ${parseErrorDetail(res.status, text)}`)
+  if (!text.trim()) return {} as T
+  return JSON.parse(text) as T
+}
+
+const AUDIO_WS_PATHS = new Set(['/api/audio/speak-stream', '/api/audio/transcribe-stream'])
+
+/** Mints a single-use `interactive` ticket and loopback WS target for main-process audio streaming; tickets stay in main. */
+export async function mintAudioStreamDial(path: '/api/audio/speak-stream' | '/api/audio/transcribe-stream'): Promise<{ url: string; protocols: string[] }> {
+  const safe = safeApiPath(path)
+  if (!AUDIO_WS_PATHS.has(safe)) throw new Error(`disallowed audio stream path: ${path}`)
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    try {
+      const origin = await current.ready
+      const token = await current.ticket('interactive')
+      return {
+        url: `${origin.replace(/^http/, 'ws')}${safe}`,
+        protocols: ['hermes-gateway-v1', `hermes-gateway-ticket.${token}`]
+      }
+    } catch (error) {
+      if (attempt === 0) { await restartTickets(current); continue }
+      throw error
+    }
+  }
+}

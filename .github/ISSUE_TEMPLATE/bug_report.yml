@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Hermes Workstation OS does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste logs, transcripts, cookies, keys, emails, account names or screenshots of private data.**
+        Describe the problem in your own words and reproduce it with harmless input.
+        Security problems: use the private channel in SECURITY.md instead of this form.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce with harmless input
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Workstation commit (git rev-parse HEAD)
+    validations:
+      required: true
+  - type: input
+    id: hermes
+    attributes:
+      label: Hermes version (hermes --version, first line only)
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - Packaged app
+        - Development copy
+        - Installer (scripts/setup.ps1)
+        - canvas CLI
+        - Bundled skill or optional plugin
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor summary (finding counts and categories only, no paths)
+      description: Run `node scripts/doctor.mjs` and summarize. Do not paste the JSON.

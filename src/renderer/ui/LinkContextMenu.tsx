@@ -1,0 +1,145 @@
+import { Copy, Download, ExternalLink, Files, FileText, FolderOpen, Globe } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { asWindowsPath, isFilePath, isRunnable } from '../../shared/canvasFiles'
+import { fileUrlPath, openFile, openWeb } from '../viewport/useTabs'
+import { ipcMessage } from './ipcMessage'
+import { menuKeys } from './Menu'
+
+export type LinkMenuTarget = { kind: 'file'; path: string } | { kind: 'url'; url: string }
+
+const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/
+const GIT_BASH_DRIVE = /^\/[A-Za-z]\//
+
+/** Resolves an anchor `href` or path string into a safe local file target or http(s) URL target, rejecting scripts/UNC/data URIs. */
+export function resolveLinkTarget(raw: string | null | undefined): LinkMenuTarget | null {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return null
+  if (/^https?:\/\//i.test(trimmed)) return { kind: 'url', url: trimmed }
+  const fromFile = fileUrlPath(trimmed)
+  if (fromFile) {
+    if (/^[\\/]{2}/.test(fromFile)) return null // reject UNC shares
+    return { kind: 'file', path: asWindowsPath(fromFile) }
+  }
+  if (WINDOWS_DRIVE.test(trimmed) || (GIT_BASH_DRIVE.test(trimmed) && isFilePath(trimmed))) {
+    return { kind: 'file', path: asWindowsPath(trimmed) }
+  }
+  return null
+}
+
+/** Safe URL transform for react-markdown: preserves http(s), mailto, file:/// and local Windows drive paths while blocking dangerous schemes. */
+export function safeMarkdownUrl(raw: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return ''
+  if (/^(?:https?|mailto|ircs?|xmpp):/i.test(trimmed)) return trimmed
+  if (/^file:\/\/\//i.test(trimmed)) return trimmed
+  if (WINDOWS_DRIVE.test(trimmed)) return trimmed
+  // Relative or hash links (no scheme colon before slash/query/hash)
+  const colon = trimmed.indexOf(':')
+  if (colon < 0) return trimmed
+  const slash = trimmed.search(/[/?#]/)
+  if (slash >= 0 && slash < colon) return trimmed
+  return ''
+}
+
+const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
+
+/** Glass right-click context menu for agent-created files and links: Reveal in File Explorer, Copy location, Open in canvas, Open externally. */
+export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTarget; x: number; y: number; onClose(): void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close.current() }
+    const onGone = () => close.current()
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('resize', onGone)
+    window.addEventListener('blur', onGone)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('resize', onGone)
+      window.removeEventListener('blur', onGone)
+    }
+  }, [])
+
+  const isFile = target.kind === 'file'
+  const canOpenExternal = isFile && !isRunnable(target.path)
+  const locationText = isFile ? target.path : target.url
+  const selectedText = typeof window !== 'undefined' ? (window.getSelection?.()?.toString() ?? '') : ''
+  const hasSelection = selectedText.trim().length > 0
+  const rowCount = (isFile ? (canOpenExternal ? 6 : 5) : 3) + (hasSelection ? 1 : 0)
+  const width = 216
+  const height = rowCount * 32 + (hasSelection ? 26 : 17)
+  const left = Math.max(8, Math.min(x, window.innerWidth - width - 8))
+  const top = Math.max(8, Math.min(y, window.innerHeight - height - 8))
+
+  const copyLocation = () => {
+    onClose()
+    void window.shell.copy(locationText).then(ok => { if (ok) toast('Location copied') })
+  }
+  const copySelected = () => {
+    onClose()
+    void window.shell.copy(selectedText).then(ok => { if (ok) toast('Copied to clipboard') })
+  }
+
+  return createPortal(
+    <div ref={box} role="menu" aria-label={isFile ? 'File actions' : 'Link actions'} data-link-menu className="menu-panel no-drag fixed z-[110]" style={{ left, top, width }}
+      onMouseDown={e => e.preventDefault()} onKeyDown={e => menuKeys(e, onClose)}>
+      {hasSelection ? (
+        <>
+          <button type="button" role="menuitem" className="menu-item" title="Copy the highlighted text to the clipboard" onClick={copySelected}>
+            <Copy size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Copy selected text</span><span className="num text-xs text-tx3">Ctrl+C</span>
+          </button>
+          <div className="divider my-1" />
+        </>
+      ) : null}
+      {isFile ? (
+        <>
+          <button type="button" role="menuitem" className="menu-item" title="Show this file in Windows File Explorer"
+            onClick={() => { onClose(); void window.files.reveal(target.path).catch(err => toast(`Could not open in File Explorer: ${ipcMessage(err)}`)) }}>
+            <FolderOpen size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in File Explorer</span>
+          </button>
+          <button type="button" role="menuitem" className="menu-item" title="Copy this file's full path to the clipboard" onClick={copyLocation}>
+            <Copy size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Copy location</span>
+          </button>
+          <button type="button" role="menuitem" className="menu-item" title="Copy this file to the clipboard so you can paste it into Explorer, email, or chat"
+            onClick={() => { onClose(); void window.files.copyFile(target.path).then(ok => { if (ok) toast('File copied to clipboard') }).catch(err => toast(`Could not copy file: ${ipcMessage(err)}`)) }}>
+            <Files size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Copy file</span>
+          </button>
+          <button type="button" role="menuitem" className="menu-item" title="Save a copy of this file to another folder"
+            onClick={() => { onClose(); void window.files.saveCopy(target.path).then(saved => { if (saved) toast('Saved copy') }).catch(err => toast(`Could not save copy: ${ipcMessage(err)}`)) }}>
+            <Download size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Save a copy…</span>
+          </button>
+          <div className="divider my-1" />
+          <button type="button" role="menuitem" className="menu-item" title="Open this file in a canvas tab" onClick={() => { onClose(); openFile(target.path) }}>
+            <FileText size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in canvas</span>
+          </button>
+          {canOpenExternal ? (
+            <button type="button" role="menuitem" className="menu-item" title="Open this file in the app Windows uses for it"
+              onClick={() => { onClose(); void window.files.openExternal(target.path).catch(err => toast(`Could not open file: ${ipcMessage(err)}`)) }}>
+              <ExternalLink size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in default app</span>
+            </button>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <button type="button" role="menuitem" className="menu-item" title="Open this link in a browser tab in the canvas" onClick={() => { onClose(); openWeb(target.url) }}>
+            <Globe size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in canvas</span>
+          </button>
+          <button type="button" role="menuitem" className="menu-item" title="Open this link in your default browser" onClick={() => { onClose(); void window.shell.openUrl(target.url) }}>
+            <ExternalLink size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in browser</span>
+          </button>
+          <div className="divider my-1" />
+          <button type="button" role="menuitem" className="menu-item" title="Copy this link's address to the clipboard" onClick={copyLocation}>
+            <Copy size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Copy location</span>
+          </button>
+        </>
+      )}
+    </div>,
+    document.body
+  )
+}

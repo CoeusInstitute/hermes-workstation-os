@@ -1,0 +1,25 @@
+# Workstation lessons: release (part 2 of 2)
+
+Load only for a matching change. Repo source and current contracts outrank historical examples. Parts: `lessons-release.md`, `lessons-release-2.md`.
+
+## Pitfalls
+
+- **Run the skill budget gate (`python -B skills/workstation-canvas/scripts/check-knowledge.py --self-test`: hub at most 6,000 bytes, each reference at most 14,000).** Why: the OS install guide requires that check, so oversize references fail installer verification. Fix: split at lesson or section boundaries, keep the existing file name as part 1 so old pointers still land, move hub detail into a reference, and name every part in the hub table.
+
+- **Scan the export's working tree as well as its tracked files, and run Python checks with `-B`.** Why: loading a module for a self-check writes `__pycache__/*.pyc` holding absolute local paths beside the source. Fix: set `sys.dont_write_bytecode = True` in self-check scripts, delete `__pycache__`, and scan the full working tree before publishing.
+
+- **Stub `ResizeObserver` per test for a component that waits for a width.** Why: `tests/setup.ts` gives jsdom an observer that never reports, so such a component never draws and the test times out with no error. Fix: `vi.stubGlobal('ResizeObserver', class { ... })` whose `observe(el)` defines `clientWidth` and calls back, and `vi.unstubAllGlobals()` in `afterEach`.
+
+- **Restore a mock's implementation in `afterEach`, never on the last line of the test that changed it.** Why: when that test fails early the changed implementation stays in place and the next test fails for a reason that is not its own. Fix: `mockReset()` then the default `mockImplementation` in `afterEach`.
+
+- **Keep one unmocked test for a library the feature's tests stand in for, and mutate the fix to prove the tests can fail.** Why: with a rendering engine fully mocked, a suite can pass whatever the engine returns. Fix: add a node-environment test of the real calls the code relies on (root markup, hostile input, refusal of bad input).
+
+- **Keep `koffi` in `dependencies` and unpack both `node_modules/koffi/**` and `node_modules/@koromix/**` in `asarUnpack`; omit `eslint-disable` comments for rules not configured in the repo.** Why: `koffi` loads its prebuilt N-API binary from the optional `@koromix/koffi-win32-x64` package, so the app builds fine with `npmRebuild: false` but fails in the packaged build when that folder stays inside the asar archive; this repo's ESLint config does not define `@typescript-eslint/no-require-imports`, so a disable comment for it fails `npm run lint`. Fix: add `koffi` to `dependencies`, exclude non-Windows `@koromix/koffi-*` packages from `build.files`, add `node_modules/koffi/**` and `node_modules/@koromix/**` to `build.asarUnpack`, and drop unsupported disable comments.
+
+- **Gate a new always-on renderer orchestrator on its bridge's presence in its prefs reader, and keep heavy sibling stores such as `useSettings` out of it.** Why: making a store default to `'on'` in a component shared with existing tests takes over `Composer` Left Alt handling while jsdom has no `window.voiceControl` bridge, and importing `useSettings` or `useChat` chains triggers deferred `window.shell.sessionFigures is not a function` errors in unrelated suites. Fix: default to the active mode only when the bridge exists (otherwise `'off'`), inject or query settings through the bridge lazily, and preserve cooldown guards (e.g. `lastLeaseAt > 0`).
+
+- **Evaluate compound voice commands by resolving each clause against pure-reflex matchers rather than rejecting the whole phrase for harness keywords.** Why: a phrase such as "switch to Supabase and scroll down" contains a connected-system name matched by a harness-cue regex even though both halves are exact local reflexes. Fix: split on `and`/`then`, require both halves to resolve cleanly inside direct-reflex matchers, and only send mixed reflex-plus-question or reasoning phrases to Hermes.
+
+- **Wrap every `mkdtempSync` in Vitest tests inside `try ... finally { rmSync(dir, { recursive: true, force: true }) }` (or `afterAll`).** Why: uncleaned `mkdtempSync` dirs accumulate hundreds of orphan folders in `%LOCALAPPDATA%\Temp` across repeated `npm run verify` runs. Fix: clean every temp dir in `finally` or `afterAll`.
+
+- **Keep `HTMLMediaElement.prototype.play` rejecting (not resolving) in `tests/setup.ts`, avoid hyphenated `text-<word>` phrases in `src/renderer/` comments, and run `npm run release` after any final commit checked by `doctor.mjs`.** Why: resolving `play()` in jsdom leaves `speech.ts` waiting forever for `'ended'`; `tests/audit48-F.test.ts` scans entire renderer source files including comments for `text-<word>` Tailwind utilities (tripping on `"text-only"`); and `doctor.mjs` checks packaged `app.asar` mtime against `HEAD`, flagging even a test-only follow-up commit as stale. Fix: reject `play()` quietly alongside no-op `pause()` and `getContext() => null` in `tests/setup.ts`, write `"plain text"` instead of `"text-only"` in renderer comments, and run `npm run release` as the final step after the last commit on `main`.

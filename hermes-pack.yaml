@@ -1,0 +1,22 @@
+name: hermes-workstation-os
+description: Pinned Hermes Agent plugins behind the built-in Canvas tabs and Browser Workflow Recording of Hermes Workstation OS.
+version: 1.0.0
+plugins:
+  - name: workflow-record
+    repo: NousResearch/hermes-labs-plugins
+    ref: f9fd3a3f3990369e7a8b01eccc7fd2eba9f10bc7
+    subdir: workflow-record
+  - name: hermes-memory-ui
+    repo: xraysight/hermes-memory-ui
+    ref: 2c16049e5326cbf8ee27ef0e243985df75681f59
+  - name: hermes-memory-wiki
+    repo: NousResearch/hermes-official-plugins
+    ref: a2cd37a61a887b9f82125be046bb7e096e349610
+    subdir: memory-wiki
+  - name: hermes-security
+    repo: NousResearch/hermes-official-plugins
+    ref: f814c83d070944b376f16b20379867d64cef3d4b
+    subdir: hermes-security
+  - name: obsidian-memory
+    repo: kyssta-exe/hermes-obsidian-memory
+    ref: 11239984e82caa6dbf02106ce315e3019368b5fc

@@ -1,0 +1,46 @@
+# Dependencies and build outputs
+node_modules/
+out/
+dist/
+release/
+release-next/
+
+# Logs, caches, and runtime state
+*.log
+npm-debug.log*
+.cache/
+.vite/
+.vitest/
+coverage/
+*.tsbuildinfo
+
+# Secrets and local environment overrides
+.env
+.env.*
+!.env.example
+tabs-bridge.json
+logins.json
+*.pem
+*.key
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.tmp
+*.db
+*.db-*
+*.sqlite*
+*.asar
+*.bundle
+*.pyc
+__pycache__/
+auth.json
+config.yaml
+*.jsonl
+!fixtures/turn-basic.jsonl
+!fixtures/turn-tools.jsonl
+!fixtures/turn-clarify.jsonl

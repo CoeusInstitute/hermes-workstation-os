@@ -1,0 +1,469 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--tx);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border: 3px solid transparent; border-radius: 6px; background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* In the base layer so a control that draws its own focus ring (a field, a utility) can replace this one instead of stacking on it. */
+@layer base {
+  :focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; }
+  /* F1: prevent orphan 1-3 word wraps on body copy/lists and balance multi-line headings. */
+  p, li, dd { text-wrap: pretty; }
+  h1, h2, h3, h4 { text-wrap: balance; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+::selection { background: var(--acs); }
+input[type='checkbox'] { accent-color: var(--ac); }
+
+/* The angle of the alert ring: registered, so it can be animated. */
+@property --ring-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes fade-top { to { --fade-top: 28px; } }
+@keyframes hw-ring { to { --ring-turn: 360deg; } }
+
+@layer components {
+  /* Uppercase mono label: section heads, tab names, metric names. */
+  .label { font-family: var(--font-mono); font-size: 12px; line-height: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx3); }
+  /* Left session panel typography (tuned for widescreen readability): 1 pt smaller, brighter section heads, slightly darker secondary text. */
+  .sb-label { font-family: var(--font-mono); font-size: 11px; line-height: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx2); }
+  .sb-meta { font-size: 11px; line-height: 15px; color: var(--sb-meta); }
+  .row:hover .sb-meta, .row[aria-current='true'] .sb-meta { color: var(--tx3); }
+  /* Session status dots: always blue while working (both Warm and Cool), pulsing smoothly with a soft GPU-composited halo (no animated box-shadow = 0 style recalcs/sec). */
+  @keyframes hw-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+  @keyframes hw-dot-halo { 0% { opacity: 0.55; transform: scale(1); } 100% { opacity: 0; transform: scale(2.1); } }
+  .session-dot-working { background: var(--g-new); --dot-glow: var(--g-new); }
+  .session-dot-alert { --dot-glow: var(--rk); }
+  .session-dot-pulse { position: relative; will-change: opacity; animation: hw-dot-pulse 1.8s ease-in-out infinite; }
+  .session-dot-pulse::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--dot-glow, var(--g-new)); pointer-events: none; will-change: transform, opacity; animation: hw-dot-halo 1.8s ease-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .session-dot-pulse, .session-dot-pulse::after { animation: none; } .session-dot-pulse::after { display: none; } }
+  /* Docked frame parts sit one step below the page and cast an edge shadow instead of drawing a border. */
+  .dock { background: var(--sb); }
+  .card { background: var(--sf); border-radius: var(--r-card); box-shadow: var(--shc); }
+  .divider { height: 1px; background: var(--ln-soft); }
+  /* One-line list row: sessions, cron jobs, nav. */
+  .row { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: var(--r-control); color: var(--tx2); cursor: default; transition: background var(--dur-xs) var(--ease); }
+  /* Pointing at a row is a lighter mark than having it open: hover is a faint plate, the open row a solid step. */
+  .row:hover { background: var(--plate); color: var(--tx); }
+  .row[aria-current='true'] { background: var(--sf2); color: var(--tx); }
+  /* Session rows keep 4 px between them, so a hovered row never touches the open one beside it. */
+  .row[data-session] + .row[data-session] { margin-top: 4px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: var(--r-control); background: var(--sf2); color: var(--tx); box-shadow: inset 0 0 0 1px var(--ln-soft); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
+  .btn:hover:not(:disabled) { background: var(--pop); box-shadow: inset 0 0 0 1px var(--ln); }
+  .btn:disabled { color: var(--n1); background: var(--sf3); box-shadow: inset 0 0 0 1px var(--ln-soft); cursor: default; }
+  .btn-quiet { background: transparent; color: var(--tx2); box-shadow: none; }
+  .btn-quiet:hover:not(:disabled) { background: var(--sf3); color: var(--tx); box-shadow: none; }
+  .btn-quiet:disabled { background: transparent; color: var(--n1); box-shadow: none; }
+  .btn-secondary { background: var(--sf2); color: var(--tx); box-shadow: inset 0 0 0 1px var(--ln2); }
+  .btn-secondary:hover:not(:disabled) { background: var(--sf3); color: var(--tx); box-shadow: inset 0 0 0 1px var(--lnh); }
+  .btn-secondary:disabled { background: var(--sf); color: var(--n1); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .btn-primary { background: var(--ac); color: var(--aci); box-shadow: inset 0 1px 0 var(--glass-hi); }
+  .btn-primary:hover:not(:disabled) { background: var(--act); box-shadow: inset 0 1px 0 var(--glass-hi); }
+  .btn-primary:disabled { background: color-mix(in oklab, var(--ac) 34%, var(--sf2)); color: var(--tx3); box-shadow: none; }
+  .btn-danger { background: color-mix(in oklab, var(--rk) 16%, var(--sf)); color: color-mix(in oklab, var(--rk) 78%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 56%, transparent); }
+  .btn-danger:hover:not(:disabled) { background: var(--rk); color: var(--aci); box-shadow: inset 0 0 0 1px var(--rk); }
+  .btn-danger:disabled { background: color-mix(in oklab, var(--rk) 10%, var(--sf2)); color: color-mix(in oklab, var(--rk) 55%, var(--tx3)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 26%, transparent); }
+  .input { width: 100%; padding: 8px 10px; border-radius: var(--r-control); background: var(--well); color: var(--tx); box-shadow: inset 0 0 0 1px var(--ln-soft); resize: none; }
+  .input::placeholder { color: var(--n1); }
+  .input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
+  /* A search field is a wrapper around an input with no outline of its own: the ring goes on the wrapper. */
+  .input:has(input:not([type=checkbox]):not([type=radio]):focus-visible), label.row:has(input:not([type=checkbox]):not([type=radio]):focus-visible) { box-shadow: inset 0 0 0 1px var(--lnh); }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  /* A key to press, in hints: a small plate in the mono face, one step up from what it sits on. */
+  .kbd { display: inline-flex; align-items: center; height: 18px; min-width: 18px; justify-content: center; padding: 0 5px; border-radius: var(--r-chip); background: var(--plate2); color: var(--tx2); font-family: var(--font-mono); font-size: 12px; line-height: 16px; }
+  /* Tab in a tab row: mono label that brightens when selected, with a quiet accent underline. */
+  .tab { height: 100%; display: inline-flex; align-items: center; font-family: var(--font-sans); font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--tx2); padding: 0 10px; border-radius: 0; background: var(--bg2); border-right: 1px solid var(--ln); border-bottom: 2px solid transparent; }
+  .tab:hover { color: var(--tx); background: var(--bg3); }
+  .tab[aria-selected='true'] { color: var(--tx); font-weight: 500; background: var(--bg); border-bottom-color: var(--ac); }
+  /* Canvas tab bar: floating 28px rounded tabs centered inside the 36px strip (4px top/bottom air), bare favicons, symmetric inset separators. */
+  .canvas-tab {
+    position: relative; height: 28px; display: inline-flex; align-items: center;
+    font-family: var(--font-sans); font-size: 13px; line-height: 1; letter-spacing: 0; text-transform: none;
+    color: var(--tx2); padding: 0 6px 0 9px; border-radius: 6px; background: transparent; border: none;
+    transition: background-color var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease);
+  }
+  .canvas-tab + .canvas-tab::before {
+    content: ''; position: absolute; left: -3px; top: 50%; transform: translateY(-50%);
+    width: 1px; height: 14px; background: var(--ln-soft); pointer-events: none; transition: opacity var(--dur-xs) var(--ease);
+  }
+  .canvas-tab:hover { color: var(--tx); background: var(--bg3); }
+  .canvas-tab:hover::before, .canvas-tab:hover + .canvas-tab::before,
+  .canvas-tab[aria-selected='true']::before, .canvas-tab[aria-selected='true'] + .canvas-tab::before { opacity: 0; }
+  .canvas-tab[aria-selected='true'] {
+    color: var(--tx); font-weight: 500; background: var(--sf2);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, var(--ln)), var(--sh1);
+  }
+  html:not([data-mode='light']) .tab-icon-dark-invert { filter: invert(1) brightness(1.35) contrast(1.25); }
+  html[data-mode='light'] .tab-icon-light-invert { filter: invert(1) contrast(1.2); }
+  /* The graph tab starts the strip: no edge on its left, in either state. */
+  .tab:first-child { border-left: none; }
+  /* Conversation tabs (above the transcript): one that is not open is a step dimmer than other tabs, so the open one stands out. */
+  .tab[data-session-tab]:not([aria-selected='true']):not(:hover) { color: color-mix(in oklab, var(--tx3) 88%, var(--bg2)); }
+  /* A conversation tab whose session is at work wears a thin ring that turns: faint all the way round, so it reads as a
+     border at any moment, with a bright arc travelling round it. In the accent while Hermes works, in the alert red when
+     it waits for the user. The dot alone was too quiet to find the running tabs . */
+  .tab[data-mark], .tab:has(> [data-tab-mark]) { position: relative; }
+  .tab[data-mark]::after, .tab:has(> [data-tab-mark])::after {
+    --ring: var(--ac);
+    content: ''; position: absolute; inset: 0; padding: 1px; pointer-events: none;
+    background: conic-gradient(from var(--ring-turn), color-mix(in oklab, var(--ring) 40%, transparent) 0 50%, var(--ring) 78%, color-mix(in oklab, var(--ring) 68%, var(--tx)) 93%, color-mix(in oklab, var(--ring) 40%, transparent));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: hw-ring 2.8s linear infinite;
+  }
+  .tab[data-mark='alert']::after, .tab:has(> [data-tab-mark='alert'])::after { --ring: var(--rk); }
+  @media (prefers-reduced-motion: reduce) { .tab[data-mark]::after, .tab:has(> [data-tab-mark])::after { animation: none; } }
+
+  /* The window has no title bar: header rows drag the window, controls inside them opt out. */
+  .drag-region { -webkit-app-region: drag; }
+  /* The right column collapsed: the window's three buttons (28 px each) lie over the canvas's top-right corner, so its tab
+     strip ends before them and its last tab and "All open tabs" menu stay in reach. */
+  [data-right-collapsed] main[aria-label='Canvas'] .drag-region[role='tablist'] { padding-right: 84px; }
+  .no-drag, .drag-region button, .drag-region input, .drag-region [role='tab'] { -webkit-app-region: no-drag; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-control); color: var(--tx3); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .icon-btn:hover { background: var(--sf3); color: var(--tx); }
+  .icon-btn[aria-pressed='true'] { background: var(--sf2); color: var(--tx); }
+  .icon-btn-close:hover { background: var(--rks); color: var(--rk); }
+  /* Dropdown trigger in the composer row: three of these sit side by side. */
+  .menu-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--r-card); color: var(--tx2); font-size: 13px; background: var(--sb); box-shadow: inset 0 0 0 1px var(--ln-soft); white-space: nowrap; }
+  .menu-btn:hover { background: var(--sf3); color: var(--tx); }
+  .menu-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
+  .menu-btn:disabled { color: var(--tx3); background: var(--sunk); cursor: default; }
+  .menu-btn:disabled:hover { background: var(--sunk); color: var(--tx3); }
+  /* Voice split button (On/Off toggle + dropdown caret): same 32 px pill geometry as .menu-btn. When voice mode is toggled on
+     (or errors), its original 1 px hairline becomes a single subtle animated border — blue for ready, green for working, red on error. */
+  .voice-split { position: relative; display: inline-flex; align-items: stretch; height: 32px; border-radius: var(--r-card); background: var(--sb); box-shadow: inset 0 0 0 1px var(--ln-soft); white-space: nowrap; }
+  .voice-split:has(:focus-visible) { box-shadow: inset 0 0 0 1px var(--lnh); }
+  .voice-split-main { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px 0 10px; border-radius: var(--r-card) 0 0 var(--r-card); color: var(--tx2); font-size: 13px; }
+  .voice-split-main:hover:not(:disabled) { background: var(--sf3); color: var(--tx); }
+  .voice-split-main:disabled { color: var(--tx3); cursor: default; }
+  .voice-split-main:focus-visible, .voice-split-caret:focus-visible { outline: none; background: var(--sf3); }
+  .voice-split-sep { width: 1px; margin: 6px 0; background: var(--ln-soft); pointer-events: none; }
+  .voice-split-caret { display: inline-flex; align-items: center; justify-content: center; height: 100%; width: 24px; border-radius: 0 var(--r-card) var(--r-card) 0; color: var(--tx3); }
+  .voice-split-caret:hover { background: var(--sf3); color: var(--tx); }
+  .voice-split[data-voice-state] { box-shadow: none; }
+  .voice-split[data-voice-state]:has(:focus-visible) { box-shadow: none; }
+  .voice-split[data-voice-state]::after {
+    --ring: var(--g-new);
+    content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: conic-gradient(from var(--ring-turn), color-mix(in oklab, var(--ring) 34%, transparent) 0 54%, var(--ring) 78%, color-mix(in oklab, var(--ring) 68%, var(--tx)) 92%, color-mix(in oklab, var(--ring) 34%, transparent));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: hw-ring 3.2s linear infinite;
+  }
+  .voice-split[data-voice-state]:has(:focus-visible)::after {
+    background: conic-gradient(from var(--ring-turn), color-mix(in oklab, var(--ring) 58%, transparent) 0 50%, var(--ring) 76%, color-mix(in oklab, var(--ring) 75%, var(--tx)) 92%, color-mix(in oklab, var(--ring) 58%, transparent));
+  }
+  .voice-split[data-voice-state='working']::after { --ring: var(--ps); animation-duration: 2.2s; }
+  .voice-split[data-voice-state='error']::after { --ring: var(--rk); animation-duration: 2.6s; }
+  @media (prefers-reduced-motion: reduce) { .voice-split[data-voice-state]::after { animation: none; } }
+  /* What floats is glass (tokens.css): a modal over its scrim, and the nearly solid pane of a menu or popover. The hairline
+     edge and the top highlight give the pane its thickness; the blur keeps what is behind from competing with the text. */
+  .glass { background: radial-gradient(120% 100% at 0% 0%, var(--glass-sheen), transparent 58%), radial-gradient(90% 90% at 100% 100%, var(--glass-glow), transparent 62%), var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(var(--glass-dim)); backdrop-filter: blur(18px) saturate(1.8) brightness(var(--glass-dim)); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi), var(--sh3); }
+  .glass-menu, .menu-panel, .tip-body { background: radial-gradient(140% 120% at 0% 0%, var(--glass-sheen-menu), transparent 60%), var(--glass-menu); -webkit-backdrop-filter: blur(18px) saturate(1.4) brightness(var(--glass-menu-dim)); backdrop-filter: blur(18px) saturate(1.4) brightness(var(--glass-menu-dim)); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi), var(--sh2); }
+  .scrim { background: var(--ov); }
+  /* The window's one tooltip (ui/Tooltips.tsx): glass like a menu, above every other float, never in the pointer's way.
+     One row for a short text, an even break for a longer one, the keys as caps after the words. */
+  .tip-pop { position: fixed; z-index: 130; pointer-events: none; width: max-content; max-width: min(384px, calc(100vw - 16px)); padding: 6px 9px; border-radius: var(--r-control); font-size: 12px; line-height: 17px; color: var(--tx); opacity: 0; transition: opacity 120ms ease-out; }
+  .tip-pop[data-shown='true'] { opacity: 1; }
+  .tip-lead { font-weight: 500; text-wrap: balance; }
+  .tip-lead .tip-off { display: inline-block; margin-right: 5px; vertical-align: -1.5px; color: var(--tx3); }
+  /* A card's whole description can run to 900 characters: wider, and cut after ten rows (the card's own detail holds the rest). */
+  .tip-pop[data-long='true'] { max-width: min(460px, calc(100vw - 16px)); }
+  .tip-rest { margin-top: 2px; color: var(--tx2); text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; }
+  .tip-rest:first-child { margin-top: 0; }
+  /* The caps sit in the text's own row: the negative margins keep a row with keys the height of one without (29 px). */
+  .tip-keys { display: inline-flex; gap: 3px; margin: -2px 0 -2px 8px; vertical-align: middle; }
+  .tip-keys .kbd { height: 17px; min-width: 17px; padding: 0 4px; }
+  .plate { background: var(--plate); }
+  .menu-panel { border-radius: var(--r-card); padding: 6px; }
+  .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border-radius: var(--r-control); color: var(--tx2); font-size: 13px; line-height: 18px; text-align: left; transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .menu-item:hover, .menu-item[data-active='true'] { background: var(--plate2); color: var(--tx); }
+  /* Reached with the keyboard, an item is filled like a hovered one and also ringed: the fill alone is the same as a hover and about 1.2:1 against the pane. */
+  .menu-item:focus-visible { background: var(--plate2); color: var(--tx); outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
+  .menu-item[aria-current='true'] { color: var(--tx); }
+  .menu-item:disabled { color: var(--n1); background: transparent; }
+
+  /* Universal movable modal / dialog design language (rev 78). */
+  .modal-card { border-radius: var(--r-card); overflow: hidden; box-shadow: inset 0 0 0 1px var(--ln), inset 0 1px 0 var(--glass-hi), var(--shwin); }
+  .modal-card[data-modal-tone='danger'] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 38%, var(--ln)), inset 0 1px 0 var(--glass-hi), var(--shwin); }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 13px 16px 12px 18px; border-bottom: 1px solid var(--ln-soft); user-select: none; }
+  .modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: var(--r-control); background: var(--acs); color: var(--ac); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 34%, transparent); }
+  .modal-icon-danger { background: var(--rks); color: var(--rk); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 40%, transparent); }
+  .modal-grip { color: var(--tx3); opacity: 0.55; transition: opacity var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .modal-head:hover .modal-grip { opacity: 1; color: var(--tx2); }
+  .modal-body { padding: 16px 18px; font-size: 13.5px; line-height: 20px; color: var(--tx2); }
+  .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px 14px; border-top: 1px solid var(--ln-soft); background: color-mix(in oklab, var(--sb) 45%, transparent); }
+  .modal-foot .btn { height: 32px; padding: 0 14px; font-size: 13px; }
+
+  /* Futuristic terminal telemetry loader (rev 78): equalizer bars + scanning sweep rail + blinking cursor. */
+  @keyframes hw-term-bar { 0%, 100% { transform: scaleY(0.28); opacity: 0.45; } 50% { transform: scaleY(1); opacity: 1; } }
+  @keyframes hw-term-scan { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+  .term-eq { --term-ink: var(--ac); display: inline-flex; align-items: center; gap: 2px; height: 12px; flex-shrink: 0; }
+  .term-eq[data-tone='danger'] { --term-ink: var(--rk); }
+  .term-eq[data-tone='info'] { --term-ink: var(--g-new); }
+  .term-eq span { width: 2px; height: 100%; border-radius: 1px; background: var(--term-ink); transform-origin: center; animation: hw-term-bar 0.85s ease-in-out infinite; }
+  .term-eq span:nth-child(2) { animation-delay: 0.14s; }
+  .term-eq span:nth-child(3) { animation-delay: 0.28s; }
+  .term-eq span:nth-child(4) { animation-delay: 0.42s; }
+  .term-loader { --term-ink: var(--ac); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-control); background: var(--sunk); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--term-ink) 32%, var(--ln-soft)); }
+  .term-loader[data-tone='danger'] { --term-ink: var(--rk); }
+  .term-loader[data-tone='info'] { --term-ink: var(--g-new); }
+  .term-prompt { color: var(--term-ink); }
+  .term-cursor { display: inline-block; width: 6px; height: 11px; margin-left: 4px; vertical-align: -1px; border-radius: 1px; background: var(--term-ink); animation: hw-caret 0.9s steps(1) infinite; }
+  .term-scan-track { position: relative; height: 2px; width: 100%; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--term-ink) 16%, transparent); }
+  .term-scan-rail { position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: 1px; background: linear-gradient(90deg, transparent 0%, var(--term-ink) 50%, transparent 100%); animation: hw-term-scan 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+  @media (prefers-reduced-motion: reduce) { .term-eq span, .term-cursor, .term-scan-rail { animation: none; } }
+
+  /* Browser zoom magnification HUD pill (rev 78). */
+  .zoom-hud { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln), var(--sh2); }
+  /* Terminal tab. The padding sits on xterm's own element because that is the box its fit measures against. */
+  .term-host .xterm { height: 100%; padding: 12px 4px 12px 16px; }
+  /* xterm paints its viewport black behind the screen; left alone, that black shows as a frame in the padding. */
+  .term-host .xterm .xterm-viewport { background-color: transparent; }
+  .segmented { display: inline-flex; padding: 2px; border-radius: var(--r-control); background: var(--sf3); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .segmented button { height: 22px; padding: 0 8px; border-radius: var(--r-chip); font-size: 12px; color: var(--tx3); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .segmented button[aria-pressed='true'] { background: var(--raise); color: var(--tx); font-weight: 500; box-shadow: inset 0 0 0 1px var(--ln2), var(--sh1); }
+  /* Full-width bottom status rail: flush full-height items and a 20 px tone toggle that fits inside the 26 px rail. */
+  .sb-item { display: inline-flex; height: 100%; align-items: center; gap: 5px; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--tx3); white-space: nowrap; transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .sb-item:hover { background: var(--sf3); color: var(--tx); }
+  .sb-text { display: inline-flex; height: 100%; align-items: center; gap: 5px; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--tx3); white-space: nowrap; }
+  .segmented-rail { display: inline-flex; align-items: center; height: 20px; padding: 1px; border-radius: var(--r-control); background: var(--bg2); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .segmented-rail button { height: 18px; padding: 0 7px; border-radius: var(--r-chip); font-size: 12px; line-height: 16px; color: var(--tx3); transition: color var(--dur-xs) var(--ease); }
+  .segmented-rail button:hover { color: var(--tx2); }
+  .segmented-rail button[aria-pressed='true'] { background: var(--raise); color: var(--tx); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--sh1); }
+  /* The orb component sizes its canvas inline; this pins it to the size its wrapper asks for. */
+  .orb { display: inline-flex; flex-shrink: 0; }
+  .orb canvas { width: var(--orb) !important; height: var(--orb) !important; }
+  /* A resting orb (window not focused, reduced motion): a still disc inside the 83% the live dots keep to, same box. */
+  .orb-still { align-items: center; justify-content: center; }
+  .orb-still::after { content: ''; width: 56%; height: 56%; border-radius: 9999px; background: color-mix(in oklab, var(--orb-ink) 30%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--orb-ink) 70%, transparent); }
+  /* The knowledge cards follow the canvas width, not the window's: three side by side only where each keeps its labels whole. */
+  .know-panel { container-type: inline-size; }
+  .know-grid { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+  @container (min-width: 840px) { .know-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); overflow: hidden; } }
+  /* E1: looping CSS motion rests while the window is not focused (main.tsx sets data-focus); it runs again the moment focus returns. */
+  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] :is(.term-scan-rail, .term-cursor), :root[data-focus='false'] .term-eq span, :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
+  /* Session metrics: the right slot holds the 2x2 metrics grid and crossfades cleanly to the circular voice visualizer
+     while voice is active, without shifting the center column. Below 547 px it wraps under the band as a full-width strip. */
+  .status-block { container-type: inline-size; }
+  .status-right { display: grid; flex-shrink: 0; width: 184px; padding-left: 16px; box-shadow: inset 1px 0 0 var(--ln-soft); align-items: stretch; }
+  .status-layer { grid-area: 1 / 1; transition: opacity var(--dur-md) var(--ease), transform var(--dur-md) var(--ease); }
+  .status-layer[data-visible='false'] { opacity: 0; transform: scale(0.96); pointer-events: none; visibility: hidden; }
+  .status-layer[data-visible='true'] { opacity: 1; transform: scale(1); visibility: visible; }
+  .status-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; row-gap: 0; align-content: space-between; }
+  .status-stats-rule { grid-column: 1 / -1; height: 1px; background: var(--ln-soft); }
+  .status-voice { display: flex; align-items: center; justify-content: center; min-height: 112px; }
+  .voice-vis { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; }
+  .sphere-swatch { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 6px; border-radius: var(--r-control); background: var(--bg2); box-shadow: inset 0 0 0 1px var(--ln-soft); text-align: left; transition: background var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
+  .sphere-swatch:hover { background: var(--sf2); }
+  .sphere-swatch[aria-pressed='true'] { background: var(--sf2); box-shadow: inset 0 0 0 1.5px var(--ac); }
+  .sphere-swatch-bar { display: flex; align-items: center; justify-content: flex-end; height: 22px; width: 100%; padding: 0 5px; border-radius: var(--r-chip); }
+  .sphere-band-bar { display: block; height: 4px; width: 100%; border-radius: 9999px; background: var(--ln-soft); overflow: hidden; }
+  .sphere-band-bar > b { display: block; height: 100%; width: 100%; border-radius: inherit; transform-origin: left center; transform: scaleX(0); }
+  @media (prefers-reduced-motion: reduce) { .status-layer { transition: none; transform: none; } .status-layer[data-visible='false'] { transform: none; } }
+  @container (max-width: 547px) { .status-main { flex-wrap: wrap; row-gap: 12px; } .status-right { width: 100%; padding: 10px 0 0 0; box-shadow: inset 0 1px 0 var(--ln-soft); } .status-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 10px; } .status-stats-rule { display: none; } .status-stats > div, .status-stats > [data-cost-anchor] > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; } .status-stats dd { font-size: 13px; line-height: 16px; } .status-voice { min-height: 60px; } .status-voice[data-visible='false'] { height: 0; min-height: 0; overflow: hidden; } .voice-vis { flex-direction: row; justify-content: center; gap: 16px; } .voice-vis canvas { width: 56px !important; height: 56px !important; } }
+  /* A field that wraps its own textarea shows one focus ring, on the wrapper, never a second one inside. */
+  .input textarea:focus-visible, .input input:focus-visible { outline: none; }
+  /* Four dropdowns share one row under the message field; in a narrow column the microphone keeps its icon and drops its word. */
+  .composer { container-type: inline-size; }
+  .model-label { max-width: 160px; }
+  @container (max-width: 520px) { .voice-label, .record-label { display: none; } .model-label { max-width: 104px; } }
+  /* What scrolls under a bar fades out before the bar's edge instead of being cut by it. Tied to the scroll position, so nothing is faded while the list is at its start. */
+  .fade-top { -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--fade-top)); mask-image: linear-gradient(to bottom, transparent, black var(--fade-top)); animation: fade-top linear both; animation-timeline: scroll(self); animation-range: 0 40px; }
+  .fade-bottom { -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent); mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent); }
+  /* Live reasoning: a window onto the newest lines, tall enough to read along (the 132 px box was too
+     small to follow), that can be scrolled back. While it follows the newest line the older text fades out at the top;
+     scrolled back, nothing is faded, so the top line can be read. */
+  .thought-stream { max-height: clamp(160px, 36vh, 420px); overflow-y: auto; }
+  .thought-fade { -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 20px); mask-image: linear-gradient(to bottom, transparent 0, black 20px); }
+  /* The conversation is a column of rows 8 px apart. Process lines (a thought, a tool call, a group of them) are a list:
+     they follow each other with 1 px between, so a long run of work costs little height. */
+  .flow > * + * { margin-top: 8px; }
+  .flow-tight > * + * { margin-top: 4px; }
+  .flow > .proc + .proc, .flow-tight > .proc + .proc { margin-top: 1px; }
+  /* A tool call's line. 11 px: the one text below the 12 px floor to save height. */
+  .tool-line { font-family: var(--font-mono); font-size: 11px; line-height: 15px; }
+  /* A window inside the app (a sub-agent's process): moved by its title bar, resized by the corner grip, which is the
+     browser's own and is drawn here as two quiet strokes. `overflow: hidden` is what gives an element that grip. */
+  .float-window { resize: both; overflow: hidden; }
+  .float-window::-webkit-resizer { background: linear-gradient(135deg, transparent 0 46%, var(--ln2) 46% 54%, transparent 54% 68%, var(--ln2) 68% 76%, transparent 76%); background-size: 12px 12px; background-position: right 3px bottom 3px; background-repeat: no-repeat; }
+  /* What waits for the user (an approval, a question) wears the alert colour of the orb as a ring that turns. The ring is a
+     pseudo-element of a wrapper, not of the card: the card scrolls, and a ring inside it would scroll away. */
+  .alert-ring { position: relative; border-radius: var(--r-card); box-shadow: 0 0 26px color-mix(in oklab, var(--rk) 38%, transparent); }
+  /* Red all the way round, so it reads as a border at any moment; a brighter arc travels round it. */
+  .alert-ring::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none; z-index: 1;
+    background: conic-gradient(from var(--ring-turn), color-mix(in oklab, var(--rk) 72%, var(--tx)), var(--rk) 14%, color-mix(in oklab, var(--rk) 22%, transparent) 46%, color-mix(in oklab, var(--rk) 22%, transparent) 68%, var(--rk) 90%, color-mix(in oklab, var(--rk) 72%, var(--tx)));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: hw-ring 3.2s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) { .alert-ring::before { animation: none; } }
+  /* Model route rail in Session metrics: directional pulse when a turn detours to an auxiliary or fallback model. */
+  @keyframes hw-route-flow { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+  .route-track { flex: 1; min-width: 18px; height: 2px; border-radius: 1px; background-size: 200% 100%; animation: hw-route-flow 1.4s linear infinite; }
+  .route-flow { background-image: linear-gradient(90deg, color-mix(in oklab, var(--ac) 20%, transparent) 0%, var(--ac) 50%, color-mix(in oklab, var(--ac) 20%, transparent) 100%); }
+  .route-flow-caution { background-image: linear-gradient(90deg, color-mix(in oklab, var(--ng) 20%, transparent) 0%, var(--ng) 50%, color-mix(in oklab, var(--ng) 20%, transparent) 100%); }
+  .route-flow-review { background-image: linear-gradient(90deg, color-mix(in oklab, var(--g-new) 20%, transparent) 0%, var(--g-new) 50%, color-mix(in oklab, var(--g-new) 20%, transparent) 100%); }
+  @media (prefers-reduced-motion: reduce) { .route-track { animation: none; } }
+  @keyframes hw-caret { 50% { opacity: 0; } }
+  .stream-caret::after { content: ''; display: inline-block; width: 6px; height: 13px; margin-left: 2px; vertical-align: -2px; background: var(--tx3); animation: hw-caret 1s steps(1) infinite; }
+
+  /* Assistant markdown. A reply is read by its structure first, so each heading level has a treatment of its own and
+     the marks that carry structure (list markers, table heads, quote edges) take the accent. Body text stays one colour; code wells are sunk. */
+  .prose-hw { font-size: 14px; line-height: 22px; color: var(--tx); overflow-wrap: anywhere; }
+  .prose-hw > * + * { margin-top: 10px; }
+  .prose-hw h1, .prose-hw h2, .prose-hw h3, .prose-hw h4 { font-weight: 600; color: var(--tx); margin-top: 16px; }
+  .prose-hw h1 { font-size: 20px; line-height: 26px; color: var(--act); padding-bottom: 6px; box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--ac) 40%, transparent); }
+  .prose-hw h2 { font-size: 16px; line-height: 24px; padding-left: 10px; box-shadow: inset 3px 0 0 var(--ac); }
+  .prose-hw h3 { font-size: 14px; line-height: 22px; color: var(--md-sub); }
+  .prose-hw h3::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; vertical-align: 2px; border-radius: 1px; background: currentColor; }
+  .prose-hw h4 { font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx2); }
+  .prose-hw p, .prose-hw li { color: var(--tx); }
+  .prose-hw ul { list-style: disc; padding-left: 20px; }
+  .prose-hw ol { list-style: decimal; padding-left: 20px; }
+  .prose-hw li::marker { color: var(--act); }
+  .prose-hw ol > li::marker { font-family: var(--font-mono); font-size: 12px; font-weight: 500; }
+  .prose-hw li + li { margin-top: 4px; }
+  .prose-hw a { color: var(--act); text-decoration: underline; text-underline-offset: 2px; }
+  .prose-hw strong { font-weight: 600; }
+  .prose-hw code { font-family: var(--font-mono); font-size: 12px; background: var(--sunk); padding: 1px 5px; border-radius: var(--r-chip); }
+  .prose-hw pre { background: var(--sunk); border-radius: var(--r-control); padding: 10px 12px; overflow-x: auto; }
+  .prose-hw pre code { background: transparent; padding: 0; }
+  .prose-hw blockquote { padding-left: 12px; box-shadow: inset 2px 0 0 color-mix(in oklab, var(--ac) 55%, var(--ln)); color: var(--tx2); }
+  .prose-hw hr { border: 0; height: 1px; background: var(--ln-soft); }
+  .prose-hw table { width: 100%; border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; }
+  .prose-hw th { text-align: left; font-weight: 500; color: var(--act); background: var(--sf); padding: 6px 10px; text-wrap: pretty; box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--ac) 40%, transparent); }
+  /* A callout (`> [!KIND]`) wears the colour of what it says: note is neutral, tip is good news, important is the accent, warning is
+     caution, caution is what failed or needs him. */
+  .prose-hw .md-alert { --alert: var(--nu); padding: 8px 12px; border-radius: var(--r-card); background: color-mix(in oklab, var(--alert) 9%, var(--sf)); box-shadow: inset 3px 0 0 var(--alert); }
+  .prose-hw .md-alert[data-alert='tip'] { --alert: var(--ps); }
+  .prose-hw .md-alert[data-alert='important'] { --alert: var(--act); }
+  .prose-hw .md-alert[data-alert='warning'] { --alert: var(--ng); }
+  .prose-hw .md-alert[data-alert='caution'] { --alert: var(--rk); }
+  .prose-hw .md-alert > * + * { margin-top: 6px; }
+  .prose-hw .md-alert-label { display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--alert); }
+  /* A diagram is framed, not sunk: its own background is drawn in the colour of the surface it stands on (Diagram.tsx). */
+  .prose-hw .md-diagram { border-radius: var(--r-control); padding: 12px; box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .prose-hw td { padding: 6px 10px; box-shadow: inset 0 1px 0 var(--ln-soft); vertical-align: top; text-wrap: pretty; }
+}
+
+/* Settings: a page is a stack of cards, one per section; a row is label and explanation on the left, its control on the
+   right. A changed value carries a thin accent edge, so a page that has been tuned reads at a glance. */
+@layer components {
+  .set-card { background: var(--sf); border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .set-card-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 14px; box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .set-row { padding: 14px 18px; }
+  .set-row + .set-row { box-shadow: inset 0 1px 0 var(--ln-soft); }
+  .set-row[data-changed='true'] { box-shadow: inset 2px 0 0 var(--set-mark); }
+  .set-row + .set-row[data-changed='true'] { box-shadow: inset 2px 0 0 var(--set-mark), inset 0 1px 0 var(--ln-soft); }
+  .set-card { --set-mark: color-mix(in oklch, var(--ac) 50%, transparent); }
+  .set-row p, .set-card-head p { text-wrap: balance; }
+  .set-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-chip); font-size: 12px; line-height: 16px; }
+  .set-fold > summary { list-style: none; }
+  .set-fold > summary::-webkit-details-marker { display: none; }
+  .set-fold[open] > summary .set-caret { transform: rotate(90deg); }
+  .set-caret { transition: transform var(--dur-xs) var(--ease); color: var(--tx3); }
+  /* An "i" that explains on hover or keyboard focus: nothing to open and nothing to dismiss. */
+  .tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9999px; color: var(--tx3); cursor: help; }
+  .tip:hover, .tip:focus-visible { color: var(--ac); }
+  .tip-body { position: absolute; left: -6px; top: calc(100% + 6px); z-index: 40; width: 360px; max-width: 70vw; padding: 10px 12px; border-radius: var(--r-card);
+    color: var(--tx2); font-size: 12px; line-height: 18px; font-weight: 400; text-align: left; white-space: normal;
+    visibility: hidden; opacity: 0; transition: opacity var(--dur-xs) var(--ease); pointer-events: none; }
+  .tip:hover .tip-body, .tip:focus .tip-body { visibility: visible; opacity: 1; }
+
+  /* Capabilities: shelves of cards (docs/areas/settings.md). Columns follow the canvas width, not the window's. */
+  .cap-page { container-type: inline-size; }
+  .cap-grid, .cap-grid-wide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  /* Used instead of .cap-grid, never with it: cards that carry a row of buttons need the width. */
+  .cap-grid-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cap-card { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--sf); border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--shc); transition: background var(--dur-xs) var(--ease); }
+  .cap-card:hover { background: var(--sf2); }
+  .cap-card[data-off] .cap-art, .cap-card[data-off] .cap-icon { opacity: 0.55; }
+  /* The title opens the detail and its ::after covers the card, so any empty spot does too; real controls sit above it. */
+  .cap-open { outline: none; }
+  .cap-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-card); }
+  .cap-open:focus-visible::after { box-shadow: inset 0 0 0 1px var(--lnh); }
+  .cap-act { position: relative; z-index: 1; }
+  .cap-art { aspect-ratio: 2 / 1; width: 100%; flex: none; overflow: hidden; background: var(--sunk); }
+  .cap-art-wide { aspect-ratio: 3 / 1; }
+  .cap-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  /* No artwork: the kind's icon on a quiet dotted field in that kind's tint, so a shelf keeps one card height. */
+  .cap-art-blank { display: flex; align-items: center; justify-content: center; color: color-mix(in oklab, var(--cap-tint, var(--ac)) 60%, var(--tx3));
+    background: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--cap-tint, var(--ac)) 26%, transparent) 1px, transparent 1.5px) 0 0 / 14px 14px,
+      linear-gradient(160deg, color-mix(in oklab, var(--cap-tint, var(--ac)) 16%, var(--sunk)), var(--sunk) 72%); }
+  .cap-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--r-control); color: color-mix(in oklab, var(--cap-tint, var(--ac)) 70%, var(--tx)); background: color-mix(in oklab, var(--cap-tint, var(--ac)) 16%, var(--sunk)); }
+  .cap-hero { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: center; gap: 10px; min-height: 248px; padding: 28px; overflow: hidden; background: var(--sf); border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--shc); }
+  .cap-hero > :not(.cap-hero-art) { max-width: 52%; }
+  .cap-hero-art { position: absolute; inset: 0 0 0 auto; z-index: -1; width: 48%; height: 100%; object-fit: cover; -webkit-mask-image: linear-gradient(to right, transparent, black 38%); mask-image: linear-gradient(to right, transparent, black 38%); }
+  /* Hermes's editorial art is a near-white plate (64% of it above level 200 on a card at 48): it takes its light from the
+     picture and its hue from the card, dimmed, as native Desktop tones the same files. */
+  .cap-hero:has(.cap-hero-art[data-editorial]) { background: color-mix(in oklab, var(--ac) 20%, var(--sf)); }
+  .cap-hero-art[data-editorial] { filter: grayscale(1) brightness(0.5); mix-blend-mode: luminosity; }
+  html[data-mode='light'] .cap-hero-art[data-editorial] { filter: grayscale(1) brightness(1.05); mix-blend-mode: multiply; opacity: 0.45; }
+  .cap-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: var(--r-card); }
+  .cap-track::-webkit-scrollbar { display: none; }
+  .cap-track > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; }
+  .cap-dot { box-sizing: content-box; width: 6px; height: 6px; padding: 6px 4px; background-clip: content-box; border-radius: 9999px; background-color: var(--n1); transition: width var(--dur-xs) var(--ease), background var(--dur-xs) var(--ease); }
+  .cap-dot:hover { background-color: var(--tx2); }
+  .cap-dot[aria-current='true'] { width: 18px; background-color: var(--tx); }
+  .cap-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-control); font-size: 12px; color: var(--tx3); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .cap-chip:hover { background: var(--sf2); color: var(--tx2); }
+  .cap-chip[aria-pressed='true'] { background: var(--sf3); color: var(--tx); font-weight: 500; box-shadow: inset 0 -2px 0 var(--ac); }
+  @container (max-width: 1040px) { .cap-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @container (max-width: 780px) { .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cap-hero > :not(.cap-hero-art) { max-width: 100%; } .cap-hero-art { display: none; } }
+  @container (max-width: 520px) { .cap-grid, .cap-grid-wide { grid-template-columns: minmax(0, 1fr); } }
+  /* Project tab: dense rows, 24 px. Pointing is a plate, the row the keyboard is on (or an open diff) a solid step; what a row
+     can do replaces its figures while it is pointed at or focused, so the row never grows. */
+  .proj-row { display: flex; align-items: center; gap: 8px; min-height: 24px; padding-right: 8px; font-size: 13px; color: var(--tx2); cursor: default; }
+  .proj-row:hover { background: var(--plate); color: var(--tx); }
+  .proj-tree:focus-within .proj-row[data-cur='true'], .proj-row[data-open='true'] { background: var(--sf2); color: var(--tx); }
+  .proj-row[data-dim='true'] { color: var(--tx3); }
+  .proj-row:focus-visible, .proj-main:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
+  .proj-main { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; align-self: stretch; padding-left: 8px; text-align: left; color: inherit; }
+  .proj-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj-meta { display: inline-flex; flex: none; align-items: center; gap: 10px; font-size: 12px; white-space: nowrap; color: var(--tx3); }
+  .proj-acts { display: none; flex: none; align-items: center; gap: 2px; }
+  .proj-row:hover .proj-meta, .proj-row:focus-visible .proj-meta, .proj-row:has(:focus-visible) .proj-meta, .proj-row[data-armed='true'] .proj-meta { display: none; }
+  .proj-row:hover .proj-acts, .proj-row:focus-visible .proj-acts, .proj-row:has(:focus-visible) .proj-acts, .proj-row[data-armed='true'] .proj-acts { display: inline-flex; }
+  .proj-diff { max-height: 320px; overflow: auto; margin: 0 8px 4px 28px; padding: 4px 0; border-radius: var(--r-control); background: var(--sunk); font-family: var(--font-mono); font-size: 12px; line-height: 16px; }
+  .proj-diff > div { width: max-content; min-width: 100%; padding: 0 8px; white-space: pre; color: var(--tx2); }
+  .proj-diff [data-k='add'] { color: color-mix(in oklab, var(--ps) 80%, var(--tx)); background: var(--pss); }
+  .proj-diff [data-k='del'] { color: color-mix(in oklab, var(--rk) 80%, var(--tx)); background: var(--rks); }
+  .proj-diff [data-k='hunk'] { color: var(--tx3); }
+  /* A drop target is told by degree: a step above hover, no frame. */
+  .proj-row[data-drop='true'], .proj-tree[data-drop='true'] { background: var(--plate2); }
+  .proj-row[data-edit='true'] .proj-meta, .proj-row[data-edit='true'] .proj-acts { display: none; }
+
+  /* Loaded slash skill / command pills (composer active-skill bar and sent user bubbles). */
+  .slash-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; border-radius: var(--r-control); padding: 2px 7px; font-family: var(--font-mono); font-size: 12px; line-height: 18px; vertical-align: baseline; }
+  .slash-chip-skill { background: var(--acs); color: color-mix(in oklab, var(--ac) 80%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+  .slash-chip-cmd { background: var(--nus); color: color-mix(in oklab, var(--nu) 80%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--nu) 42%, transparent); }
+  .slash-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 2px; flex: none; border-radius: var(--r-chip); }
+  .slash-chip-x:hover { background: var(--plate2); }
+  .rec-pill { flex: none; border-radius: var(--r-control); padding: 2px 6px; font-size: 12px; line-height: 16px; background: var(--acs); color: color-mix(in oklab, var(--ac) 80%, var(--tx)); }
+  .clarify-qa-row { border-left: 2px solid var(--ln); padding-left: 10px; }
+  .composer[data-slash-armed='skill'] > .input { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 52%, var(--ln)); }
+  .composer[data-slash-armed='command'] > .input { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--nu) 48%, var(--ln)); }
+
+  /* Delivered file cards & filetype thumbnail badges in the right session panel (>= 4.5:1 AA contrast on --sf in all four appearances). */
+  .file-badge { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 38px; height: 38px; flex: none; border-radius: var(--r-control); font-family: var(--font-mono); font-size: 12px; line-height: 1; background: var(--sunk); color: var(--tx2); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .file-badge[data-tone='ac'] { background: var(--acs); color: color-mix(in oklab, var(--ac) 80%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 34%, transparent); }
+  .file-badge[data-tone='nu'] { background: var(--nus); color: color-mix(in oklab, var(--nu) 78%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--nu) 34%, transparent); }
+  .file-badge[data-tone='ps'] { background: var(--pss); color: color-mix(in oklab, var(--ps) 80%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ps) 34%, transparent); }
+  .file-badge[data-tone='ng'] { background: var(--ngs); color: color-mix(in oklab, var(--ng) 78%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ng) 34%, transparent); }
+  .file-badge[data-tone='rk'] { background: color-mix(in oklab, var(--rk) 8%, var(--sf)); color: color-mix(in oklab, var(--rk) 78%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 38%, transparent); }
+  .file-thumb-card { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-card); background: var(--sf); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--sh1); transition: background var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
+  .file-thumb-card:hover { background: var(--sf2); box-shadow: inset 0 0 0 1px var(--ln2), var(--shc); }
+}

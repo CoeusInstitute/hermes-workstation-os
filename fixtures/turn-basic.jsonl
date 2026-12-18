@@ -1,0 +1,6 @@
+{"dir":"event","frame":{"type":"session.info","payload":{"model":"example/demo"}}}
+{"dir":"event","frame":{"type":"message.start","payload":{}}}
+{"dir":"event","frame":{"type":"message.delta","payload":{"text":"SPIKE_"}}}
+{"dir":"event","frame":{"type":"message.delta","payload":{"text":"OK"}}}
+{"dir":"event","frame":{"type":"session.usage","payload":{"usage":{"context_max":1024,"context_used":16,"calls":1}}}}
+{"dir":"event","frame":{"type":"message.complete","payload":{"status":"complete"}}}

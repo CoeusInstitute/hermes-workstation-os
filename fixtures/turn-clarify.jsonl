@@ -1,0 +1,7 @@
+{"dir":"event","frame":{"type":"message.start","payload":{}}}
+{"dir":"event","frame":{"type":"tool.start","payload":{"tool_id":"choose","name":"clarify"}}}
+{"dir":"event","frame":{"type":"clarify.request","payload":{"prompt_id":"sample","question":"Pick one","choices":["A (Recommended)","B"]}}}
+{"dir":"event","frame":{"type":"clarify.settled","payload":{"prompt_id":"sample"}}}
+{"dir":"event","frame":{"type":"tool.complete","payload":{"tool_id":"choose"}}}
+{"dir":"event","frame":{"type":"message.delta","payload":{"text":"PICKED_A"}}}
+{"dir":"event","frame":{"type":"message.complete","payload":{"status":"complete"}}}

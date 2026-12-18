@@ -1,0 +1,15 @@
+# Lessons from adding a second app window (browser windows of their own) (part 2 of 2)
+
+Continues `second-window-lessons.md`. Sections here: Testing it; Give the diff to reviewers before the release.
+
+## Testing it
+
+- **Prove a test written for a review finding against the source the reviewer read.** Why: a test written after the fix can pass for the wrong reason. Fix: `git stash push -- src`, run the new test file (each new test must fail; a hang test can run for minutes), `git stash pop`, run again.
+- **A `canvas` call from a probe is a session behind the window.** Why: every Hermes terminal sets `HERMES_SESSION_ID`, the command sends it, and the window compares it with the conversation it has open, so a probe was refused what the open conversation may do. Fix: in isolated development-copy tests only, `CANVAS_PROFILE=dev env -u HERMES_SESSION_ID node cli/canvas.mjs ...` exercises the foreground rules; leaving the session variable intact exercises the background refusals. Never export these overrides, and never remove the session id against the packaged app to evade a refusal.
+- **The bridge's rules can be unit-tested in the Node environment.** Why: live probes prove the path, not every refusal. Fix: `vi.mock` `viewport/terminalRegistry` and `viewport/terminals` (xterm needs a DOM), set `globalThis.window = { shell: { popout: { ask }, logins: { list } } }`, `useTabs.setState(...)`, `setRemoteTabs(...)`, then call `handleBridgeRequest` and `handleFarRequest` and assert who was asked, with which arguments, and what was refused before anyone was asked (see `tests/rev52.test.ts`).
+- **A source-pinned test finds its code by the first occurrence of a marker.** Why: a new function that repeats a `case 'close'` label, placed above the pinned one, made an old pin slice the wrong code. Fix: put the new function after the pinned one; when pinned code is extracted into a function, move the pin's anchor to that function's name and say why in the test.
+- **Check a parser against a second, independent reading of the same real file.** Why: a synthetic fixture only holds the cases you thought of. Fix: walk the real export with a few lines of Python (folder path, title, address, order), import it through the app, read the tree back (`node cli/canvas.mjs bookmarks --json`) and compare entry by entry.
+
+## Give the diff to reviewers before the release
+
+Also when every gate and live probe is green: checkpoint commit, one reviewer for main and the sender checks, one for the renderer, and a brief file outside the repo (read-only rules; three questions per hunk: is it sound, what changes upstream and downstream, what pins it; a finding needs a failing case; a list of accepted limits so they are not reported). For a change to who may reach what, the brief names the attacker positions to think from (the page of the extra window, a web page in a guest, a Hermes session that is not the open conversation, a local program without the bridge token). Fix what they find with a test each, drive the fixed paths once more in the development copy, then release.

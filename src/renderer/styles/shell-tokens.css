@@ -1,0 +1,85 @@
+/* Graph data-category colours, derived from the design tokens: var() and color-mix only, no literals. */
+:root {
+  --g-vault-1: var(--tx2);                                       /* warm ivory */
+  --g-vault-2: var(--nu);                                        /* teal */
+  --g-vault-3: color-mix(in oklch, var(--ps) 45%, var(--tx2));   /* sage */
+  --g-vault-4: color-mix(in oklch, var(--ac) 50%, var(--tx2));   /* soft amber */
+  --g-skill: var(--tx3);
+  --g-memory: var(--tx);
+  --g-edge: var(--tx3);
+  --g-active: oklch(0.83 0.105 78);                              /* brass in both tones: what the turn read has to stand out from the cool node colours */
+  --g-new: oklch(0.76 0.12 250);                                 /* the cool tone's accent blue in both tones: what the turn wrote, created or linked */
+  --g-honcho: color-mix(in oklch, var(--ac) 30%, var(--tx3));
+  /* A path is a step deeper and a few degrees off its node's hue (brass toward copper, blue toward indigo), so a node reads as
+     the bright end of its line and not as a knot in it. */
+  --g-active-path: oklch(0.73 0.095 66);
+  --g-active-ink: var(--g-active); /* the turn-read colour as text: the light mode deepens it to read on the page */
+  --g-new-path: oklch(0.66 0.11 259);
+  /* Left session panel secondary text: a touch dimmer than --tx3 while keeping >= 4.5:1 on --sb in all four appearances. */
+  --sb-meta: color-mix(in oklab, var(--tx3) 82%, var(--sb));
+  /* Reply markdown (revision 91): a sub-heading takes the hue the accent does not have, so two heading levels never share a colour:
+     blue beside the warm tone's brass, brass beside the cool tone's blue. Both are deepened by the light mode below. */
+  --md-sub: var(--g-new);
+}
+[data-tone="cool"] { --md-sub: var(--g-active-ink); }
+/* On the light surfaces the same hues need the depth of the light accents to be seen at all. */
+[data-mode="light"] { --g-active: oklch(0.660 0.120 72); --g-active-ink: oklch(0.480 0.120 72); --g-new: oklch(0.480 0.140 250); --g-active-path: oklch(0.58 0.11 62); --g-new-path: oklch(0.42 0.13 258); --sb-meta: color-mix(in oklab, var(--tx3) 91%, var(--sb)); }
+
+/* Workstation tuning: low-chroma graphite surfaces with a wider ladder of surface steps (page, section, bar, card,
+   raised, popover) so depth reads cleanly without harsh borders. */
+:root {
+  --sunk-c: 0.150 0.003 70; --sb-c: 0.188 0.003 70; --bg-c: 0.226 0.003 70; --bg2-c: 0.250 0.003 70; --bg3-c: 0.270 0.003 70; --sf-c: 0.292 0.003 70; --sf2-c: 0.316 0.003 70; --sf3-c: 0.340 0.003 70; --sf4-c: 0.366 0.003 70; --pop-c: 0.390 0.003 70; --ln-c: 0.356 0.003 70; --ln2-c: 0.446 0.003 70; --n2-c: 0.320 0.003 70;
+}
+[data-tone="cool"] {
+  --sunk-c: 0.150 0.006 255; --sb-c: 0.188 0.006 255; --bg-c: 0.226 0.006 255; --bg2-c: 0.250 0.006 255; --bg3-c: 0.270 0.006 255; --sf-c: 0.292 0.006 255; --sf2-c: 0.316 0.006 255; --sf3-c: 0.340 0.006 255; --sf4-c: 0.366 0.006 255; --pop-c: 0.390 0.006 255; --ln-c: 0.356 0.006 255; --ln2-c: 0.446 0.006 255; --n2-c: 0.320 0.006 255;
+}
+[data-mode="light"] {
+  --sunk-c: 0.838 0.004 80; --sb-c: 0.872 0.004 80; --bg-c: 0.898 0.004 80; --bg2-c: 0.920 0.004 80; --bg3-c: 0.936 0.004 80; --sf-c: 0.986 0.004 80; --sf2-c: 0.962 0.004 80; --sf3-c: 0.944 0.004 80; --sf4-c: 0.998 0.004 80; --pop-c: 0.996 0.004 80; --ln-c: 0.752 0.004 75; --ln2-c: 0.628 0.004 75; --n2-c: 0.880 0.004 80;
+}
+[data-mode="light"][data-tone="cool"] {
+  --sunk-c: 0.838 0.005 255; --sb-c: 0.872 0.005 255; --bg-c: 0.898 0.005 255; --bg2-c: 0.920 0.005 255; --bg3-c: 0.936 0.005 255; --sf-c: 0.986 0.005 255; --sf2-c: 0.962 0.005 255; --sf3-c: 0.944 0.005 255; --sf4-c: 0.998 0.005 255; --pop-c: 0.996 0.005 255; --ln-c: 0.752 0.005 255; --ln2-c: 0.628 0.005 255; --n2-c: 0.880 0.005 255;
+}
+
+/* Terminal tab: the sixteen console colours and the selection. A hue that already has a token uses it (red, green, cyan,
+   blue, the greys); yellow and magenta have none and are stated at the lightness and chroma of their neighbours. Each bright
+   colour is its plain one moved a fifth of the way toward the text colour, so it gains contrast in both modes; mixed in oklab,
+   because an oklch mix with a tinted neutral walks the hue round the wheel (yellow came out green in the cool tone). */
+:root {
+  --term-black: var(--n2); --term-red: var(--rk); --term-green: var(--ps); --term-yellow: oklch(0.82 0.095 92);
+  --term-blue: var(--g-new); --term-magenta: oklch(0.74 0.095 330); --term-cyan: var(--nu); --term-white: var(--tx2);
+  --term-bright-black: var(--n1); --term-bright-white: var(--tx);
+  --term-bright-red: color-mix(in oklab, var(--term-red) 80%, var(--tx)); --term-bright-green: color-mix(in oklab, var(--term-green) 80%, var(--tx));
+  --term-bright-yellow: color-mix(in oklab, var(--term-yellow) 80%, var(--tx)); --term-bright-blue: color-mix(in oklab, var(--term-blue) 80%, var(--tx));
+  --term-bright-magenta: color-mix(in oklab, var(--term-magenta) 80%, var(--tx)); --term-bright-cyan: color-mix(in oklab, var(--term-cyan) 80%, var(--tx));
+  --term-select: color-mix(in oklch, var(--ac) 26%, var(--sunk));
+}
+/* On the light surface "black" has to be the dark end, and the two stated hues need the depth of the light status colours. */
+[data-mode="light"] { --term-black: var(--tx); --term-yellow: oklch(0.56 0.105 85); --term-magenta: oklch(0.48 0.13 330); }
+
+/* Matrix Sphere voice visualizer palettes (6 stops each, dark-luminous and light-ink calibrated across Warm/Cool & Light/Dark). */
+:root {
+  --ms-adaptive-1: oklch(0.68 0.15 44); --ms-adaptive-2: var(--ng); --ms-adaptive-3: var(--ac); --ms-adaptive-4: oklch(0.86 0.085 84); --ms-adaptive-5: var(--nu); --ms-adaptive-6: var(--tx);
+  --ms-brass-1: oklch(0.56 0.13 42); --ms-brass-2: oklch(0.67 0.14 55); --ms-brass-3: oklch(0.76 0.125 70); --ms-brass-4: oklch(0.83 0.11 82); --ms-brass-5: oklch(0.90 0.075 88); --ms-brass-6: oklch(0.96 0.025 86);
+  --ms-ember-1: oklch(0.58 0.19 22); --ms-ember-2: oklch(0.66 0.19 34); --ms-ember-3: oklch(0.73 0.17 48); --ms-ember-4: oklch(0.80 0.14 66); --ms-ember-5: oklch(0.88 0.10 82); --ms-ember-6: oklch(0.95 0.04 88);
+  --ms-sage-1: oklch(0.54 0.12 165); --ms-sage-2: oklch(0.66 0.14 156); --ms-sage-3: oklch(0.76 0.13 152); --ms-sage-4: oklch(0.82 0.10 168); --ms-sage-5: oklch(0.87 0.08 184); --ms-sage-6: oklch(0.94 0.04 115);
+  --ms-cobalt-1: oklch(0.50 0.15 264); --ms-cobalt-2: oklch(0.62 0.15 256); --ms-cobalt-3: oklch(0.72 0.13 244); --ms-cobalt-4: oklch(0.80 0.11 224); --ms-cobalt-5: oklch(0.87 0.08 206); --ms-cobalt-6: oklch(0.95 0.03 220);
+  --ms-frost-1: oklch(0.48 0.14 260); --ms-frost-2: oklch(0.61 0.17 252); --ms-frost-3: oklch(0.75 0.12 212); --ms-frost-4: oklch(0.84 0.11 196); --ms-frost-5: oklch(0.90 0.11 172); --ms-frost-6: oklch(0.97 0.04 176);
+  --ms-aurora-1: oklch(0.67 0.23 358); --ms-aurora-2: oklch(0.75 0.17 322); --ms-aurora-3: oklch(0.60 0.22 282); --ms-aurora-4: oklch(0.67 0.18 257); --ms-aurora-5: oklch(0.87 0.12 199); --ms-aurora-6: oklch(0.95 0.07 170);
+  --ms-ink-1: var(--n1); --ms-ink-2: color-mix(in oklab, var(--tx3) 86%, var(--ac)); --ms-ink-3: var(--tx3); --ms-ink-4: var(--tx2); --ms-ink-5: color-mix(in oklab, var(--tx) 88%, var(--ac)); --ms-ink-6: var(--tx);
+}
+[data-tone="cool"] {
+  --ms-adaptive-1: oklch(0.56 0.14 262); --ms-adaptive-2: oklch(0.66 0.13 252); --ms-adaptive-3: var(--ac); --ms-adaptive-4: var(--nu); --ms-adaptive-5: oklch(0.84 0.10 185); --ms-adaptive-6: var(--tx);
+}
+[data-mode="light"] {
+  --ms-adaptive-1: oklch(0.36 0.11 36); --ms-adaptive-2: oklch(0.45 0.14 48); --ms-adaptive-3: var(--ac); --ms-adaptive-4: oklch(0.52 0.11 82); --ms-adaptive-5: var(--nu); --ms-adaptive-6: oklch(0.38 0.09 190);
+  --ms-brass-1: oklch(0.32 0.09 42); --ms-brass-2: oklch(0.40 0.12 52); --ms-brass-3: oklch(0.47 0.13 65); --ms-brass-4: oklch(0.53 0.12 76); --ms-brass-5: oklch(0.44 0.09 58); --ms-brass-6: oklch(0.36 0.06 50);
+  --ms-ember-1: oklch(0.38 0.16 20); --ms-ember-2: oklch(0.45 0.17 30); --ms-ember-3: oklch(0.50 0.16 42); --ms-ember-4: oklch(0.54 0.14 56); --ms-ember-5: oklch(0.48 0.12 68); --ms-ember-6: oklch(0.38 0.10 38);
+  --ms-sage-1: oklch(0.33 0.10 165); --ms-sage-2: oklch(0.40 0.12 156); --ms-sage-3: oklch(0.46 0.11 150); --ms-sage-4: oklch(0.48 0.10 170); --ms-sage-5: oklch(0.43 0.09 190); --ms-sage-6: oklch(0.36 0.07 140);
+  --ms-cobalt-1: oklch(0.31 0.14 265); --ms-cobalt-2: oklch(0.39 0.15 256); --ms-cobalt-3: oklch(0.46 0.14 246); --ms-cobalt-4: oklch(0.50 0.12 228); --ms-cobalt-5: oklch(0.44 0.10 212); --ms-cobalt-6: oklch(0.35 0.09 240);
+  --ms-frost-1: oklch(0.34 0.13 258); --ms-frost-2: oklch(0.42 0.14 246); --ms-frost-3: oklch(0.48 0.11 214); --ms-frost-4: oklch(0.50 0.10 194); --ms-frost-5: oklch(0.44 0.10 174); --ms-frost-6: oklch(0.37 0.08 188);
+  --ms-aurora-1: oklch(0.38 0.21 354); --ms-aurora-2: oklch(0.38 0.19 322); --ms-aurora-3: oklch(0.35 0.21 282); --ms-aurora-4: oklch(0.38 0.18 256); --ms-aurora-5: oklch(0.41 0.13 208); --ms-aurora-6: oklch(0.36 0.12 174);
+  --ms-ink-1: var(--tx); --ms-ink-2: color-mix(in oklab, var(--tx) 84%, var(--ac)); --ms-ink-3: var(--tx2); --ms-ink-4: var(--tx3); --ms-ink-5: color-mix(in oklab, var(--tx2) 84%, var(--ac)); --ms-ink-6: var(--tx);
+}
+[data-mode="light"][data-tone="cool"] {
+  --ms-adaptive-1: oklch(0.34 0.13 265); --ms-adaptive-2: var(--act); --ms-adaptive-3: var(--ac); --ms-adaptive-4: oklch(0.48 0.12 228); --ms-adaptive-5: var(--nu); --ms-adaptive-6: oklch(0.40 0.10 192);
+}

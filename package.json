@@ -1,0 +1,126 @@
+{
+  "name": "hermes-workstation-os",
+  "version": "1.1.0",
+  "description": "Widescreen Electron command center for Hermes Agent on Windows 11 (optimized for OpenRouter and Nous)",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CoeusInstitute/hermes-workstation-os.git"
+  },
+  "homepage": "https://github.com/CoeusInstitute/hermes-workstation-os#readme",
+  "bugs": {
+    "url": "https://github.com/CoeusInstitute/hermes-workstation-os/issues"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "sync": "node scripts/sync-upstream.mjs && node scripts/sync-help.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -All",
+    "preflight": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -PreflightJson",
+    "typecheck": "tsc --noEmit",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "check:design": "node scripts/design/check-design.mjs",
+    "lint": "eslint src --max-warnings 0",
+    "verify": "tsc --noEmit && vitest run && node scripts/design/check-design.mjs && eslint src --max-warnings 0 && electron-vite build",
+    "dist": "electron-vite build && electron-builder --win dir",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@lezer/highlight": "^1.2.5",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "@uiw/react-codemirror": "^4.25.12",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "autoprefixer": "^10.6.2",
+    "electron": "^44.11.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "js-yaml": "^4.3.2",
+    "jsdom": "^31.0.0",
+    "lucide-react": "^1.72.0",
+    "pele": "1.13.0",
+    "postcss": "^8.5.32",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "react-resizable-panels": "^2.1.9",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^3.4.19",
+    "three": "^0.187.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0",
+    "zustand": "^5.1.0"
+  },
+  "main": "out/main/index.js",
+  "build": {
+    "appId": "institute.coeus.hermes-workstation-os",
+    "productName": "Hermes Workstation",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "LICENSE",
+      "THIRD-PARTY.md",
+      "!node_modules/node-pty/prebuilds/darwin-*",
+      "!node_modules/node-pty/prebuilds/win32-arm64",
+      "!node_modules/node-pty/{deps,src,third_party,scripts,typings}",
+      "!node_modules/@koromix/koffi-darwin-*/**",
+      "!node_modules/@koromix/koffi-linux-*/**",
+      "!node_modules/@koromix/koffi-win32-arm64/**",
+      "!**/*.pdb"
+    ],
+    "win": {
+      "target": "dir",
+      "icon": "build/icon.ico"
+    },
+    "npmRebuild": false,
+    "publish": null,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "extraResources": [
+      {
+        "from": "cli",
+        "to": "cli"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ]
+  },
+  "dependencies": {
+    "koffi": "3.5.0",
+    "node-pty": "^1.1.0"
+  }
+}

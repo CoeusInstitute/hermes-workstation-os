@@ -1,0 +1,13 @@
+{"dir":"event","frame":{"type":"message.start","payload":{}}}
+{"dir":"event","frame":{"type":"tool.start","payload":{"tool_id":"first","name":"terminal"}}}
+{"dir":"event","frame":{"type":"tool.complete","payload":{"tool_id":"first"}}}
+{"dir":"event","frame":{"type":"tool.start","payload":{"tool_id":"second","name":"delegate_task"}}}
+{"dir":"event","frame":{"type":"subagent.spawn_requested","payload":{"subagent_id":"child"}}}
+{"dir":"event","frame":{"type":"subagent.start","payload":{"subagent_id":"child","task_index":0,"goal":"Sample"}}}
+{"dir":"event","frame":{"type":"tool.complete","payload":{"tool_id":"second"}}}
+{"dir":"event","frame":{"type":"message.delta","payload":{"text":"TOOLS_OK"}}}
+{"dir":"event","frame":{"type":"message.complete","payload":{"status":"complete"}}}
+{"dir":"event","frame":{"type":"subagent.complete","payload":{"subagent_id":"child","status":"completed"}}}
+{"dir":"event","frame":{"type":"message.start","payload":{}}}
+{"dir":"event","frame":{"type":"message.delta","payload":{"text":"SUB_OK"}}}
+{"dir":"event","frame":{"type":"message.complete","payload":{"status":"complete"}}}

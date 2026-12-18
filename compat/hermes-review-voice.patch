@@ -1,0 +1,101 @@
+diff --git a/agent/background_review.py b/agent/background_review.py
+index 5359e06..1cb407c 100644
+--- a/agent/background_review.py
++++ b/agent/background_review.py
+@@ -1492,8 +1492,16 @@ def spawn_background_review_thread(
+         )
+
+-    def _target() -> None:  # resolves _run_review_in_thread at call time (tests patch it)
+-        _run_review_in_thread(
+-            agent, messages_snapshot, prompt, task_cfg=task_cfg, review_run=review_run,
+-            review_memory=review_memory, explicit=explicit)
++    status = getattr(getattr(agent, "background_review_callback", None), "review_status", None)
++
++    def _target() -> None:
++        if callable(status):
++            status("review_start")
++        try:
++            _run_review_in_thread(
++                agent, messages_snapshot, prompt, task_cfg=task_cfg, review_run=review_run,
++                review_memory=review_memory, explicit=explicit)
++        finally:
++            if callable(status):
++                status("review_end")
+
+     return _target, prompt
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+index 973c3dd..09684e6 100644
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -591,4 +591,16 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
+             deliver(message)
+
++        if local_viewer and owner is not None:
++            def review_status(kind: str) -> None:
++                try:
++                    authority, sid, _generation = owner
++                    live = authority.sessions.get(sid)
++                    if live is not None:
++                        live.event_stream.publish(sid, {"kind": kind, "text": ""},
++                                                  event_type="status.update", execution={})
++                except Exception:
++                    logger.debug("Review status unavailable", exc_info=True)
++
++            setattr(send, "review_status", review_status)
+         return send, release
+
+diff --git a/speech/synthesis/providers.py b/speech/synthesis/providers.py
+index a758f9b..6b737c3 100644
+--- a/speech/synthesis/providers.py
++++ b/speech/synthesis/providers.py
+@@ -218,4 +218,28 @@ def _elevenlabs_environment_kwargs(el_config: dict[str, Any]) -> dict[str, Any]:
+
+
++def _elevenlabs_tuning(section, config):
++    import math
++    tuning = {}
++    for key in ("stability", "similarity_boost", "style", "speed"):
++        value = section.get(key)
++        if key == "speed" and value in (None, ""):
++            value = config.get(key)
++        if value is None or isinstance(value, bool):
++            continue
++        try:
++            number = float(value)
++        except (TypeError, ValueError, OverflowError):
++            continue
++        if math.isfinite(number):
++            lo, hi = (0.7, 1.2) if key == "speed" else (0.0, 1.0)
++            tuning[key] = max(lo, min(number, hi))
++    if isinstance(section.get("use_speaker_boost"), bool):
++        tuning["use_speaker_boost"] = section["use_speaker_boost"]
++    if not tuning:
++        return {}
++    from elevenlabs import VoiceSettings
++    return {"voice_settings": VoiceSettings(**tuning)}
++
++
+ def _generate_elevenlabs(text: str, output_path: str, tts_config: dict[str, Any]) -> str:
+     api_key = _require_key("ELEVENLABS_API_KEY", "elevenlabs", "Get one at https://elevenlabs.io/")
+@@ -226,4 +250,5 @@ def _generate_elevenlabs(text: str, output_path: str, tts_config: dict[str, Any]
+             text=text, voice_id=el_config.get("voice_id", DEFAULT_ELEVENLABS_VOICE_ID),
+             model_id=el_config.get("model_id", DEFAULT_ELEVENLABS_MODEL_ID),
++            **_elevenlabs_tuning(el_config, tts_config),
+             output_format="opus_48000_64" if output_path.endswith(".ogg") else "mp3_44100_128")
+         with open(output_path, "wb") as f:
+diff --git a/speech/synthesis/streaming.py b/speech/synthesis/streaming.py
+index c95d531..cde0f28 100644
+--- a/speech/synthesis/streaming.py
++++ b/speech/synthesis/streaming.py
+@@ -242,4 +242,5 @@ class ElevenLabsStreamer(StreamingTTSProvider):
+         from speech.synthesis.providers import (
+             DEFAULT_ELEVENLABS_STREAMING_MODEL_ID, DEFAULT_ELEVENLABS_VOICE_ID, _elevenlabs_environment_kwargs,
++            _elevenlabs_tuning,
+         )
+         client = _import_elevenlabs()(
+@@ -251,4 +252,5 @@ class ElevenLabsStreamer(StreamingTTSProvider):
+                 model_id=self.section.get("streaming_model_id",
+                                           self.section.get("model_id", DEFAULT_ELEVENLABS_STREAMING_MODEL_ID)),
++                **_elevenlabs_tuning(self.section, self.tts_config),
+                 output_format="pcm_24000")
+         except Exception as exc:

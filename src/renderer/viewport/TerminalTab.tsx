@@ -1,0 +1,66 @@
+import '@xterm/xterm/css/xterm.css'
+import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useAppearance } from '../ui/appearance'
+import { menuKeys } from '../ui/Menu'
+import { type LiveTerminal, mountTerminal } from './terminals'
+
+const ICON = { size: 14, strokeWidth: 1.5, className: 'shrink-0 text-tx3' } as const
+
+/** A Windows PowerShell in a tab. Copy and paste live on the keys every console uses and on the right-click menu. */
+export function TerminalTab({ tab, active }: { tab: { id: string }; active: boolean }) {
+  const host = useRef<HTMLDivElement>(null)
+  const terminal = useRef<LiveTerminal | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; selection: boolean } | null>(null)
+  const appearance = useAppearance()
+
+  useEffect(() => {
+    const mounted = mountTerminal(tab.id, host.current!)
+    terminal.current = mounted
+    return () => { terminal.current = null; mounted.dispose() } // closing the tab ends its shell
+  }, [tab.id])
+  useEffect(() => { terminal.current?.retheme() }, [appearance])
+  useEffect(() => { if (active) terminal.current?.show() }, [active])
+
+  useEffect(() => {
+    if (!menu) return
+    panel.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus()
+    const onDown = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) setMenu(null) }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [menu])
+
+  // The keyboard goes back to the shell after every pick, and after Escape.
+  const done = (action?: (t: LiveTerminal) => void) => {
+    setMenu(null)
+    const t = terminal.current
+    if (!t) return
+    action?.(t)
+    t.focus()
+  }
+  const item = (label: string, hint: string, icon: React.ReactNode, action: (t: LiveTerminal) => void, disabled = false) => (
+    <button type="button" role="menuitem" className="menu-item" disabled={disabled} title={disabled ? 'Select some text in the terminal first' : undefined} onClick={() => done(action)}>
+      {icon}<span className="flex-1">{label}</span>{hint ? <span className="num shrink-0 text-xs text-tx3">{hint}</span> : null}
+    </button>
+  )
+
+  return (
+    <div className="h-full bg-sunk">
+      <div ref={host} className="term-host h-full" data-terminal={tab.id}
+        onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, selection: terminal.current?.hasSelection() ?? false }) }} />
+      {menu ? (
+        // 224 x about 150: kept inside the window.
+        <div ref={panel} role="menu" aria-label="Terminal actions" className="menu-panel fixed z-50 w-56"
+          style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 228)), top: Math.max(4, Math.min(menu.y, window.innerHeight - 156)) }}
+          onKeyDown={e => menuKeys(e, () => done())}>
+          {item('Copy', 'Ctrl+C', <Copy {...ICON} />, t => t.copy(), !menu.selection)}
+          {item('Paste', 'Ctrl+V', <ClipboardPaste {...ICON} />, t => t.paste())}
+          <div className="divider my-1" />
+          {item('Select all', '', <TextSelect {...ICON} />, t => t.selectAll())}
+          {item('Clear', '', <Eraser {...ICON} />, t => t.clear())}
+        </div>
+      ) : null}
+    </div>
+  )
+}

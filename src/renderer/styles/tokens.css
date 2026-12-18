@@ -1,0 +1,310 @@
+/*
+  Workstation graphite + brass design tokens (docs/areas/design-system.md).
+
+  Four appearances on <html data-mode="dark|light" data-tone="warm|cool">. Every colour
+  is declared as an OKLCH channel triplet (--x-c) so Tailwind opacity modifiers work;
+  the usable colour (--x) is derived once below. Never put a colour literal outside
+  tokens.css and shell-tokens.css.
+*/
+
+:root {
+  /* Dark-warm channels */
+  --bg-c: 0.226 0.003 70;
+  --bg2-c: 0.250 0.003 70;
+  --bg3-c: 0.270 0.003 70;
+  --sb-c: 0.188 0.003 70;
+  --sunk-c: 0.150 0.003 70;
+  --sf-c: 0.292 0.003 70;
+  --sf2-c: 0.316 0.003 70;
+  --sf3-c: 0.340 0.003 70;
+  --sf4-c: 0.366 0.003 70;
+  --pop-c: 0.390 0.003 70;
+  --ln-c: 0.356 0.003 70;
+  --ln2-c: 0.446 0.003 70;
+  --tx-c: 0.945 0.004 80;
+  --tx2-c: 0.805 0.005 75;
+  --tx3-c: 0.735 0.005 75;
+  --n1-c: 0.665 0.005 75;
+  --n2-c: 0.320 0.003 70;
+  --ac-c: 0.790 0.105 78;
+  --act-c: 0.800 0.105 78;
+  --aci-c: 0.230 0.020 70;
+  --rk-c: 0.715 0.130 30;
+  --ps-c: 0.770 0.100 155;
+  --ng-c: 0.740 0.140 52;
+  --nu-c: 0.720 0.085 205;
+  --soft-a: 0.15;
+
+  /* Dark elevation */
+  --sh1: 0 1px 0 oklch(1 0 0 / 0.03) inset, 0 1px 2px oklch(0 0 0 / 0.22);
+  --shc: 0 1px 0 oklch(1 0 0 / 0.03) inset, 0 3px 10px oklch(0 0 0 / 0.26);
+  --sh2: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 10px 28px oklch(0 0 0 / 0.32);
+  --sh3: 0 18px 50px oklch(0 0 0 / 0.45);
+  --shwin: 0 24px 64px oklch(0 0 0 / 0.62), 0 6px 18px oklch(0 0 0 / 0.38);
+  --shedge: 8px 0 22px -10px oklch(0 0 0 / 0.55);
+  --shhead: 0 8px 18px -10px oklch(0 0 0 / 0.42);
+  --ov: oklch(0.14 0.003 70 / 0.36);
+  --vig: oklch(0 0 0 / 0.42);
+  /* Glass: what floats (a modal, a menu, a popover) is a tinted pane over a blur of what is behind it. Most of this
+     window is near black, so a blur alone shows nothing and the pane reads as a flat slab: the material comes from
+     light on the pane itself, a sheen falling from the top left, a trace of the accent rising from the bottom right,
+     and a hairline edge that is brightest along the top. All of it stays dark enough that text keeps its contrast.
+     A menu can open over a bright page, so its pane is nearly solid. */
+  --glass-base: color-mix(in oklab, var(--sf3) 88%, var(--ac));
+  --glass-a: 50%;
+  --glass-menu-base: var(--sf);
+  --glass-menu-a: 86%;
+  /* What is behind a pane is dimmed as well as blurred, so the text on it reads the same over a white page as over the dark window. */
+  --glass-dim: 0.32;
+  --glass-menu-dim: 0.6;
+  --glass-sheen: oklch(1 0 0 / 0.14);
+  --glass-sheen-menu: oklch(1 0 0 / 0.06);
+  --glass-glow: oklch(var(--ac-c) / 0.12);
+  --glass-edge: oklch(1 0 0 / 0.08);
+  --glass-hi: oklch(1 0 0 / 0.14);
+  /* Raised plate for selected segments and toggles: one step above the card. */
+  --raise: var(--sf2);
+  /* Input well: a half step below the card. */
+  --well: color-mix(in oklch, var(--sf) 50%, var(--sf3));
+
+  color-scheme: dark;
+}
+
+[data-tone="cool"] {
+  --bg-c: 0.226 0.009 255;
+  --bg2-c: 0.250 0.009 255;
+  --bg3-c: 0.270 0.009 255;
+  --sb-c: 0.188 0.009 255;
+  --sunk-c: 0.150 0.009 255;
+  --sf-c: 0.292 0.009 255;
+  --sf2-c: 0.316 0.009 255;
+  --sf3-c: 0.340 0.009 255;
+  --sf4-c: 0.366 0.009 255;
+  --pop-c: 0.390 0.009 255;
+  --ln-c: 0.356 0.009 255;
+  --ln2-c: 0.446 0.009 255;
+  --tx-c: 0.945 0.006 255;
+  --tx2-c: 0.805 0.010 255;
+  --tx3-c: 0.735 0.012 255;
+  --n1-c: 0.665 0.012 255;
+  --n2-c: 0.320 0.009 255;
+  --ac-c: 0.760 0.085 248;
+  --act-c: 0.800 0.080 248;
+  --aci-c: 0.230 0.020 250;
+  --ov: oklch(0.14 0.01 255 / 0.36);
+}
+
+[data-mode="light"] {
+  --bg-c: 0.898 0.005 80;
+  --bg2-c: 0.920 0.005 80;
+  --bg3-c: 0.936 0.005 80;
+  --sb-c: 0.872 0.005 80;
+  --sunk-c: 0.838 0.005 80;
+  --sf-c: 0.986 0.005 80;
+  --sf2-c: 0.962 0.005 80;
+  --sf3-c: 0.944 0.005 80;
+  --sf4-c: 0.998 0.005 80;
+  --pop-c: 0.996 0.005 80;
+  --ln-c: 0.752 0.005 75;
+  --ln2-c: 0.628 0.005 75;
+  --tx-c: 0.200 0.014 70;
+  --tx2-c: 0.340 0.014 70;
+  --tx3-c: 0.430 0.012 70;
+  --n1-c: 0.520 0.012 75;
+  --n2-c: 0.880 0.005 80;
+  --ac-c: 0.490 0.125 68;
+  --act-c: 0.420 0.120 65;
+  --aci-c: 0.985 0.005 80;
+  --rk-c: 0.505 0.150 28;
+  --ps-c: 0.430 0.100 155;
+  --ng-c: 0.450 0.150 48;
+  --nu-c: 0.480 0.085 210;
+  --soft-a: 0.12;
+
+  --sh1: 0 1px 2px oklch(0.3 0.01 70 / 0.06);
+  --shc: 0 2px 8px oklch(0.3 0.01 70 / 0.08);
+  --sh2: 0 8px 24px oklch(0.3 0.01 70 / 0.10);
+  --sh3: 0 18px 50px oklch(0.3 0.01 70 / 0.18);
+  --shwin: 0 24px 64px oklch(0.3 0.01 70 / 0.30), 0 6px 18px oklch(0.3 0.01 70 / 0.16);
+  --shedge: 8px 0 18px -10px oklch(0.3 0.01 70 / 0.16);
+  --shhead: 0 8px 16px -10px oklch(0.3 0.01 70 / 0.12);
+  --ov: oklch(0.3 0.01 70 / 0.28);
+  --vig: oklch(0.3 0.01 70 / 0.11);
+  --glass-base: var(--pop);
+  --glass-a: 72%;
+  --glass-menu-base: var(--pop);
+  --glass-menu-a: 90%;
+  --glass-dim: 1.05;
+  --glass-menu-dim: 1;
+  --glass-sheen: oklch(1 0 0 / 0.5);
+  --glass-sheen-menu: oklch(1 0 0 / 0.3);
+  --glass-glow: oklch(var(--ac-c) / 0.06);
+  --glass-edge: oklch(0.3 0.01 70 / 0.14);
+  --glass-hi: oklch(1 0 0 / 0.7);
+  --raise: var(--sf);
+  --well: var(--sf2);
+
+  color-scheme: light;
+}
+
+[data-mode="light"][data-tone="cool"] {
+  --bg-c: 0.898 0.006 255;
+  --bg2-c: 0.920 0.006 255;
+  --bg3-c: 0.936 0.006 255;
+  --sb-c: 0.872 0.006 255;
+  --sunk-c: 0.838 0.006 255;
+  --sf-c: 0.986 0.006 255;
+  --sf2-c: 0.962 0.006 255;
+  --sf3-c: 0.944 0.006 255;
+  --sf4-c: 0.998 0.006 255;
+  --pop-c: 0.996 0.006 255;
+  --ln-c: 0.752 0.006 255;
+  --ln2-c: 0.628 0.006 255;
+  --tx-c: 0.200 0.016 255;
+  --tx2-c: 0.340 0.016 255;
+  --tx3-c: 0.430 0.014 255;
+  --n1-c: 0.520 0.016 255;
+  --n2-c: 0.880 0.006 255;
+  --ac-c: 0.480 0.140 250;
+  --act-c: 0.400 0.130 255;
+  --aci-c: 0.985 0.006 250;
+}
+
+:root {
+  /* Colours, derived once from the active appearance's channels. */
+  --bg: oklch(var(--bg-c));
+  --bg2: oklch(var(--bg2-c));
+  --bg3: oklch(var(--bg3-c));
+  --sb: oklch(var(--sb-c));
+  --sunk: oklch(var(--sunk-c));
+  --sf: oklch(var(--sf-c));
+  --sf2: oklch(var(--sf2-c));
+  --sf3: oklch(var(--sf3-c));
+  --sf4: oklch(var(--sf4-c));
+  --pop: oklch(var(--pop-c));
+  --ln: oklch(var(--ln-c));
+  --ln2: oklch(var(--ln2-c));
+  --ln-soft: color-mix(in oklch, var(--ln) 55%, transparent);
+  --lnh: color-mix(in oklch, var(--ac) 60%, var(--ln2));
+  --glass: color-mix(in oklab, var(--glass-base) var(--glass-a), transparent);
+  --glass-menu: color-mix(in oklab, var(--glass-menu-base) var(--glass-menu-a), transparent);
+  /* A plate on glass or on a row: the text colour at low strength, so it lifts whatever it lies on in either mode. */
+  --plate: color-mix(in oklab, var(--tx) 7%, transparent);
+  --plate2: color-mix(in oklab, var(--tx) 12%, transparent);
+  --tx: oklch(var(--tx-c));
+  --tx2: oklch(var(--tx2-c));
+  --tx3: oklch(var(--tx3-c));
+  --n1: oklch(var(--n1-c));
+  --n2: oklch(var(--n2-c));
+  --ac: oklch(var(--ac-c));
+  --act: oklch(var(--act-c));
+  --aci: oklch(var(--aci-c));
+  --acs: oklch(var(--ac-c) / var(--soft-a));
+  --rk: oklch(var(--rk-c));
+  --rks: oklch(var(--rk-c) / var(--soft-a));
+  --ps: oklch(var(--ps-c));
+  --pss: oklch(var(--ps-c) / var(--soft-a));
+  --ng: oklch(var(--ng-c));
+  --ngs: oklch(var(--ng-c) / var(--soft-a));
+  --nu: oklch(var(--nu-c));
+  --nus: oklch(var(--nu-c) / var(--soft-a));
+
+  /* Typography: Geist for UI, Geist Mono for labels and data. Weights 400/500/600. */
+  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: var(--font-sans);
+  --font-body: var(--font-sans);
+  --font-serif: Georgia, "Times New Roman", serif;
+
+  --h1-track: -0.025em;
+  --h1-lh: 1.1;
+  --h2-track: -0.02em;
+  --h2-lh: 1.15;
+  --h3-track: -0.015em;
+  --h3-lh: 1.25;
+  --h4-track: -0.01em;
+  --h4-lh: 1.3;
+
+  /* Floor: never ship UI text below 12px. */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --text-2xl: 40px;
+  --text-3xl: 64px;
+
+  /* Corners. */
+  --r-chip: 3px;
+  --r-control: 4px;
+  --r-card: 6px;
+  --r-modal: 8px;
+  --r-window: 8px;
+  --r-0: 0;
+  --r-sm: var(--r-chip);
+  --r-md: var(--r-control);
+  --r-lg: var(--r-card);
+
+  /* Spacing: 8px rhythm, 4px for dense chrome. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* Motion. */
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur-xs: 120ms;
+  --dur-sm: 180ms;
+  --dur-md: 260ms;
+  --dur-lg: 400ms;
+
+  /* Blur ladder for the few translucent surfaces. */
+  --blur-none: 0px;
+  --blur-sm: 3px;
+  --blur-md: 6px;
+  --blur-lg: 9px;
+
+  /* Layout. */
+  --container: 1280px;
+  --container-wide: 1360px;
+  --nav-height: 72px;
+  --utility-strip-height: 30px;
+  --sidebar-width: 244px;
+  --sidebar-collapsed-width: 64px;
+  --right-panel-width: 384px;
+
+  /* Layering: content, sticky, dropdown, overlay, modal, toast, tooltip. */
+  --z-sticky: 100;
+  --z-dropdown: 200;
+  --z-overlay: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* Data. Brass marks the selected or highlighted series, never direction or health. */
+  --chart-selected: var(--ac);
+  --chart-info: var(--nu);
+  --chart-positive: var(--ps);
+  --chart-caution: var(--ng);
+  --chart-critical: var(--rk);
+  --chart-neutral: var(--tx2);
+  --chart-1: var(--chart-selected);
+  --chart-2: var(--chart-info);
+  --chart-3: var(--chart-positive);
+  --chart-4: var(--chart-caution);
+  --chart-5: var(--chart-critical);
+  --chart-grid: var(--ln-soft);
+  --chart-muted: var(--n2);
+  --chart-track: var(--n2);
+  --scroll-thumb: var(--ln2);
+
+}
