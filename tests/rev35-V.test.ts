@@ -464,7 +464,9 @@ describe('rev 35, voice: wiring', () => {
     expect(composer).toMatch(/typeof said === 'string' \? said : undefined/) // a click's event is never taken for spoken words
     expect(composer).toMatch(/if \(spoken === undefined\) setText\(''\)/) // what is typed stays while a spoken message goes
     expect(composer).toMatch(/aria-label="Stop reading aloud"/)
-    expect(composer).toMatch(/talk\.prefs\.conversation \? <ConversationButton talk=\{talk\} \/> : <DictateButton dictation=\{dictation\}/)
+    expect(composer).toMatch(/talk\.prefs\.conversation \? \(\s*<ConversationButton talk=\{talk\} \/>/)
+    expect(composer).toMatch(/<DictateButton dictation=\{dictation\}/)
+    expect(composer).toMatch(/<PromptLibraryButton/)
   })
 
   it('dictation is as it was: its own recorder, the five-minute cap, words into the field unsent', () => {

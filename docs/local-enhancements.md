@@ -8,7 +8,8 @@ the user what each one would light up, and create nothing without being asked.
 
 | Variable | Effect | Notes |
 |---|---|---|
-| `HERMES_WORKSTATION_VAULTS` | Exact list of Obsidian vaults for the Knowledge Globe | `[]` shows none. `Notes=C:\Vaults\Notes;Lab=C:\Vaults\Lab` shows that subset. When set, nothing else is discovered. When unset, the Obsidian registry and `OBSIDIAN_VAULT_PATH` are used. |
+| `HERMES_WORKSTATION_VAULTS` | Exact list of Obsidian vaults for the Knowledge Globe | `[]` shows none. `Notes=C:\Vaults\Notes;Lab=C:\Vaults\Lab` shows that subset. When set, nothing else is discovered. When unset, the Obsidian registry, `OBSIDIAN_VAULT_PATH`, and any created Notes-Vault folder are used. |
+| `HERMES_WORKSTATION_NOTES_VAULT` | Target folder for right-click **Add to Notes-Vault** web and transcript clips | Defaults to `OneDrive\Documents\Notes-Vault` when OneDrive Documents exists, otherwise `Documents\Notes-Vault`. |
 | `OBSIDIAN_VAULT_PATH` | One more vault for the Globe when the list above is unset | The separate Obsidian plugin reads this too, with its own discovery rules. |
 | `HERMES_WORKSTATION_DATA_DIR` | Absolute folder for this app's own data | Use a new folder. Never point it at another app's profile. Dev and packaged copies need different folders. |
 | `HERMES_WORKSTATION_CHECKOUT` | Hermes source tree used for sync and contract checks | The checkout, not the data home. Process scope only. |

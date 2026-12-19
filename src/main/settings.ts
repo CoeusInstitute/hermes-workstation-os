@@ -9,6 +9,7 @@ import { serialQueue } from '../shared/serial'
 import { buildFields, cannotReset, decideAuxPinSync, filterWritableImport, isEnvName, isSecret, keyHint, keyValueProblem, resetPatch, resolveAuxPinOnly, safeSegment, type SchemaField, serialize, type SettingField, storedKey, unsetArgv, writableKey } from '../shared/settings'
 import { endpoint, hermesCheckout, hermesHome, installRoot } from './attach'
 import { hermesFetchJson } from './hermesHttp'
+import { clearModelLabKeyCache } from './modelLab'
 import { clearSpokenClipCache } from './voice'
 
 /**
@@ -345,6 +346,7 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
         throw new Error(text ? msg.split(text).join('•••') : msg)
       }
       if (name === 'ELEVENLABS_API_KEY') elevenlabsVoicesCache = null
+      if (name === 'OPENROUTER_API_KEY') clearModelLabKeyCache()
       return envCatalog()
     })
   })
@@ -354,6 +356,7 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
       if (typeof name !== 'string' || !isEnvName(name)) throw new Error('invalid environment variable name')
       await hermesFetchJson('/api/env', { method: 'DELETE', body: { key: name } })
       if (name === 'ELEVENLABS_API_KEY') elevenlabsVoicesCache = null
+      if (name === 'OPENROUTER_API_KEY') clearModelLabKeyCache()
       return envCatalog()
     })
   })

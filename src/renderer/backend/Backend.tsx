@@ -1,5 +1,6 @@
-import { ArrowUpCircle, FileText, Power, RefreshCw, Wrench } from 'lucide-react'
+import { Activity, ArrowUpCircle, FileText, Power, RefreshCw, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import type { OpsPulseSnapshot } from '../../main/opsPulse'
 import type { BackendStatus, ConnStatus } from '../../shared/types'
 import { useSessions } from '../sessions/useSessions'
 import { openFile } from '../viewport/useTabs'
@@ -18,6 +19,7 @@ const sinceText = (iso: string | null) => { const at = iso ? new Date(iso) : nul
  *  and the way into Maintenance. Everything shown is read when the popover opens and again whenever the gateway reports. */
 export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus }) {
   const [status, setStatus] = useState<BackendStatus | null>(null)
+  const [pulse, setPulse] = useState<OpsPulseSnapshot | null>(null)
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [confirmWsDraft, setConfirmWsDraft] = useState(false)
@@ -48,7 +50,10 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
 
   useEffect(() => {
     let live = true
-    const load = () => void window.ops.status().then(next => { if (live) setStatus(next) }).catch(() => {})
+    const load = () => {
+      void window.ops.status().then(next => { if (live) setStatus(next) }).catch(() => {})
+      void window.ops.pulse?.().then(next => { if (live) setPulse(next) }).catch(() => {})
+    }
     load()
     // No timer: the picture is redrawn when something happened (a turn ended, the list changed, the connection moved).
     const off = window.gw.onEvent(ev => { if (ev.type === 'message.complete' || ev.type === 'sessions.changed' || ev.type === 'gateway.ready') load() })
@@ -172,6 +177,21 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
           ) : null}
         </>
       ) : <p className="px-2 pb-1.5 text-xs text-tx3">{conn.state === 'ready' ? 'Reading the gateway' : 'The gateway is not answering, so there is nothing to read from it.'}</p>}
+      {pulse ? (
+        <div className="mx-1 my-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-bg3/70 px-2.5 py-1.5 text-xs text-tx2" data-ops-pulse>
+          <span className="flex items-center gap-1.5 text-tx">
+            <Activity size={12} strokeWidth={1.6} className="text-ac" />Ops Pulse
+          </span>
+          <span className="num text-tx3" title="Coalesced TTL cache hits across backend, plugins, graph, and Model Lab">
+            {pulse.hitRatePct}% cache ({pulse.totalHits} hits{pulse.coalesced > 0 ? ` · ${pulse.coalesced} coalesced` : ''})
+          </span>
+          {pulse.voice?.lastTranscribeMs !== undefined ? (
+            <span className={`num ${pulse.voice.slowCpuFallback ? 'text-ng' : 'text-ps'}`} title={pulse.voice.slowCpuFallback ? 'Local speech took >550 ms; check GPU CUDA availability' : 'Last speech transcription latency'}>
+              STT {pulse.voice.lastTranscribeMs}ms{pulse.voice.slowCpuFallback ? ' (slow)' : ''}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="divider my-1" />
       <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); useMaintenance.getState().setOpen(true) }}>
         <Wrench {...ICON} className="shrink-0 text-tx3" /><span className="flex-1">Maintenance</span><span className="text-xs text-tx3">doctor, audit, backup, update</span>

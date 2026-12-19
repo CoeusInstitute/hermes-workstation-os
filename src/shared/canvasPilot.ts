@@ -34,7 +34,7 @@ export interface Caller { session: string | null; foreground: boolean }
 export const drivable = (kind: string): boolean => kind === 'web' || kind === 'mail' || kind === 'file' || kind === 'terminal'
 /** Tabs Hermes is told about in the prompt tag and `canvas tabs`. Settings is NEVER visible or reachable. */
 export const visibleInTag = (kind: string): boolean =>
-  kind === 'graph' || kind === 'artifacts' || kind === 'project' || kind === 'chat' || kind === 'capabilities' || kind === 'plugin' || drivable(kind)
+  kind === 'graph' || kind === 'artifacts' || kind === 'project' || kind === 'chat' || kind === 'capabilities' || kind === 'model-lab' || kind === 'plugin' || drivable(kind)
 
 /** The name a session goes by in the lock table: a call that names no session is the open conversation. */
 export const callerKey = (caller: Caller): string => caller.session ?? 'open'

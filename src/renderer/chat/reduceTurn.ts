@@ -1,5 +1,6 @@
 import type { GwEvent } from '../../shared/types'
 import { usageFromTick } from '../../../vendor/hermes-shared/src/usage-tick'
+import type { ConnectionRequestState, ConnectionTargetRow } from './ConnectionCard'
 
 // Phase names align with the local Stream Deck bridge contract so the orb mapping stays consistent.
 export type Phase = 'idle' | 'waiting' | 'thinking' | 'tool' | 'writing' | 'formatting' | 'retrying' | 'expanding'
@@ -70,10 +71,29 @@ export interface TurnState {
   notice: string | null
   /** Operation id of a pending `connection.request` so the user can settle it (`Continue without connecting`) without waiting 600 s. */
   noticeOp?: string | null
+  /** Live `connection.request` / `connection.update` snapshot for the native App-Connect card. */
+  connection?: ConnectionRequestState | null
 }
 export const EMPTY_TURN: TurnState = {
   busy: false, phase: 'idle', text: '', reasoning: '', wait: '', startedAt: null, face: '', verb: '', step: 0, steps: [], tools: [], subs: [], todos: null,
-  usage: null, model: null, provider: null, effort: null, route: MAIN_ROUTE, reviewing: false, prompt: null, error: null, notice: null, noticeOp: null
+  usage: null, model: null, provider: null, effort: null, route: MAIN_ROUTE, reviewing: false, prompt: null, error: null, notice: null, noticeOp: null, connection: null
+}
+
+function parseConnectionPayload(raw: any): ConnectionRequestState | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.op_id !== 'string' || !raw.op_id) return null
+  const targets: ConnectionTargetRow[] = Array.isArray(raw.targets)
+    ? raw.targets.filter((t: any) => t && typeof t === 'object' && typeof t.name === 'string')
+    : []
+  return {
+    opId: raw.op_id,
+    seq: typeof raw.seq === 'number' ? raw.seq : 0,
+    deadlineAt: typeof raw.deadline_at === 'number' ? raw.deadline_at : 0,
+    timeoutSeconds: typeof raw.timeout_seconds === 'number' ? raw.timeout_seconds : 0,
+    targets,
+    ...(raw.display && typeof raw.display === 'object' ? { display: raw.display } : {}),
+    ...(raw.settled === true ? { settled: true } : {}),
+    ...(typeof raw.settled_by === 'string' ? { settledBy: raw.settled_by } : {})
+  }
 }
 
 /** Normalises a usage payload from `session.usage` (nested `usage` or canonical top-level tick / off-turn compaction frame), `session.info` or `message.complete`, carrying `prompt_cache_warm_until` onto `cache_warm_until`. */
@@ -113,7 +133,8 @@ export function seedTurn(snapshot: any): TurnState {
     prompt: pending
       ? { kind: pending.kind === 'approval' ? 'approval' : 'clarify', promptId: pending.prompt_id, generation: pending.execution_generation ?? snapshot.execution_generation ?? 0,
           question: pending.question, choices: pending.choices ?? [], ...(pending.multi_select ? { multiSelect: true } : {}), command: pending.command, description: pending.description }
-      : null
+      : null,
+    connection: parseConnectionPayload(snapshot?.pending_connection)
   }
 }
 
@@ -224,7 +245,7 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
       if (queuedSettlement(ev)) return s
       const settle: ToolRow['status'] = p.status && p.status !== 'complete' ? 'failed' : 'done'
       return {
-        ...s, busy: false, phase: 'idle', wait: '', face: '', verb: '', prompt: null, notice: null, noticeOp: null,
+        ...s, busy: false, phase: 'idle', wait: '', face: '', verb: '', prompt: null, connection: null, notice: null, noticeOp: null,
         tools: s.tools.some(t => t.status === 'running') ? s.tools.map(t => (t.status === 'running' ? { ...t, status: settle } : t)) : s.tools,
         route: backToMain(s.route, now), usage: readUsage(p.usage, p) ?? s.usage
       }
@@ -306,10 +327,36 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
       const sep = s.steps[s.steps.length - 1]?.kind === 'text' ? `\n\n${chunk}` : chunk
       return { ...s, busy: true, phase: 'writing', text: s.text ? `${s.text}\n\n${chunk}` : chunk, steps: extend(s.steps, 'text', sep) }
     }
-    case 'connection.request':
-      return { ...s, notice: 'connection.request', noticeOp: typeof p.op_id === 'string' ? p.op_id : null }
-    case 'connection.update':
-      return p.settled ? { ...s, notice: null, noticeOp: null } : s
+    case 'connection.request': {
+      const parsed = parseConnectionPayload(p)
+      if (!parsed) return { ...s, notice: 'connection.request', noticeOp: typeof p.op_id === 'string' ? p.op_id : null }
+      if (s.connection && s.connection.opId === parsed.opId && parsed.seq < s.connection.seq) return s
+      return { ...s, connection: parsed, notice: null, noticeOp: parsed.opId }
+    }
+    case 'connection.settled': {
+      if (!s.connection) return s
+      if (typeof p.op_id === 'string' && p.op_id && p.op_id !== s.connection.opId) return s
+      return { ...s, connection: null, notice: null, noticeOp: null }
+    }
+    case 'connection.update': {
+      if (!s.connection) return s
+      if (typeof p.op_id === 'string' && p.op_id && p.op_id !== s.connection.opId) return s
+      if (p.settled) return { ...s, connection: null, notice: null, noticeOp: null }
+      const parsed = parseConnectionPayload(p)
+      if (!parsed || parsed.opId !== s.connection.opId) return s
+      if (parsed.seq < s.connection.seq) return s
+      return {
+        ...s,
+        connection: {
+          ...s.connection,
+          ...parsed,
+          display: parsed.display ?? s.connection.display,
+          timeoutSeconds: parsed.timeoutSeconds || s.connection.timeoutSeconds
+        },
+        notice: null,
+        noticeOp: parsed.opId
+      }
+    }
     case 'clarify.settled':
     case 'clarify_batch.settled':
     case 'approval.settled':
@@ -323,6 +370,7 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
         phase: 'idle',
         reviewing: false,
         prompt: null,
+        connection: null,
         notice: null,
         noticeOp: null,
         text: '',

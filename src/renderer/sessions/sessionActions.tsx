@@ -2,6 +2,7 @@ import { Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useDrafts } from '../chat/drafts'
 import { liveStores, openBeside } from '../chat/panes'
+import { useTurnPins } from '../chat/turnPins'
 import { parseGatewayError } from '../chat/useChat'
 import { Modal } from '../ui/Modal'
 import { restoreFocus } from '../ui/restoreFocus'
@@ -28,7 +29,10 @@ export async function mutateSession(row: SessionRow, action: MutateAction, title
     known: live?.revision ?? undefined,
     generation: live?.generation ?? undefined
   })
-  if (action === 'delete') useDrafts.getState().clearDraft(row.session_id)
+  if (action === 'delete') {
+    useDrafts.getState().clearDraft(row.session_id)
+    useTurnPins.getState().clearSession(row.session_id)
+  }
   if (action === 'archive' || action === 'delete') {
     const tabs = useOpenTabs.getState()
     if (tabs.ids.includes(row.session_id)) tabs.set(tabs.ids.filter(t => t !== row.session_id))

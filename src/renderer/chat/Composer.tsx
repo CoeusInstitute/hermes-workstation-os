@@ -7,7 +7,9 @@ import { useComposerAutopredict } from '../ui/appearance'
 import { HoverPreview } from '../ui/HoverPreview'
 import { Menu } from '../ui/Menu'
 import { useTwoClick } from '../ui/twoClick'
+import { ConnectionCard } from './ConnectionCard'
 import { ModelControls } from './ModelMenus'
+import { PromptLibraryButton } from './PromptLibraryButton'
 import { composeInto, DEFAULT_SLASH_META, isRunnableSlash } from '../palette/paletteLogic'
 import { pilotTabs } from '../viewport/bridgeHost'
 import { knownSites } from '../viewport/sites'
@@ -908,12 +910,13 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   const turnPrompt = useChat(s => s.turn.prompt)
   const turnNotice = useChat(s => s.turn.notice)
   const turnNoticeOp = useChat(s => s.turn.noticeOp)
+  const turnConnection = useChat(s => s.turn.connection)
   const policy = useChat(s => s.busyMode)
   const attachments = useChat(s => s.attachments)
   const suggestion = useChat(s => s.suggestion)
   const autopredict = useComposerAutopredict()
   const { send, stop, steer, redirect, attach, attachBlob, detach, dismissSuggestion } = useChat.getState()
-  const turn = { busy: turnBusy, prompt: turnPrompt, notice: turnNotice, noticeOp: turnNoticeOp }
+  const turn = { busy: turnBusy, prompt: turnPrompt, notice: turnNotice, noticeOp: turnNoticeOp, connection: turnConnection }
   const draftKey = draftKeyFor(sessionId, warm)
   const draftKeyRef = useRef(draftKey)
   draftKeyRef.current = draftKey
@@ -1172,7 +1175,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     box.current?.focus()
   }
   const stopTurn = () => { if (!pane) useVoicePrefs.getState().clearPttSpeech(); void stop().catch(e => setFailed(`Stop failed: ${e.message}`)) }
-  const blocked = steerBlock(text, attachments.length, Boolean(turn.prompt))
+  const blocked = steerBlock(text, attachments.length, Boolean(turn.prompt || turn.connection))
   // What Enter does while a reply runs: Hermes's busy input policy for text that can reach the reply, else queue.
   const enterDoes = busyAction(policy, blocked)
   const steerNow = async (verb: 'steer' | 'redirect' = 'steer') => {
@@ -1199,7 +1202,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   }
 
   const offeredSuggestion = autopredict && suggestion
-    ? offeredPromptSuggestion(suggestion, { hasDraft: Boolean(text || attachments.length), busy: turn.busy, blocked: Boolean(turn.prompt || turn.notice) })
+    ? offeredPromptSuggestion(suggestion, { hasDraft: Boolean(text || attachments.length), busy: turn.busy, blocked: Boolean(turn.prompt || turn.connection || turn.notice) })
     : null
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1375,7 +1378,23 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   return (
     <div className="relative shrink-0">
       {turn.prompt ? <PromptCard key={turn.prompt.promptId} prompt={turn.prompt} /> : null}
-      {turn.notice && !turn.prompt ? (
+      {turn.connection && sessionId && !turn.prompt ? (
+        <ConnectionCard
+          key={turn.connection.opId}
+          sessionId={sessionId}
+          request={turn.connection}
+          onUpdated={next => useChat.setState(s => {
+            if (s.sessionId !== sessionId || s.turn.connection?.opId !== turn.connection?.opId) return s
+            return {
+              turn: {
+                ...s.turn,
+                connection: next.settled ? null : s.turn.connection ? { ...s.turn.connection, ...next } : s.turn.connection
+              }
+            }
+          })}
+        />
+      ) : null}
+      {turn.notice && !turn.prompt && !turn.connection ? (
         <div className="card mx-3 mb-2 flex flex-wrap items-center gap-2 p-3" role="status">
           <p className="min-w-0 flex-1 text-sm text-tx2">Hermes is waiting on {turn.notice === 'connection.request' ? 'its connect-an-app card' : `a prompt (${turn.notice})`}, which this window cannot show yet. Answer it in Hermes Desktop{turn.notice === 'connection.request' && turn.noticeOp ? ', or continue without connecting.' : '.'}</p>
           {turn.notice === 'connection.request' && turn.noticeOp && sessionId ? (
@@ -1473,7 +1492,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
           ) : null}
           {liveWords ? <p className="px-2 pt-1 text-sm text-tx3" data-live-words>{liveWords.length > 240 ? `…${liveWords.slice(-240)}` : liveWords}</p> : null}
           <div className="relative">
-            <textarea ref={box} rows={2} className={`min-h-[44px] w-full resize-none bg-transparent py-1 pl-2 ${offeredSuggestion ? 'pr-10' : 'pr-2'} text-sm text-tx outline-none placeholder:text-n1`}
+            <textarea ref={box} data-composer-input rows={2} className={`min-h-[44px] w-full resize-none bg-transparent py-1 pl-2 ${offeredSuggestion ? 'pr-10' : 'pr-2'} text-sm text-tx outline-none placeholder:text-n1`}
               placeholder={turn.busy ? 'Adjust or continue' : offeredSuggestion ?? 'Message Hermes, or type / for commands'} value={text}
               onChange={e => { setText(e.target.value); setCaret(e.target.selectionStart); if (e.target.value.trim()) useChat.getState().prepare() }} onSelect={e => { if (caretTo.current === null) setCaret(e.currentTarget.selectionStart) }} onFocus={() => focusCompose(useChat)} onKeyDown={onKey} onPaste={onPaste} aria-label="Message" />
             {offeredSuggestion ? <kbd className="kbd pointer-events-none absolute right-2 top-1.5 opacity-75" aria-hidden>Tab</kbd> : null}
@@ -1481,7 +1500,22 @@ export function Composer({ pane = false }: { pane?: boolean }) {
           <div className="flex items-center justify-between gap-1">
             <button type="button" className="icon-btn shrink-0" aria-label="Attach files" title="Attach files to this message. You can also drop files on the message field or paste an image." onClick={pick}><Plus size={16} strokeWidth={1.5} /></button>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-              {talk.prefs.conversation ? <ConversationButton talk={talk} /> : <DictateButton dictation={dictation} pushToTalk={!pane && talk.prefs.pushToTalk} />}
+              {talk.prefs.conversation ? (
+                <ConversationButton talk={talk} />
+              ) : dictation.state !== 'idle' ? (
+                <DictateButton dictation={dictation} pushToTalk={!pane && talk.prefs.pushToTalk} />
+              ) : (
+                <PromptLibraryButton
+                  currentText={text}
+                  onInsert={next => {
+                    caretTo.current = next.length
+                    setText(next)
+                    setCaret(next.length)
+                    if (next.trim()) useChat.getState().prepare()
+                    box.current?.focus()
+                  }}
+                />
+              )}
               {turn.busy ? (
                 <>
                   {canSend ? (

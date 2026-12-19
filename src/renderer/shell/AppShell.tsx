@@ -46,8 +46,11 @@ export function AppShell({ left, center, right, corner }: { left: ReactNode; cen
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // A question or approval card lives in the conversation column: with that column collapsed nothing would show it (and the window is not hidden, so no notification).
-  useEffect(() => useChat.subscribe((state, before) => { if (state.turn.prompt && !before.turn.prompt) rightRef.current?.expand() }), [])
+  // A question, approval, or app-connect card lives in the conversation column: with that column collapsed nothing would show it (and the window is not hidden, so no notification).
+  useEffect(() => useChat.subscribe((state, before) => {
+    if (state.turn.prompt && !before.turn.prompt) rightRef.current?.expand()
+    if (state.turn.connection && !before.turn.connection) rightRef.current?.expand()
+  }), [])
 
   return (
     // `data-right-collapsed`: the canvas tab strip then ends before the corner (base.css), so nothing of it lies under the window's buttons.

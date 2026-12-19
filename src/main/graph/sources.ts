@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import { hermesHome } from '../attach'
+import { getNotesVaultDir } from '../vaultClip'
 import type { ScanSource } from './scan'
 
 const slug = (text: string): string =>
@@ -49,6 +50,7 @@ export function parseEnvVaults(raw: string | undefined): ScanSource[] {
  * 1. `HERMES_WORKSTATION_VAULTS` (explicit override for custom folders or isolated profiles).
  * 2. Obsidian's own Windows registry at `%APPDATA%/obsidian/obsidian.json`.
  * 3. `OBSIDIAN_VAULT_PATH` (if set and not already included).
+ * 4. The active Notes-Vault clip folder once created on disk (default `Documents/Notes-Vault`).
  *
  * Returns an empty list cleanly when Obsidian is not installed; the globe still maps
  * Hermes skills, native memory (`MEMORY.md` / `USER.md`), and Honcho conclusions.
@@ -61,15 +63,16 @@ export function discoverVaultSources(env: Record<string, string | undefined> = p
   const found: ScanSource[] = []
   const seenRoots = new Set<string>()
   const seenIds = new Set<string>()
-  const push = (root: string, rawLabel?: string) => {
+  const push = (root: string, rawLabel?: string, fixedId?: string) => {
     const norm = root.replace(/[\\/]+$/, '')
     const key = norm.toLowerCase()
     if (!norm || seenRoots.has(key) || !existsSync(norm)) return
     seenRoots.add(key)
     const label = (rawLabel?.trim() || basename(norm)).trim()
-    let id = slug(label)
+    const baseId = fixedId ? slug(fixedId) : slug(label)
+    let id = baseId
     let n = 2
-    while (seenIds.has(id)) { id = `${slug(label)}-${n}`; n += 1 }
+    while (seenIds.has(id)) { id = `${baseId}-${n}`; n += 1 }
     seenIds.add(id)
     found.push({ id, label, root: norm })
   }
@@ -91,9 +94,14 @@ export function discoverVaultSources(env: Record<string, string | undefined> = p
   const envVault = env.OBSIDIAN_VAULT_PATH?.trim()
   if (envVault && isAbsolute(envVault)) push(envVault)
 
+  // Include the user's clipped Notes-Vault automatically once it exists on disk (only when scanning live defaults).
+  if (env === process.env) {
+    const notesDir = getNotesVaultDir()
+    if (notesDir && isAbsolute(notesDir)) push(notesDir, 'Notes', 'notes')
+  }
+
   return found
 }
-
 
 export const memoryDir = () => join(hermesHome(), 'memories')
 export const skillsDir = () => join(hermesHome(), 'skills')

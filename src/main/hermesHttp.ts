@@ -253,10 +253,45 @@ async function rawFetch(path: string, opts: HermesHttpOptions = {}): Promise<Res
   }
 }
 
-function sanitizeDetail(text: string): string {
+export function sanitizeDetail(text: string): string {
   return text
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
     .replace(/\b(sk-(?:or-v1-|ant-|proj-)?|ghp_|gho_|sbp_|xox[baprs]-)[A-Za-z0-9_-]{8,}/g, '$1[REDACTED]')
+}
+
+/** Main-process-only helper for Model Lab streaming: fetches OPENROUTER_API_KEY through Hermes's authenticated local
+ *  reveal route using a single-use native-http ticket. Hardcoded to OPENROUTER_API_KEY only; never exposed to IPC or
+ *  safeApiPath(), and never touches .env on disk. */
+export async function fetchOpenRouterKeyForModelLab(): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    let answer: Response
+    try {
+      const origin = await current.ready
+      const token = await current.ticket('native-http')
+      answer = await fetch(`${origin}/api/env/reveal`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(8_000),
+        headers: { 'X-Hermes-Gateway-Ticket': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'OPENROUTER_API_KEY' })
+      })
+    } catch (error) {
+      const timedOut = (error as { name?: string })?.name === 'TimeoutError'
+      if (attempt === 0 && !timedOut) { await restartTickets(current); continue }
+      return ''
+    }
+    if (answer.status === 401 && attempt === 0) {
+      await restartTickets(current)
+      continue
+    }
+    if (!answer.ok) return ''
+    try {
+      const data = await answer.json() as { value?: unknown }
+      return typeof data?.value === 'string' ? data.value.trim() : ''
+    } catch {
+      return ''
+    }
+  }
 }
 
 function parseErrorDetail(status: number, text: string): string {

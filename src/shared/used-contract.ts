@@ -3,7 +3,7 @@
 export const USED_METHODS = [
   'session.list', 'session.transcript',
   'session.create', 'session.resume', 'session.detach', 'session.interrupt', 'session.redirect', 'config.get', 'prompt.submit',
-  'approval.respond', 'clarify.respond', 'connection.respond', 'session.mutate',
+  'approval.respond', 'clarify.respond', 'connection.respond', 'connectors.operation.status', 'connectors.operation.wake', 'session.mutate',
   'model.options', 'cron.manage', 'delegation.status',
   'commands.catalog', 'session.context_breakdown',
   'complete.slash', 'slash.exec', 'image.attach_bytes', 'media.attach', 'file.attach',

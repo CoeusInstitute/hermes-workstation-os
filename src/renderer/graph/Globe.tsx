@@ -5,13 +5,13 @@ import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
-import type { GraphData } from '../../shared/graph-types'
+import type { GraphData, GraphHealth } from '../../shared/graph-types'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
 import { useGraphActivity } from './activity'
 import { colorForSource, type Palette, usePalette } from './colours'
 import { buildEdges, nodeRadius } from './geometry'
 import { Field } from './Field'
-import { type Bridge, GlobeOverlay } from './GlobeOverlay'
+import { type Bridge, GlobeOverlay, nodeHasAuditIssue } from './GlobeOverlay'
 import { dot, layoutGlobe, norm, type Vec3 } from './layout'
 import { birth, exit, flare, grow, lit, MAX_SEGMENTS, reveal, ring, SETTLE, T, tracePaths, wave, type Trace, type TraceEntry, type TracePath } from './trace'
 import { isPrivateSource, isShown, redrawOnRestore, sourceKey, spins, useGraphView } from './view'
@@ -45,18 +45,37 @@ function glowTexture(): THREE.DataTexture {
   return t
 }
 
-interface SceneProps { data: GraphData; layout: ReturnType<typeof layoutGlobe>; palette: Palette; bridge: Bridge; rotating: boolean; awake: boolean; reduced: boolean; onLabels(ids: string[]): void; onOpenNote?(path: string): void }
+interface SceneProps {
+  data: GraphData
+  health?: GraphHealth | null
+  home: Vec3
+  layout: ReturnType<typeof layoutGlobe>
+  palette: Palette
+  bridge: Bridge
+  rotating: boolean
+  awake: boolean
+  reduced: boolean
+  onLabels(ids: string[]): void
+  onOpenNote?(path: string): void
+}
 
-function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabels, onOpenNote }: SceneProps) {
+function Scene({ data, health, home, layout, palette, bridge, rotating, awake, reduced, onLabels, onOpenNote }: SceneProps) {
   const { camera, invalidate, size, gl } = useThree()
   const hidden = useGraphView(s => s.hidden)
   const showQuiet = useGraphView(s => s.showQuiet)
   const hidePrivate = useGraphView(s => s.hidePrivate)
   const showLabels = useGraphView(s => s.labels)
-  const trace = useGraphActivity(s => s.trace)
-  const links = useGraphActivity(s => s.links)
+  const healthOverlay = useGraphView(s => s.healthOverlay)
+  const isolateNeighbors = useGraphView(s => s.isolateNeighbors)
+  const resetSeq = useGraphView(s => s.resetSeq)
+  const liveTrace = useGraphActivity(s => s.trace)
+  const liveLinks = useGraphActivity(s => s.links)
+  const history = useGraphActivity(s => s.history)
+  const viewingIdx = useGraphActivity(s => s.viewingHistoryIndex)
+  const trace = viewingIdx !== null && history[viewingIdx] ? history[viewingIdx].trace : liveTrace
+  const links = viewingIdx !== null && history[viewingIdx] ? history[viewingIdx].links : liveLinks
   const ghost = useGraphActivity(s => s.ghost)
-  const running = useGraphActivity(s => s.running)
+  const running = useGraphActivity(s => s.running) && viewingIdx === null
   const hoverId = useGraphView(s => s.hoverId)
   const selectedId = useGraphView(s => s.selectedId)
   const fly = useGraphView(s => s.fly)
@@ -66,6 +85,20 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
   const index = useMemo(() => new Map(nodes.map((n, i) => [n.id, i])), [nodes])
   const visible = useMemo(() => nodes.map(n => isShown(n, { hidden, showQuiet })), [nodes, hidden, showQuiet])
   const ranked = useMemo(() => nodes.filter(n => n.kind === 'note').sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id)), [nodes])
+  const auditSet = useMemo(() => {
+    const out = new Set<string>()
+    for (const n of nodes) if (nodeHasAuditIssue(n, health)) out.add(n.id)
+    return out
+  }, [nodes, health])
+  const neighborsOfSelected = useMemo(() => {
+    if (!selectedId || !isolateNeighbors) return null
+    const set = new Set<string>([selectedId])
+    for (const e of data.edges) {
+      if (e.a === selectedId) set.add(e.b)
+      else if (e.b === selectedId) set.add(e.a)
+    }
+    return set
+  }, [data.edges, selectedId, isolateNeighbors])
   const base = useMemo(() => nodes.map(n => {
     const c = colorForSource(palette, sourceKey(n)).clone()
     // Opacity 0.75 for notes untouched for a day, shown as a blend toward the fog colour.
@@ -137,16 +170,20 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
       const e = trace[n.id]
       const was = e ? undefined : gone?.trace[n.id]
       if (n.id === hoverId || n.id === selectedId) tmp.copy(palette.active)
+      else if (healthOverlay && n.kind === 'note' && auditSet.has(n.id)) tmp.copy(palette.alert)
+      else if (healthOverlay && n.kind === 'note' && n.degree === 0) tmp.copy(palette.warn)
       else if (e) tmp.copy(base[i]).lerp(tint(e), (e.kind === 'linked' ? 0.7 : 1) * lit(now - e.at)).lerp(palette.core, 0.7 * glare(now - e.last))
       else {
         // Every path ends at the core, so it keeps its strength while the rest steps back.
-        tmp.copy(base[i]).lerp(palette.fog, n.kind === 'core' ? 0 : DIM * dim.current)
+        const outOfFocus = Boolean(neighborsOfSelected && !neighborsOfSelected.has(n.id))
+        const extraDim = outOfFocus ? 0.78 : healthOverlay ? 0.65 : DIM * dim.current
+        tmp.copy(base[i]).lerp(palette.fog, n.kind === 'core' ? 0 : extraDim)
         if (was) tmp.lerp(tint(was), (was.kind === 'linked' ? 0.7 : 1) * back)
       }
       m.setColorAt(i, tmp)
     })
     if (m.instanceColor) m.instanceColor.needsUpdate = true
-  }, [nodes, base, trace, ghost, hoverId, selectedId, palette, tint, glare, tmp])
+  }, [nodes, base, trace, ghost, hoverId, selectedId, palette, tint, glare, tmp, healthOverlay, auditSet, neighborsOfSelected])
 
   useLayoutEffect(() => {
     const m = mesh.current
@@ -154,29 +191,31 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
     const dummy = new THREE.Object3D()
     nodes.forEach((n, i) => {
       dummy.position.set(...positions.get(n.id)!)
-      dummy.scale.setScalar(visible[i] ? nodeRadius(n) : 0)
+      const healthBoost = healthOverlay && n.kind === 'note' && (auditSet.has(n.id) || n.degree === 0) ? 1.4 : 1
+      dummy.scale.setScalar(visible[i] ? nodeRadius(n) * healthBoost : 0)
       dummy.updateMatrix()
       m.setMatrixAt(i, dummy.matrix)
     })
     m.instanceMatrix.needsUpdate = true
     m.computeBoundingSphere()
     invalidate()
-  }, [nodes, visible, positions, invalidate])
+  }, [nodes, visible, positions, healthOverlay, auditSet, invalidate])
 
   useEffect(() => { paint(); invalidate() }, [paint, base, hoverId, selectedId, invalidate])
   useEffect(() => {
     const attr = geometry.getAttribute('color') as THREE.BufferAttribute
     const lit = new Set([...(incident.get(index.get(hoverId ?? '') ?? -1) ?? []), ...(incident.get(index.get(selectedId ?? '') ?? -1) ?? [])])
     const core = index.get('core')
+    const isolated = Boolean(neighborsOfSelected)
     edges.spans.forEach((s, i) => {
       const c = lit.has(i) ? palette.active : palette.edge
       // The core links to every memory and Honcho node: drawn at full strength those spokes hide everything else.
-      const rest = s.a === core || s.b === core ? 0.02 : 0.1
+      const rest = isolated ? 0.015 : (s.a === core || s.b === core ? 0.02 : 0.1)
       for (let v = s.start; v < s.start + s.count; v += 1) attr.setXYZW(v, c.r, c.g, c.b, lit.has(i) ? 0.8 : rest)
     })
     attr.needsUpdate = true
     invalidate()
-  }, [geometry, edges, incident, index, palette, hoverId, selectedId, invalidate])
+  }, [geometry, edges, incident, index, palette, hoverId, selectedId, neighborsOfSelected, invalidate])
   useEffect(() => { bridge.invalidate = invalidate }, [bridge, invalidate])
   useEffect(() => { paint(); invalidate() }, [paint, trace, ghost, hidden, hidePrivate, showQuiet, showLabels, invalidate])
   useEffect(() => useGraphActivity.subscribe(() => invalidate()), [invalidate])
@@ -192,6 +231,18 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
     flight.current = { dir, rot: new THREE.Quaternion().setFromUnitVectors(dir, to), r0, r1: fly.zoom ? Math.min(r0, 2.4) : r0, ms: reduced ? 1 : 800, t0: Date.now() }
     invalidate()
   }, [fly, positions, camera, reduced, invalidate])
+
+  const initialResetSeq = useRef(resetSeq)
+  useEffect(() => {
+    if (resetSeq === initialResetSeq.current) return
+    initialResetSeq.current = resetSeq
+    const dir = camera.position.clone().normalize()
+    const target = new THREE.Vector3(...home)
+    const r1 = target.length() || 3.2
+    const to = target.clone().normalize()
+    flight.current = { dir, rot: new THREE.Quaternion().setFromUnitVectors(dir, to), r0: camera.position.length(), r1, ms: reduced ? 1 : 650, t0: Date.now() }
+    invalidate()
+  }, [resetSeq, home, camera, reduced, invalidate])
 
   const sizes = useRef(new WeakMap<HTMLElement, [number, number]>()).current
   // The camera orbits instead of the scene turning, so labels and the card keep their world positions.
@@ -388,12 +439,65 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
     return g
   }, [])
   useEffect(() => () => graticule.dispose(), [graticule])
+  const equator = useMemo(() => {
+    const pts: number[] = []
+    const r = 1.04
+    for (let i = 0; i < 96; i += 1) {
+      const a0 = (i / 96) * Math.PI * 2
+      const a1 = ((i + 1) / 96) * Math.PI * 2
+      pts.push(Math.cos(a0) * r, 0, Math.sin(a0) * r, Math.cos(a1) * r, 0, Math.sin(a1) * r)
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3))
+    return g
+  }, [])
+  useEffect(() => () => equator.dispose(), [equator])
+
+  // Compute-efficient Fresnel rim shell: zero textures, zero extra idle frames (renders only on demand), gives subtle Coeus glass depth.
+  const shellMat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+    blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: {
+      uColor: { value: palette.accent.clone() },
+      uStrength: { value: dark ? 0.16 : 0.08 }
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uStrength;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        float rim = pow(clamp(1.0 - abs(dot(vNormal, vView)), 0.0, 1.0), 3.0);
+        gl_FragColor = vec4(uColor, rim * uStrength);
+      }
+    `
+  }), [dark, palette.accent])
+  useEffect(() => () => shellMat.dispose(), [shellMat])
+
   const at = (e: ThreeEvent<MouseEvent | PointerEvent>) => (e.instanceId !== undefined && visible[e.instanceId] ? nodes[e.instanceId] : undefined)
   const view = useGraphView.getState
   return (
     <>
-      <OrbitControls enablePan={false} minDistance={1.4} maxDistance={6} enableDamping onStart={() => setDragging(true)} onEnd={() => setDragging(false)} />
+      <OrbitControls enablePan={false} minDistance={1.4} maxDistance={6} enableDamping onStart={() => { flight.current = null; setDragging(true) }} onEnd={() => setDragging(false)} />
       <Field palette={palette} touched={marks.live} ghost={ghost} live={running && awake && !reduced} reduced={reduced} />
+      <mesh material={shellMat} scale={1.06} raycast={() => null}>
+        <sphereGeometry args={[1, 32, 24]} />
+      </mesh>
+      <lineSegments geometry={equator} frustumCulled={false}>
+        <lineBasicMaterial color={palette.accent} transparent opacity={dark ? 0.24 : 0.26} depthWrite={false} />
+      </lineSegments>
       {nodes.length > 0 && (
         <instancedMesh ref={mesh} args={[undefined, undefined, nodes.length]}
           onPointerMove={e => { e.stopPropagation(); const n = at(e); gl.domElement.style.cursor = n ? 'pointer' : ''; view().hover(n?.id ?? null) }}
@@ -423,7 +527,7 @@ function Scene({ data, layout, palette, bridge, rotating, awake, reduced, onLabe
   )
 }
 
-export default function Globe({ data, onOpenNote }: { data: GraphData; onOpenNote?(path: string): void }) {
+export default function Globe({ data, health, onOpenNote }: { data: GraphData; health?: GraphHealth | null; onOpenNote?(path: string): void }) {
   const palette = usePalette()
   const showQuiet = useGraphView(s => s.showQuiet)
   const rotate = useGraphView(s => s.rotate)
@@ -443,10 +547,19 @@ export default function Globe({ data, onOpenNote }: { data: GraphData; onOpenNot
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 
   useEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       if (document.querySelector('[aria-modal="true"], [data-sub-window], [data-menu]')) return
-      useGraphView.getState().select(null)
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable)
+      if (e.key === 'Escape') {
+        if (!editing) useGraphView.getState().select(null)
+        return
+      }
+      if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey && !editing && wrap.current?.offsetParent !== null) {
+        useGraphView.getState().resetView()
+      }
     }
     const io = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting))
     io.observe(wrap.current!)
@@ -454,12 +567,12 @@ export default function Globe({ data, onOpenNote }: { data: GraphData; onOpenNot
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onMotion = () => setReduced(motion.matches)
     motion.addEventListener('change', onMotion)
-    window.addEventListener('keydown', escape)
+    window.addEventListener('keydown', onKey)
     return () => {
       io.disconnect()
       offFocus()
       motion.removeEventListener('change', onMotion)
-      window.removeEventListener('keydown', escape)
+      window.removeEventListener('keydown', onKey)
     }
   }, [])
 
@@ -470,10 +583,10 @@ export default function Globe({ data, onOpenNote }: { data: GraphData; onOpenNot
         <fog attach="fog" args={[palette.fog, 2.4, 5.2]} />
         <ambientLight intensity={AMBIENT} />
         <directionalLight position={[2, 3, 4]} intensity={DIRECTIONAL} />
-        <Scene data={data} layout={layout} palette={palette} bridge={bridge.current} rotating={spins({ rotate, reduced, awake, selectedId })} awake={awake}
+        <Scene data={data} health={health} home={start} layout={layout} palette={palette} bridge={bridge.current} rotating={spins({ rotate, reduced, awake, selectedId })} awake={awake}
           reduced={reduced} onLabels={setLabels} onOpenNote={onOpenNote} />
       </Canvas>
-      <GlobeOverlay data={data} caps={layout.caps} labelIds={labels} bridge={bridge.current} onOpenNote={onOpenNote} />
+      <GlobeOverlay data={data} health={health} caps={layout.caps} labelIds={labels} bridge={bridge.current} onOpenNote={onOpenNote} />
     </div>
   )
 }

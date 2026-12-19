@@ -291,8 +291,20 @@ export interface CapabilitiesPort {
   pluginsRescan(): Promise<any>
 }
 export interface PluginsPort {
-  status(): Promise<Record<string, boolean>>
+  status(force?: boolean): Promise<Record<string, boolean>>
+  manifests?(force?: boolean): Promise<import('./pluginManifest').DynamicPluginTabManifest[]>
   rest<T = any>(pluginId: string, path: string, opts?: { method?: string; body?: unknown; timeoutMs?: number }): Promise<T>
+}
+export interface ModelLabPort {
+  telemetry(days?: number, force?: boolean): Promise<import('../main/modelLab').ModelLabTelemetry>
+  benchmarks(models: string[], force?: boolean): Promise<Record<string, import('../main/modelLab').OpenRouterModelBenchmark>>
+  run(req: import('../main/modelLab').ArenaRunRequest): Promise<{ ok: boolean; runId: string }>
+  cancel(runId: string): Promise<boolean>
+  onDelta(listener: (ev: import('../main/modelLab').ArenaDeltaEvent) => void): () => void
+}
+export interface VaultClipPort {
+  save(input: import('./vaultClip').VaultClipInput): Promise<import('./vaultClip').VaultClipResult>
+  onClipped(listener: (res: import('./vaultClip').VaultClipResult) => void): () => void
 }
 export interface TabsPort {
   /** Handle one tab command from main; the returned value is the bridge's answer. */
@@ -367,7 +379,8 @@ export interface OpsPort {
   stop(): Promise<boolean>
   onLine(listener: (event: { id: OpId; line: string }) => void): () => void
   onDone(listener: (run: OpRun) => void): () => void
-  status(): Promise<BackendStatus>
+  status(force?: boolean): Promise<BackendStatus>
+  pulse?(): Promise<import('../main/opsPulse').OpsPulseSnapshot>
   /** Drops the connection to the gateway so the client dials again. Interrupts nothing. */
   reconnect(): Promise<boolean>
   /** Starts Hermes's own Windows updater. `closeDesktop` allows it to close native Desktop first, which the update requires. */
@@ -575,5 +588,5 @@ export interface WorkflowRecordPort {
   onEnded(listener: (result: WorkflowRecordStopResult) => void): () => void
 }
 export type { StreamDeckAck, StreamDeckCommand, StreamDeckPhase, StreamDeckPort, StreamDeckState } from './streamdeck'
-declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort } }
+declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort; modelLab: ModelLabPort; vaultClip: VaultClipPort } }
 declare global { interface Window { gw: GatewayPort; shell: ShellPort; tabs: TabsPort; settings: SettingsPort; artifacts: ArtifactsPort; capabilities: CapabilitiesPort; plugins: PluginsPort; term: TermPort; ops: OpsPort; voice: VoicePort } }

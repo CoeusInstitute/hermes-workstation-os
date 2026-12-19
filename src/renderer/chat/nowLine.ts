@@ -16,13 +16,17 @@ export interface Now {
 /** Read in the order that matters to the reader: a question for the user first, then work that runs, then what the model is
  *  doing between actions. Null when no turn runs. */
 export function nowOf(turn: TurnState): Now | null {
-  if (!turn.busy && !turn.prompt) return null
+  if (!turn.busy && !turn.prompt && !turn.connection) return null
   if (turn.prompt) {
     const p = turn.prompt
     const subject = p.kind === 'approval' ? p.description || p.command || 'An action needs your approval'
       : p.kind === 'server_prompt' ? 'Hermes asks for something only you can enter'
         : p.question || p.questions?.[0]?.question || 'Hermes has a question'
     return { kind: 'prompt', label: 'Waiting for you', subject, key: `prompt:${p.promptId}` }
+  }
+  if (turn.connection) {
+    const names = turn.connection.targets.map(t => t.display || t.name).filter(Boolean).join(', ')
+    return { kind: 'prompt', label: 'Waiting for you', subject: names ? `Connect ${names}` : 'Connect an app or MCP server', key: `conn:${turn.connection.opId}` }
   }
   const running = turn.tools.filter(t => t.status === 'running')
   if (running.length) {

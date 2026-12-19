@@ -47,6 +47,7 @@ export function pageMenuModel(p: PageMenuPayload): PageMenuItem[][] {
       { id: 'link-open-window', label: 'Open link in new window' },
       { id: 'link-copy', label: 'Copy link address' },
       ...(p.linkText.trim() ? [{ id: 'link-copy-text', label: 'Copy link text' }] : []),
+      { id: 'link-clip', label: 'Add link to Notes-Vault' },
       { id: 'link-save', label: 'Save link as...' }
     ])
   }
@@ -68,7 +69,8 @@ export function pageMenuModel(p: PageMenuPayload): PageMenuItem[][] {
     const shown = selection.replace(/\s+/g, ' ')
     sections.push([
       { id: 'selection-copy', label: 'Copy', hint: 'Ctrl+C' },
-      { id: 'selection-search', label: `Search the web for \u201c${shown.length > SEARCH_LABEL_MAX ? `${shown.slice(0, SEARCH_LABEL_MAX)}\u2026` : shown}\u201d` }
+      { id: 'selection-search', label: `Search the web for \u201c${shown.length > SEARCH_LABEL_MAX ? `${shown.slice(0, SEARCH_LABEL_MAX)}\u2026` : shown}\u201d` },
+      { id: 'selection-clip', label: 'Add to Notes-Vault' }
     ])
   }
   if (p.isEditable) {
@@ -86,7 +88,8 @@ export function pageMenuModel(p: PageMenuPayload): PageMenuItem[][] {
       { id: 'page-back', label: 'Back', disabled: !p.canGoBack },
       { id: 'page-forward', label: 'Forward', disabled: !p.canGoForward },
       { id: 'page-reload', label: 'Reload' },
-      { id: 'page-copy-url', label: 'Copy page address' }
+      { id: 'page-copy-url', label: 'Copy page address' },
+      { id: 'page-clip', label: 'Add page to Notes-Vault' }
     ])
   }
   return sections

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GEdge, GraphData, GraphHealth } from '../../shared/graph-types'
+import { opsPulse } from '../opsPulse'
 import { fetchHonchoNodes } from './honcho'
 import { scanSources } from './scan'
 import { auditReport, discoverVaultSources, memoryDir, skillsDir } from './sources'
@@ -33,18 +34,40 @@ async function scan(): Promise<GraphData> {
 }
 
 async function health(): Promise<GraphHealth> {
-  const report = await readJson(auditReport())
-  const mem = memoryDir()
-  const memory = await Promise.all((['MEMORY.md', 'USER.md'] as const).map(async file => {
-    const text = await readFile(join(mem, file), 'utf8').catch(() => '')
-    const cap = report?.measurements?.[file]?.cap
-    return { file, chars: text.length, cap: typeof cap === 'number' && cap > 0 ? cap : CAPS[file] }
-  }))
-  const first = Array.isArray(report?.findings) ? report.findings[0] : undefined
-  const audit = report && typeof report.when === 'string'
-    ? { when: report.when, findings: Array.isArray(report.findings) ? report.findings.length : 0, ...(first ? { first: `${first.code ?? ''} ${first.detail ?? ''}`.trim() } : {}) }
-    : null
-  return { memory, audit }
+  return opsPulse.read('graph:health', 15_000, async () => {
+    const report = await readJson(auditReport())
+    const mem = memoryDir()
+    const memory = await Promise.all((['MEMORY.md', 'USER.md'] as const).map(async file => {
+      const text = await readFile(join(mem, file), 'utf8').catch(() => '')
+      const cap = report?.measurements?.[file]?.cap
+      return { file, chars: text.length, cap: typeof cap === 'number' && cap > 0 ? cap : CAPS[file] }
+    }))
+    const findings: Array<Record<string, unknown>> = Array.isArray(report?.findings) ? report.findings : []
+    const first = findings[0]
+    const issueSet = new Set<string>()
+    const addIfPath = (raw: unknown) => {
+      if (typeof raw !== 'string') return
+      const s = raw.trim()
+      if (!s || s.length > 300) return
+      if (s.includes('/') || s.includes('\\') || /\.md$/i.test(s)) issueSet.add(s)
+    }
+    for (const f of findings) {
+      for (const k of ['path', 'file', 'note']) addIfPath(f?.[k])
+      if (Array.isArray(f?.paths)) {
+        for (const p of f.paths) addIfPath(p)
+      }
+    }
+    const issuePaths = [...issueSet].slice(0, 200)
+    const audit = report && typeof report.when === 'string'
+      ? {
+          when: report.when,
+          findings: findings.length,
+          ...(first ? { first: `${first.code ?? ''} ${first.detail ?? ''}`.trim() } : {}),
+          ...(issuePaths.length ? { issuePaths } : {})
+        }
+      : null
+    return { memory, audit }
+  })
 }
 
 export function registerGraphIpc(

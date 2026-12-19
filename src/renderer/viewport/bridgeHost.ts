@@ -5,7 +5,7 @@ import { type Caller, callerKey, closeRefusal, CREDENTIAL_FILE, openRefusal, par
 import { formatFileForAgent } from '../../shared/fileObservation'
 import { resolveSessionFiles } from '../../shared/sessionFiles'
 import type { FarAction, RemoteTab } from '../../shared/popout'
-import type { PluginTabId } from '../plugins/registry'
+import { isKnownPluginTabId, type PluginTabId } from '../plugins/registry'
 import { liveStores } from '../chat/panes'
 import { useChat } from '../chat/useChat'
 import { useSessions } from '../sessions/useSessions'
@@ -453,14 +453,16 @@ function open(args: Args, caller: Caller): unknown {
     const sec = text(args.section)
     const valid = sec === 'skills' || sec === 'plugins' || sec === 'connectors' || sec === 'toolsets' ? sec : undefined
     id = state.openCapabilities(valid, quiet)
+  } else if (kind === 'model-lab') {
+    id = state.openModelLab(quiet)
   } else if (kind === 'plugin') {
     const pid = text(args.pluginId)
-    if (pid !== 'memory' && pid !== 'memory-wiki' && pid !== 'security' && pid !== 'obsidian') throw new Error(`unknown plugin tab ${pid}; use memory, memory-wiki, security or obsidian`)
+    if (!isKnownPluginTabId(pid)) throw new Error(`unknown plugin tab id: ${pid}`)
     id = state.openPlugin(pid as PluginTabId, quiet)
   } else if (kind === 'graph') {
     if (!quiet) state.activate('graph')
     id = 'graph'
-  } else throw new Error('open needs kind mail with account, web with url, file with path, terminal, artifacts, project, capabilities, plugin or graph')
+  } else throw new Error('open needs kind mail with account, web with url, file with path, terminal, artifacts, project, capabilities, model-lab, plugin or graph')
   const made = useTabs.getState().tabs.length > before
   if (made && caller.session) useTabs.getState().own(id, caller.session)
   lastTab.set(callerKey(caller), id)

@@ -1,6 +1,6 @@
 {
   "name": "hermes-workstation-os",
-  "version": "1.1.0",
+  "version": "1.1.4",
   "description": "Widescreen Electron command center for Hermes Agent on Windows 11 (optimized for OpenRouter and Nous)",
   "license": "MIT",
   "private": true,

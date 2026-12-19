@@ -1,4 +1,4 @@
-import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, ExternalLink, Filter, Folder, FolderTree, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, Puzzle, RotateCcw, Rows3, Search, Settings, SquarePen, Tag, X } from 'lucide-react'
+import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, ExternalLink, Filter, FlaskConical, Folder, FolderTree, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, Puzzle, RotateCcw, Rows3, Search, Settings, SquarePen, Tag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionHit } from '../../shared/types'
 import { queuedSettlement, type TurnState } from '../chat/reduceTurn'
@@ -6,9 +6,9 @@ import { liveStores, onPaneStoresChange, openBeside, paneStore } from '../chat/p
 import { useChat } from '../chat/useChat'
 import { Orb } from '../context/Orb'
 import { orbFor } from '../context/orbMap'
-import { PLUGIN_TABS } from '../plugins/registry'
+import { PLUGIN_TABS, usePluginTabs } from '../plugins/registry'
 import { terminalReady } from '../viewport/terminalRegistry'
-import { openArtifacts, openCapabilities, openPlugin, openProject, openSettings, openTerminal, useTabs } from '../viewport/useTabs'
+import { openArtifacts, openCapabilities, openModelLab, openPlugin, openProject, openSettings, openTerminal, useTabs } from '../viewport/useTabs'
 import { Menu } from '../ui/Menu'
 import { useCronPanel } from '../cron/CronPanel'
 import { isFailedStatus, isPaused } from '../cron/cronLogic'
@@ -397,6 +397,13 @@ export function Sidebar() {
   }, [needle])
   const more = useMemo(() => { const shown = new Set(groups.flatMap(g => g.rows.map(r => r.session_id))); return needle.length < 3 ? [] : hits.filter(h => !shown.has(h.session_id)) }, [hits, groups, needle])
   const closeMenu = () => { const id = menu?.row.session_id; setMenu(null); if (id) document.querySelector<HTMLElement>(`[data-session="${CSS.escape(id)}"]`)?.focus() }
+  const dynamicPlugins = usePluginTabs(s => s.dynamicTabs)
+  const pluginStatus = usePluginTabs(s => s.status)
+  const pluginsLoaded = usePluginTabs(s => s.loaded)
+  const visiblePluginTabs = useMemo(() => {
+    const builtins = PLUGIN_TABS.filter(p => !p.hideWhenUninstalled || (pluginsLoaded && pluginStatus[p.backendId] === true))
+    return [...builtins, ...dynamicPlugins]
+  }, [dynamicPlugins, pluginStatus, pluginsLoaded])
   const [archiveRev, setArchiveRev] = useState(0)
   // Metadata writes go through the shared `mutateSession` helper (fenced across right column + beside panes, cleans up open tabs).
   const act = async (r: SessionRow, action: MutateAction, title?: string): Promise<boolean> => {
@@ -469,14 +476,17 @@ export function Sidebar() {
         <button type="button" className="row w-full" data-nav="capabilities" title="Open Capabilities in the canvas: skills, plugins, MCP connectors and toolsets" onClick={() => openCapabilities()}>
           <Puzzle size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Capabilities</span>
         </button>
+        <button type="button" className="row w-full" data-nav="model-lab" title="Open Model Lab & Prompt Arena in the canvas: compare models side by side and inspect workload telemetry" onClick={() => openModelLab()}>
+          <FlaskConical size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Model Lab</span>
+        </button>
         <button type="button" className="row w-full" data-nav="plugins-group" aria-expanded={pluginsOpen} title={pluginsOpen ? 'Hide the plugin tabs in this list' : 'Show the plugin tabs in this list'} onClick={togglePluginsNav}>
           <ChevronRight size={15} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${pluginsOpen ? 'rotate-90' : ''}`} />
           <span className={NAV_LABEL}>Plugins</span>
-          <span className={NAV_NOTE}>{PLUGIN_TABS.length}</span>
+          <span className={NAV_NOTE}>{visiblePluginTabs.length}</span>
         </button>
         {pluginsOpen ? (
           <div className="pl-3">
-            {PLUGIN_TABS.map(p => {
+            {visiblePluginTabs.map(p => {
               const Icon = p.icon
               return (
                 <button key={p.id} type="button" className="row w-full" data-nav={p.id} title={`Open ${p.title} in the canvas: ${p.description}`} onClick={() => openPlugin(p.id)}>

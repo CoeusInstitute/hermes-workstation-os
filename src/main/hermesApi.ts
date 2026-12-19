@@ -1,12 +1,15 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 import {
   type ArtifactMessageRow, type ArtifactRecord, type ArtifactSessionSummary, collectArtifactsForSession
 } from '../shared/artifacts'
+import { compileManifestRoutePattern, type DynamicPluginTabManifest, parsePluginTabManifest } from '../shared/pluginManifest'
+import { hermesHome } from './attach'
 import { assertSafeLocalPath } from './files'
 import { hermesFetchJson } from './hermesHttp'
+import { opsPulse } from './opsPulse'
 import { catalogArt, trimCatalog } from '../shared/pluginOutcome'
 import { safeSegment } from '../shared/settings'
 import { serialQueue } from '../shared/serial'
@@ -47,6 +50,53 @@ const PLUGIN_ROUTES: Record<string, Array<{ method: string; pattern: RegExp }>> 
     { method: 'POST', pattern: /^\/refresh(\?.*)?$/ }
   ]
 }
+
+/** Dynamic route table discovered from installed plugins' `workstation-tab.json` (or `plugin.json -> workstation_tab`). */
+const dynamicManifests = new Map<string, DynamicPluginTabManifest>()
+const dynamicRoutes = new Map<string, Array<{ method: string; pattern: RegExp }>>()
+
+/** Scans `<hermesHome>/plugins/*` for optional declarative Canvas tab manifests (strictly validated; built-ins take precedence). */
+export async function discoverPluginManifests(pluginsRoot = join(hermesHome(), 'plugins'), force = false): Promise<DynamicPluginTabManifest[]> {
+  return opsPulse.read(`plugins:manifests:${pluginsRoot}`, 15_000, async () => {
+    const nextManifests = new Map<string, DynamicPluginTabManifest>()
+    const nextRoutes = new Map<string, Array<{ method: string; pattern: RegExp }>>()
+    const found: DynamicPluginTabManifest[] = []
+    let entries: string[]
+    try {
+      entries = await readdir(pluginsRoot)
+    } catch {
+      dynamicManifests.clear()
+      dynamicRoutes.clear()
+      return []
+    }
+    for (const dirName of entries) {
+      if (dirName.startsWith('.') || ALLOWED_PLUGINS.has(dirName)) continue
+      const pluginDir = join(pluginsRoot, dirName)
+      let raw: unknown = null
+      try {
+        raw = JSON.parse(await readFile(join(pluginDir, 'workstation-tab.json'), 'utf8'))
+      } catch {
+        try {
+          const pkg = JSON.parse(await readFile(join(pluginDir, 'plugin.json'), 'utf8'))
+          if (pkg?.workstation_tab) raw = pkg.workstation_tab
+        } catch { /* no manifest */ }
+      }
+      if (!raw) continue
+      const parsed = parsePluginTabManifest(raw, dirName)
+      if (!parsed || ALLOWED_PLUGINS.has(parsed.backendId) || nextManifests.has(parsed.backendId)) continue
+      nextManifests.set(parsed.backendId, parsed)
+      nextRoutes.set(parsed.backendId, parsed.routes.map(r => ({ method: r.method, pattern: compileManifestRoutePattern(r.path, r.method) })))
+      found.push(parsed)
+    }
+    found.sort((a, b) => a.title.localeCompare(b.title))
+    // Swap atomically after scanning completes so concurrent `plugins:rest` calls never see empty intermediate maps.
+    dynamicManifests.clear()
+    dynamicRoutes.clear()
+    for (const [k, v] of nextManifests) dynamicManifests.set(k, v)
+    for (const [k, v] of nextRoutes) dynamicRoutes.set(k, v)
+    return found
+  }, force)
+}
 const IMAGE_MIMES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif'
@@ -59,7 +109,9 @@ const ARTIFACT_MAX_PAGES_PER_SESSION = 8
 export function safePluginSuffix(raw: unknown, pluginId?: string, method = 'GET'): string {
   if (typeof raw !== 'string' || !raw.trim()) throw new Error('plugin path is required')
   const suffix = raw.startsWith('/') ? raw : `/${raw}`
-  const pathname = suffix.split(/[?#]/, 1)[0]
+  const qIdx = suffix.search(/[?#]/)
+  const pathname = qIdx >= 0 ? suffix.slice(0, qIdx) : suffix
+  const query = qIdx >= 0 ? suffix.slice(qIdx) : ''
   if (pathname.includes('\\') || pathname.includes('\0')) {
     throw new Error('illegal path traversal')
   }
@@ -72,8 +124,10 @@ export function safePluginSuffix(raw: unknown, pluginId?: string, method = 'GET'
   }
   if (pluginId) {
     const verb = method.toUpperCase()
-    const allowed = PLUGIN_ROUTES[pluginId]
-    if (!allowed || !allowed.some(r => r.method === verb && r.pattern.test(suffix))) {
+    const allowed = PLUGIN_ROUTES[pluginId] ?? dynamicRoutes.get(pluginId)
+    // Test allowlist against decoded pathname (+ query) so `%2F` can never smuggle extra path segments past `:param`.
+    const candidate = `${decoded}${query}`
+    if (!allowed || !allowed.some(r => r.method === verb && r.pattern.test(candidate))) {
       throw new Error(`disallowed plugin route: ${verb} ${pluginId}${pathname}`)
     }
   }
@@ -283,6 +337,7 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
     const action = enabled === true ? 'enable' : 'disable'
     return pluginToggleQueue(() =>
       hermesFetchJson(`/api/dashboard/agent-plugins/${safeKey}/${action}`, { method: 'POST', body: {}, timeoutMs: 90_000 })
+        .finally(() => opsPulse.invalidate('plugins:'))
     )
   })
   ipcMain.handle('cap:plugins-catalog', async event => {
@@ -310,7 +365,7 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
         enable: b.enable !== false
       },
       timeoutMs: 330_000
-    })
+    }).finally(() => opsPulse.invalidate('plugins:'))
   })
   ipcMain.handle('cap:plugins-update', (event, name: unknown, opts?: unknown) => {
     fromWindow(event)
@@ -321,16 +376,18 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
       method: 'POST',
       body: { ...(o.accept_capabilities === true ? { accept_capabilities: true } : {}), ...(o.force === true ? { force: true } : {}) },
       timeoutMs: 330_000
-    })
+    }).finally(() => opsPulse.invalidate('plugins:'))
   })
   ipcMain.handle('cap:plugins-update-all', event => {
     fromWindow(event)
     // One plugin after another, each a clone or pull plus a scan: eight took 4 min 40 s on 2026-11-25.
     return hermesFetchJson('/api/dashboard/agent-plugins/update-all', { method: 'POST', body: {}, timeoutMs: 900_000 })
+      .finally(() => opsPulse.invalidate('plugins:'))
   })
   ipcMain.handle('cap:plugins-remove', (event, name: unknown) => {
     fromWindow(event)
     return hermesFetchJson(`/api/dashboard/agent-plugins/${safePluginKeyPath(name)}`, { method: 'DELETE', timeoutMs: 60_000 })
+      .finally(() => opsPulse.invalidate('plugins:'))
   })
   ipcMain.handle('cap:plugins-auto-update-get', event => { fromWindow(event); return hermesFetchJson('/api/dashboard/plugins/auto-update') })
   ipcMain.handle('cap:plugins-auto-update-set', (event, body: unknown) => {
@@ -340,6 +397,7 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
   ipcMain.handle('cap:plugins-rescan', event => {
     fromWindow(event)
     return hermesFetchJson('/api/dashboard/plugins/rescan', { method: 'GET' })
+      .finally(() => opsPulse.invalidate('plugins:'))
   })
 
   // Updates, Gateway Control, Analytics, Profiles, Checkpoints & Snapshot Backups
@@ -350,10 +408,12 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
   ipcMain.handle('ops:gateway-restart', event => {
     fromWindow(event)
     return hermesFetchJson('/api/gateway/restart', { method: 'POST', body: {}, timeoutMs: 30_000 })
+      .finally(() => opsPulse.invalidate())
   })
   ipcMain.handle('ops:gateway-stop', event => {
     fromWindow(event)
-    return hermesFetchJson('/api/gateway/stop?interrupt=true', { method: 'POST', body: {}, timeoutMs: 30_000 }) // the window's confirm already promises to interrupt; Hermes refuses with 409 while a session works otherwise
+    return hermesFetchJson('/api/gateway/stop?interrupt=true', { method: 'POST', body: {}, timeoutMs: 30_000 })
+      .finally(() => opsPulse.invalidate()) // the window's confirm already promises to interrupt; Hermes refuses with 409 while a session works otherwise
   })
   ipcMain.handle('ops:analytics-usage', (event, days?: unknown) => {
     fromWindow(event)
@@ -369,6 +429,7 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
   ipcMain.handle('ops:profile-activate', (event, name: unknown) => {
     fromWindow(event)
     return hermesFetchJson('/api/profiles/active', { method: 'POST', body: { name: String(name ?? '') } })
+      .finally(() => opsPulse.invalidate())
   })
   ipcMain.handle('ops:checkpoints-list', event => { fromWindow(event); return hermesFetchJson('/api/ops/checkpoints') })
   ipcMain.handle('ops:checkpoints-prune', event => {
@@ -404,34 +465,46 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
     return hermesFetchJson(`/api/providers/oauth/sessions/${safeSegment(sessionId)}`, { method: 'DELETE', timeoutMs: 15_000 })
   })
 
-  // Plugins (strictly namespace-scoped to allowlisted backend plugins)
-  ipcMain.handle('plugins:status', async event => {
+  // Plugins (strictly namespace-scoped to built-in + manifest-declared backend plugins, coalesced through opsPulse)
+  ipcMain.handle('plugins:manifests', (event, force?: unknown) => {
     fromWindow(event)
-    const probes: Array<[string, string]> = [
-      ['memory-wiki', '/api/plugins/memory-wiki/overview?subject_limit=1&day_limit=1'],
-      ['hermes-memory-ui', '/api/plugins/hermes-memory-ui/status'],
-      ['hermes-security', '/api/plugins/hermes-security/health'],
-      ['obsidian-memory', '/api/plugins/obsidian-memory/vaults']
-    ]
-    // False means Hermes serves no such plugin (404 "Plugin not found": removed, switched off, or not loaded since it was
-    // installed). A slow or failing route is still a mounted backend, and its tab shows that error itself.
-    const settled = await Promise.all(probes.map(async ([id, path]) => {
-      try { await hermesFetchJson(path, { timeoutMs: 8_000 }); return [id, true] as const } catch (err) {
-        return [id, !/^404\b/.test(String((err as Error)?.message ?? err))] as const
-      }
-    }))
-    return Object.fromEntries(settled)
+    return discoverPluginManifests(undefined, force === true)
   })
-  ipcMain.handle('plugins:rest', (event, pluginId: unknown, path: unknown, opts?: { method?: string; body?: unknown; timeoutMs?: number }) => {
+  ipcMain.handle('plugins:status', async (event, force?: unknown) => {
+    fromWindow(event)
+    if (force === true) opsPulse.invalidate('plugins:')
+    return opsPulse.read('plugins:status', 15_000, async () => {
+      const manifests = await discoverPluginManifests(undefined, force === true).catch(() => [] as DynamicPluginTabManifest[])
+      const probes: Array<[string, string]> = [
+        ['memory-wiki', '/api/plugins/memory-wiki/overview?subject_limit=1&day_limit=1'],
+        ['hermes-memory-ui', '/api/plugins/hermes-memory-ui/status'],
+        ['hermes-security', '/api/plugins/hermes-security/health'],
+        ['obsidian-memory', '/api/plugins/obsidian-memory/vaults'],
+        ...manifests.map(m => [m.backendId, `/api/plugins/${m.backendId}${m.probe}`] as [string, string])
+      ]
+      // False means Hermes serves no such plugin (404 "Plugin not found": removed, switched off, or not loaded since it was
+      // installed). A slow or failing route is still a mounted backend, and its tab shows that error itself.
+      const settled = await Promise.all(probes.map(async ([id, path]) => {
+        try { await hermesFetchJson(path, { timeoutMs: 8_000 }); return [id, true] as const } catch (err) {
+          return [id, !/^404\b/.test(String((err as Error)?.message ?? err))] as const
+        }
+      }))
+      return Object.fromEntries(settled)
+    }, force === true)
+  })
+  ipcMain.handle('plugins:rest', async (event, pluginId: unknown, path: unknown, opts?: { method?: string; body?: unknown; timeoutMs?: number }) => {
     fromWindow(event)
     const id = String(pluginId ?? '')
-    if (!ALLOWED_PLUGINS.has(id)) throw new Error(`plugin not allowed: ${id}`)
+    if (!ALLOWED_PLUGINS.has(id) && !dynamicManifests.has(id)) {
+      await discoverPluginManifests().catch(() => [])
+    }
+    if (!ALLOWED_PLUGINS.has(id) && !dynamicManifests.has(id)) throw new Error(`plugin not allowed: ${id}`)
     const method = (opts?.method ?? 'GET').toUpperCase()
     const suffix = safePluginSuffix(path, id, method)
     return hermesFetchJson(`/api/plugins/${id}${suffix}`, {
       method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       ...(opts?.body !== undefined ? { body: opts.body } : {}),
-      timeoutMs: typeof opts?.timeoutMs === 'number' ? Math.min(60_000, Math.max(2_000, opts.timeoutMs)) : 20_000
+      timeoutMs: typeof opts?.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) ? Math.min(60_000, Math.max(2_000, opts.timeoutMs)) : 20_000
     })
   })
 }

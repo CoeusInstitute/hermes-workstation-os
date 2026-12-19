@@ -6,6 +6,8 @@
  * inspired by Opensky (MIT, Copyright (c) 2026 Saad Kamal and Opensky contributors).
  */
 
+import { compactMetaForUrl } from './tabCompactRules'
+
 export type VoiceControlMode = 'off' | 'observe' | 'on'
 export type VoiceControlScope = 'composer' | 'workstation' | 'global'
 export type VoiceSearchEngine = 'duckduckgo' | 'google' | 'perplexity'
@@ -14,10 +16,14 @@ export type VoiceClarifyReplyMode = 'alt' | 'auto'
 export type VoiceUnprefixedPolicy = 'smart' | 'clarify' | 'submit' | 'draft'
 export type VoiceSurface = 'windows' | 'workstation'
 
+export type VoiceRecipeStepKind = 'loadout' | 'open-url' | 'open-app' | 'open-tab' | 'prompt' | 'win-snap' | 'clip-page'
+
 export interface VoiceRecipeStep {
-  kind: 'loadout' | 'open-url' | 'open-app'
+  kind: VoiceRecipeStepKind
   target: string
   profile?: 'work' | 'personal'
+  /** For `prompt` steps: when true, submits immediately after staging into the active conversation. */
+  submit?: boolean
 }
 
 export interface VoiceRecipe {
@@ -162,7 +168,7 @@ export interface VoiceRouteContext {
 }
 
 export type DirectAction =
-  | { kind: 'shell'; action: 'new-session' | 'stop-turn' | 'clear-draft' | 'send-draft' | 'open-settings' | 'open-voice-settings' | 'open-graph' | 'open-terminal' | 'open-artifacts' | 'open-project' | 'open-capabilities' | 'open-cron' | 'open-palette' | 'toggle-sidebar' | 'show-sidebar' | 'hide-sidebar' | 'toggle-metrics' | 'collapse-metrics' | 'expand-metrics' | 'focus-chat' | 'sleep-inactive-tabs' | 'start-record' | 'stop-record' | 'annotate' | 'undo' | 'forget-voice-choices' }
+  | { kind: 'shell'; action: 'new-session' | 'stop-turn' | 'clear-draft' | 'send-draft' | 'open-settings' | 'open-voice-settings' | 'open-graph' | 'open-terminal' | 'open-artifacts' | 'open-project' | 'open-capabilities' | 'open-model-lab' | 'clip-page' | 'open-cron' | 'open-palette' | 'toggle-sidebar' | 'show-sidebar' | 'hide-sidebar' | 'toggle-metrics' | 'collapse-metrics' | 'expand-metrics' | 'focus-chat' | 'sleep-inactive-tabs' | 'start-record' | 'stop-record' | 'annotate' | 'undo' | 'forget-voice-choices' }
   | { kind: 'search'; query: string; profile: 'work' | 'personal' }
   | { kind: 'find-on-page'; query: string }
   | { kind: 'loadout'; id: string; name: string }
@@ -532,6 +538,19 @@ export function matchUsedSite(hosts: readonly string[], spoken: string): string 
   return named.length > 1 || named[0] === domains[0] ? domains[0] : named[0]
 }
 
+function compactMatchesQuery(url: string, core: string): boolean {
+  const meta = compactMetaForUrl(url)
+  if (!meta) return false
+  const compactCore = core.replace(/[\s-]+/g, '')
+  const exactMatch = (candidate: string) => {
+    const clean = bareWords(candidate)
+    if (!clean) return false
+    return clean === core || clean.replace(/[\s-]+/g, '') === compactCore
+  }
+  if (exactMatch(meta.label)) return true
+  return Boolean(meta.aliases?.some(exactMatch))
+}
+
 function findMatchingTabs(query: string, tabs: readonly RouteTabCandidate[]): RouteTabCandidate[] {
   const q = bareWords(query)
   if (!q) return []
@@ -545,7 +564,11 @@ function findMatchingTabs(query: string, tabs: readonly RouteTabCandidate[]): Ro
     const title = bareWords(t.title)
     const host = (() => { try { return new URL(t.url).hostname.replace(/^www\./, '').toLowerCase() } catch { return '' } })()
     if (core === 'x') return host === 'x.com' || host === 'twitter.com'
-    return holdsName(title, core) || holdsName(host, core) || (core === 'gmail' && host.includes('mail.google')) || (core === 'outlook' && host.includes('outlook.'))
+    return compactMatchesQuery(t.url, core)
+      || holdsName(title, core)
+      || holdsName(host, core)
+      || (core === 'gmail' && host.includes('mail.google'))
+      || (core === 'outlook' && host.includes('outlook.'))
   })
 }
 
@@ -560,7 +583,7 @@ function findMatchingBookmarks(query: string, bookmarks: readonly RouteBookmarkC
     const title = bareWords(b.title)
     const host = (() => { try { return new URL(b.url).hostname.replace(/^www\./, '').toLowerCase() } catch { return '' } })()
     if (core === 'x') return host === 'x.com' || host === 'twitter.com'
-    return holdsName(title, core) || holdsName(host, core)
+    return compactMatchesQuery(b.url, core) || holdsName(title, core) || holdsName(host, core)
   })
   return { matches, profile: wantPersonal ? 'personal' : wantWork ? 'work' : undefined }
 }
@@ -624,6 +647,12 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
   }
   if (/^(?:open |show )?capabilities(?: tab)?$/.test(lower)) {
     return { actions: [{ kind: 'shell', action: 'open-capabilities' }], label: 'Capabilities' }
+  }
+  if (/^(?:open |show )?(?:model[ -]lab|prompt[ -]arena)(?: tab)?$/.test(lower)) {
+    return { actions: [{ kind: 'shell', action: 'open-model-lab' }], label: 'Model Lab' }
+  }
+  if (/^(?:clip|save|add)(?: (?:this|the)(?: (?:page|tab))?| page| tab)? to (?:my )?(?:notes?[ -]vault|notes)$/.test(lower)) {
+    return { actions: [{ kind: 'shell', action: 'clip-page' }], label: 'Clip to Notes-Vault' }
   }
   if (/^(?:open |show )?(?:scheduled jobs|cron(?: jobs)?)$/.test(lower)) {
     return { actions: [{ kind: 'shell', action: 'open-cron' }], label: 'Scheduled jobs' }
@@ -1115,8 +1144,11 @@ const short = (v: unknown, max: number): string => String(v ?? '').replace(/\s+/
 export function buildIntentRequest(transcript: string, ctx: VoiceRouteContext, openApps: readonly string[] = []): VoiceIntentRequest {
   const tabLine = (t: RouteTabCandidate) => {
     const host = hostOf(t.url)
+    const compact = compactMetaForUrl(t.url)?.label
     const title = short(t.title, 40)
-    return `${t.index}. ${title || t.kind}${host ? ` (${host})` : ''}${t.profile === 'personal' ? ' [personal]' : ''}${t.slot ? ' [own window]' : ''}${t.id === ctx.activeTab?.id ? ' [active]' : ''}`
+    const titleIsBareHost = !title || title.toLowerCase() === host.toLowerCase() || title.toLowerCase() === `www.${host.toLowerCase()}`
+    const shown = titleIsBareHost && compact ? compact : (title || compact || t.kind)
+    return `${t.index}. ${shown}${host ? ` (${host})` : ''}${t.profile === 'personal' ? ' [personal]' : ''}${t.slot ? ' [own window]' : ''}${t.id === ctx.activeTab?.id ? ' [active]' : ''}`
   }
   return {
     transcript: short(transcript, 400),
@@ -1139,7 +1171,7 @@ const INTENT_INSTRUCTIONS = `You route one spoken command to Hermes Workstation 
 {"hermes":true}  everything else: files, email, calendar, memory, research, writing, code, several steps, or not a control command.
 
 ACTIONS, exactly these shapes:
-{"kind":"shell","action":"new-session|stop-turn|clear-draft|open-settings|open-voice-settings|open-graph|open-terminal|open-artifacts|open-project|open-capabilities|open-cron|open-palette|toggle-sidebar|toggle-metrics|focus-chat|sleep-inactive-tabs|start-record|stop-record|annotate|undo"}
+{"kind":"shell","action":"new-session|stop-turn|clear-draft|open-settings|open-voice-settings|open-graph|open-terminal|open-artifacts|open-project|open-capabilities|open-model-lab|clip-page|open-cron|open-palette|toggle-sidebar|toggle-metrics|focus-chat|sleep-inactive-tabs|start-record|stop-record|annotate|undo"}
 {"kind":"search","query":"..","profile":"work|personal"}  web search in a new tab
 {"kind":"find-on-page","query":".."}
 {"kind":"loadout","name":"one of LOADOUTS"}
@@ -1181,7 +1213,7 @@ export function intentPrompt(raw: unknown): { instructions: string; input: strin
   return { instructions: INTENT_INSTRUCTIONS, input: lines.join('\n') }
 }
 
-const SHELL_ACTIONS = new Set(['new-session', 'stop-turn', 'clear-draft', 'open-settings', 'open-voice-settings', 'open-graph', 'open-terminal', 'open-artifacts', 'open-project', 'open-capabilities', 'open-cron', 'open-palette', 'toggle-sidebar', 'toggle-metrics', 'focus-chat', 'sleep-inactive-tabs', 'start-record', 'stop-record', 'annotate', 'undo'])
+const SHELL_ACTIONS = new Set(['new-session', 'stop-turn', 'clear-draft', 'open-settings', 'open-voice-settings', 'open-graph', 'open-terminal', 'open-artifacts', 'open-project', 'open-capabilities', 'open-model-lab', 'clip-page', 'open-cron', 'open-palette', 'toggle-sidebar', 'toggle-metrics', 'focus-chat', 'sleep-inactive-tabs', 'start-record', 'stop-record', 'annotate', 'undo'])
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | null => (allowed.includes(v as T) ? (v as T) : null)
 
 /** One action of the model's reply as the action this window runs, or null: every field is checked against the catalog and the live lists. */

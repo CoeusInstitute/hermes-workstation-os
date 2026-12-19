@@ -3,6 +3,7 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { VoiceListenEvent, VoiceNarrateRequest, VoiceQuickAnswerRequest, VoiceQuickAnswerResult, VoiceStreamEvent, VoiceWarmResult } from '../shared/types'
 import { intentPrompt } from '../shared/voiceControl'
 import { hermesFetchJson, mintAudioStreamDial, readTicketLine, warmTickets } from './hermesHttp'
+import { opsPulse } from './opsPulse'
 
 interface GatewayCaller { request(method: string, params?: Record<string, unknown>): Promise<unknown> }
 
@@ -294,10 +295,12 @@ export function registerVoiceIpc(
           ...(res.error ? { error: String(res.error) } : {})
         }
         lastWarm = out
+        opsPulse.recordVoice({ ok, provider: out.provider, lastWarmMs: out.elapsedMs, error: out.error })
         return out
       } catch (error) {
         const out: VoiceWarmResult = { ok: false, elapsedMs: Date.now() - started, error: String((error as Error)?.message ?? error) }
         lastWarm = out
+        opsPulse.recordVoice({ ok: false, lastWarmMs: out.elapsedMs, error: out.error })
         return out
       } finally {
         if (warmInFlight === promise) warmInFlight = null
@@ -324,7 +327,15 @@ export function registerVoiceIpc(
   ipcMain.handle('voice:transcribe', async (event, audio: unknown, mime: unknown) => {
     fromWindow(event)
     const checked = checkAudio(audio, mime)
-    return { text: await transcribe(fetchJson, checked.bytes, checked.mime) }
+    const started = Date.now()
+    try {
+      const text = await transcribe(fetchJson, checked.bytes, checked.mime)
+      opsPulse.recordVoice({ ok: true, lastTranscribeMs: Date.now() - started })
+      return { text }
+    } catch (err) {
+      opsPulse.recordVoice({ ok: false, lastTranscribeMs: Date.now() - started, error: String((err as Error)?.message ?? err) })
+      throw err
+    }
   })
 
   ipcMain.handle('voice:speak', async (event, text: unknown) => {

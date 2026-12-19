@@ -14,6 +14,7 @@ export const SOURCE_UI: Record<string, { label: string; token: string }> = {
   vault2: { label: 'Vault 2', token: '--g-vault-2' },
   vault3: { label: 'Vault 3', token: '--g-vault-3' },
   vault4: { label: 'Vault 4', token: '--g-vault-4' },
+  notes: { label: 'Notes', token: '--g-extra' },
   skills: { label: 'Skills', token: '--g-skill' },
   memory: { label: 'Memory', token: '--g-memory' },
   honcho: { label: 'Honcho', token: '--g-honcho' },
@@ -56,13 +57,22 @@ export function cssToColor(css: string): THREE.Color {
   return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace)
 }
 
-export type Palette = Record<string, THREE.Color> & { edge: THREE.Color; active: THREE.Color; fresh: THREE.Color; activePath: THREE.Color; freshPath: THREE.Color; fog: THREE.Color }
+export type Palette = Record<string, THREE.Color> & {
+  edge: THREE.Color; active: THREE.Color; fresh: THREE.Color
+  activePath: THREE.Color; freshPath: THREE.Color; fog: THREE.Color
+  warn: THREE.Color; alert: THREE.Color; accent: THREE.Color
+}
 
 export function readPalette(): Palette {
   // A token may itself be an expression, so let the browser resolve it as the colour of a hidden element.
   const el = document.body.appendChild(document.createElement('span'))
   const read = (token: string) => { el.style.color = `var(${token})`; return cssToColor(getComputedStyle(el).color) }
-  const out: Record<string, THREE.Color> = { edge: read('--g-edge'), active: read('--g-active'), fresh: read('--g-new'), activePath: read('--g-active-path'), freshPath: read('--g-new-path'), fog: read('--sunk'), extra: read('--g-extra') }
+  const out: Record<string, THREE.Color> = {
+    edge: read('--g-edge'), active: read('--g-active'), fresh: read('--g-new'),
+    activePath: read('--g-active-path'), freshPath: read('--g-new-path'),
+    fog: read('--sunk'), extra: read('--g-extra'),
+    warn: read('--ng'), alert: read('--rk'), accent: read('--ac')
+  }
   for (const [key, { token }] of Object.entries(SOURCE_UI)) out[key] = read(token)
   el.remove()
   return out as Palette

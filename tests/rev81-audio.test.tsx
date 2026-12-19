@@ -322,7 +322,10 @@ describe('rev 81: the message field shows the live words and the level, and keep
   it('dictation with a preview: words and bars while it records, then the recording\'s transcript lands, not the preview', async () => {
     const v = fakeVoice({ preview: true, transcript: 'Check the production build.' })
     render(createElement(Composer))
-    fireEvent.click(screen.getByRole('button', { name: 'Dictate a message' }))
+    // Prompt Library sits in the idle slot beside Send; open Listening menu to start manual click dictation.
+    expect(screen.getByRole('button', { name: 'Prompt Library' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Listening' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Dictate into box' }))
     await waitFor(() => expect(v.onListenEvent).toHaveBeenCalled())
     expect(v.listenStart).toHaveBeenCalledWith('dictation', 48_000)
     const bars = document.querySelectorAll<HTMLElement>('[data-mic-bars] > span')

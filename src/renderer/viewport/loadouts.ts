@@ -3,7 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import type { BrowserProfile } from '../../shared/browserProfiles'
 import { cleanPopoutWindowSpec, type PopoutTab, type PopoutWindowSpec, type RemoteTab } from '../../shared/popout'
 import type { CapSection } from '../plugins/CapabilitiesTab'
-import { pluginTabById, type PluginTabId } from '../plugins/registry'
+import { isKnownPluginTabId, pluginTabById, type PluginTabId } from '../plugins/registry'
 import type { MailAccount, Tab } from './useTabs'
 
 /**
@@ -19,6 +19,7 @@ export type LoadoutItem =
   | { kind: 'artifacts' }
   | { kind: 'project' }
   | { kind: 'capabilities'; section?: CapSection }
+  | { kind: 'model-lab' }
   | { kind: 'plugin'; pluginId: PluginTabId }
 
 export interface TabLoadout {
@@ -81,6 +82,8 @@ export function captureLoadoutItems(tabs: readonly Tab[]): LoadoutItem[] {
       out.push({ kind: 'project' })
     } else if (t.kind === 'capabilities') {
       out.push({ kind: 'capabilities', ...(t.section ? { section: t.section } : {}) })
+    } else if (t.kind === 'model-lab') {
+      out.push({ kind: 'model-lab' })
     } else if (t.kind === 'plugin') {
       out.push({ kind: 'plugin', pluginId: t.pluginId })
     }
@@ -146,6 +149,7 @@ export function loadoutItemLabel(item: LoadoutItem): string {
   if (item.kind === 'artifacts') return 'Artifacts'
   if (item.kind === 'project') return 'Project'
   if (item.kind === 'capabilities') return 'Capabilities'
+  if (item.kind === 'model-lab') return 'Model Lab'
   return pluginTabById(item.pluginId)?.title ?? item.pluginId
 }
 
@@ -157,9 +161,9 @@ function validItem(i: unknown): i is LoadoutItem {
     case 'web': return typeof x.url === 'string' && (x.label === undefined || typeof x.label === 'string') && (x.profile === undefined || x.profile === 'work' || x.profile === 'personal')
     case 'mail': return x.account === 'outlook' || x.account === 'gmail' || x.account === 'gmail-work'
     case 'file': return typeof x.path === 'string'
-    case 'plugin': return typeof x.pluginId === 'string' && Boolean(pluginTabById(x.pluginId))
+    case 'plugin': return typeof x.pluginId === 'string' && isKnownPluginTabId(x.pluginId)
     case 'capabilities': return x.section === undefined || typeof x.section === 'string'
-    case 'terminal': case 'artifacts': case 'project': return true
+    case 'terminal': case 'artifacts': case 'project': case 'model-lab': return true
     default: return false
   }
 }

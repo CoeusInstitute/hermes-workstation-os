@@ -205,9 +205,23 @@ contextBridge.exposeInMainWorld('capabilities', {
 })
 
 contextBridge.exposeInMainWorld('plugins', {
-  status: () => ipcRenderer.invoke('plugins:status'),
+  status: (force?: boolean) => ipcRenderer.invoke('plugins:status', force === true),
+  manifests: (force?: boolean) => ipcRenderer.invoke('plugins:manifests', force === true),
   rest: (pluginId: string, path: string, opts?: { method?: string; body?: unknown; timeoutMs?: number }) =>
     ipcRenderer.invoke('plugins:rest', pluginId, path, opts)
+})
+
+contextBridge.exposeInMainWorld('modelLab', {
+  telemetry: (days?: number, force?: boolean) => ipcRenderer.invoke('model-lab:telemetry', days, force === true),
+  benchmarks: (models: string[], force?: boolean) => ipcRenderer.invoke('model-lab:benchmarks', models, force === true),
+  run: (req: unknown) => ipcRenderer.invoke('model-lab:run', req),
+  cancel: (runId: string) => ipcRenderer.invoke('model-lab:cancel', runId),
+  onDelta: subscribe('model-lab:delta')
+})
+
+contextBridge.exposeInMainWorld('vaultClip', {
+  save: (input: unknown) => ipcRenderer.invoke('vault:clip', input),
+  onClipped: subscribe('vault:clipped')
 })
 
 contextBridge.exposeInMainWorld('graph', {
@@ -263,7 +277,8 @@ contextBridge.exposeInMainWorld('ops', {
   stop: () => ipcRenderer.invoke('ops:stop'),
   onLine: subscribe('ops:line'),
   onDone: subscribe('ops:done'),
-  status: () => ipcRenderer.invoke('backend:status'),
+  status: (force?: boolean) => ipcRenderer.invoke('backend:status', force === true),
+  pulse: () => ipcRenderer.invoke('ops:pulse'),
   reconnect: () => ipcRenderer.invoke('backend:reconnect'),
   update: (options: { closeDesktop: boolean; target: string; rollback: boolean }) => ipcRenderer.invoke('update:start', options),
   cronRun: (jobId: string) => ipcRenderer.invoke('cron:run', jobId),

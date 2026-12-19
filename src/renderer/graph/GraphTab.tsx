@@ -72,6 +72,12 @@ export default function GraphTab({ active = true, onOpenNote }: { active?: boole
     const timer = setTimeout(() => void fetchAll(true).then(failure => { if (failure !== undefined) setRefresh(r => ({ ...r, failure })) }), 3000)
     return () => clearTimeout(timer)
   }, [stale, fetchAll])
+  // Manual Notes-Vault clips rescan the globe without diffing so user-clipped notes are never marked as agent-created.
+  useEffect(() => {
+    const onRefresh = () => { void fetchAll(false) }
+    window.addEventListener('hw:graph-refresh', onRefresh)
+    return () => window.removeEventListener('hw:graph-refresh', onRefresh)
+  }, [fetchAll])
 
   const ready = load.state === 'ready' ? load : null
   const missing = ready ? ready.data.stats.missingRoots.map(id => sourceUi(id).label) : []
@@ -79,7 +85,7 @@ export default function GraphTab({ active = true, onOpenNote }: { active?: boole
     <div ref={wrap} className="h-full min-h-0">
     <PanelGroup direction="vertical" autoSaveId="hermes-workstation:v1:graph-split" className="h-full min-h-0">
       <Panel id="globe" order={1} defaultSize={62} minSize={30}>
-        {ready && globeMounted && <Globe data={ready.data} onOpenNote={onOpenNote} />}
+        {ready && globeMounted && <Globe data={ready.data} health={ready.health} onOpenNote={onOpenNote} />}
         {load.state === 'loading' && <p className="label p-4">Reading the vaults…</p>}
         {load.state === 'error' && (
           <div role="alert" className="flex items-center gap-3 p-4 text-sm text-rk">

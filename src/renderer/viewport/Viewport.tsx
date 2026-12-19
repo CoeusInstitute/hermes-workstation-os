@@ -1,11 +1,11 @@
-import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FolderOpen, FolderTree, Globe, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
+import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FlaskConical, FolderOpen, FolderTree, Globe, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BROWSER_PROFILES } from '../../shared/browserProfiles'
 import { isRunnable } from '../../shared/canvasFiles'
 import { hostOf } from '../../shared/loginFill'
 import type { PopoutTab, PopoutWindowSpec } from '../../shared/popout'
 import { PluginGate } from '../plugins/PluginGate'
-import { PLUGIN_TABS, pluginTabById } from '../plugins/registry'
+import { PLUGIN_TABS, PLUGINS_CHANGED, pluginTabById, usePluginTabs } from '../plugins/registry'
 import { IDLE_SLEEP_MS, MAX_HOT_FILE_TABS, MAX_HOT_PAGE_TABS, canSleepFileTab, canSleepTab, idleFileTabsToSleep, idleTabsToSleep, isTabKeptAwake, isTabSleepHeld, overflowFileTabsToSleep, overflowTabsToSleep, withActive, withoutIds } from './activated'
 import { holdMovedTab, isTabPiloted } from './bridgeHost'
 import { BrowserTab } from './BrowserTab'
@@ -20,17 +20,19 @@ import { useTwoClick } from '../ui/twoClick'
 import { MAIL } from './mail'
 import { compactTabMeta } from './tabCompact'
 import { terminalFor } from './terminalRegistry'
-import { activate, applyLoadout, close, dropIndex, knownFavicon, openArtifacts, openCapabilities, openFile, openMail, openPlugin, openProject, openTerminal, openWeb, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
+import { activate, applyLoadout, close, dropIndex, knownFavicon, openArtifacts, openCapabilities, openFile, openMail, openModelLab, openPlugin, openProject, openTerminal, openWeb, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
 import { useWorkflowRecord } from './useWorkflowRecord'
 import { isMediaPlaying, webviewFor } from './webviews'
 
 // Lazy-load heavy optional canvas tabs so neither cold boot nor browser popout windows parse CodeMirror, xterm, settings, chat or plugin views until opened.
 const CapabilitiesTab = lazy(() => import('../plugins/CapabilitiesTab').then(m => ({ default: m.CapabilitiesTab })))
+const DynamicPluginTab = lazy(() => import('../plugins/DynamicPluginTab').then(m => ({ default: m.DynamicPluginTab })))
 const MemoryTab = lazy(() => import('../plugins/MemoryTab').then(m => ({ default: m.MemoryTab })))
 const MemoryWikiTab = lazy(() => import('../plugins/MemoryWikiTab').then(m => ({ default: m.MemoryWikiTab })))
 const ObsidianTab = lazy(() => import('../plugins/ObsidianTab').then(m => ({ default: m.ObsidianTab })))
 const SecurityTab = lazy(() => import('../plugins/SecurityTab').then(m => ({ default: m.SecurityTab })))
 const ArtifactsTab = lazy(() => import('./ArtifactsTab').then(m => ({ default: m.ArtifactsTab })))
+const ModelLabTab = lazy(() => import('./ModelLabTab').then(m => ({ default: m.ModelLabTab })))
 const ChatPane = lazy(() => import('../chat/ChatPane').then(m => ({ default: m.ChatPane })))
 const LazyChatTabLabel = lazy(() => import('../chat/ChatPane').then(m => ({ default: m.ChatTabLabel })))
 const FileTab = lazy(() => import('./FileTab').then(m => ({ default: m.FileTab })))
@@ -87,8 +89,9 @@ function TabIcon({ tab, prominent = false, darkInvert = false, lightInvert = fal
               : tab.kind === 'project' ? <FolderTree size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
                 : tab.kind === 'chat' ? <MessageSquare size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
                   : tab.kind === 'capabilities' ? <Puzzle size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
-                    : tab.kind === 'plugin' ? (() => { const P = pluginTabById(tab.pluginId)?.icon ?? Puzzle; return <P size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> })()
-                      : tab.kind === 'settings' ? <Settings size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> : null
+                    : tab.kind === 'model-lab' ? <FlaskConical size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
+                      : tab.kind === 'plugin' ? (() => { const P = pluginTabById(tab.pluginId)?.icon ?? Puzzle; return <P size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> })()
+                        : tab.kind === 'settings' ? <Settings size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> : null
 }
 
 type PageTab = Extract<Tab, { kind: 'web' | 'mail' }>
@@ -106,7 +109,43 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   const loadouts = useLoadouts(s => s.loadouts)
   const saveLoadout = useLoadouts(s => s.save)
   const removeLoadout = useLoadouts(s => s.remove)
+  const dynamicPlugins = usePluginTabs(s => s.dynamicTabs)
+  const pluginStatus = usePluginTabs(s => s.status)
+  const pluginsLoaded = usePluginTabs(s => s.loaded)
   const [asking, setAsking] = useState<string | null>(null)
+
+  // Discover installed plugin tab manifests + mount status on boot, when gateway becomes ready, and whenever plugins change.
+  useEffect(() => {
+    if (popout) return
+    void usePluginTabs.getState().refresh()
+    const onChanged = () => void usePluginTabs.getState().refresh(true)
+    const offGw = window.gw?.onEvent?.(ev => {
+      if (ev.type === 'gateway.ready') void usePluginTabs.getState().refresh(true)
+    }) ?? (() => {})
+    window.addEventListener(PLUGINS_CHANGED, onChanged)
+    return () => {
+      window.removeEventListener(PLUGINS_CHANGED, onChanged)
+      offGw()
+    }
+  }, [popout])
+
+  // Notify the user in the active window (main OR popout) whenever a clip lands in Notes-Vault, and trigger a non-diff Globe refresh.
+  useEffect(() => {
+    if (!window.vaultClip?.onClipped) return
+    return window.vaultClip.onClipped(res => {
+      if (!res?.ok) {
+        toast(`Could not clip to Notes-Vault: ${res?.error || 'unknown error'}`)
+        return
+      }
+      if (!popout) window.dispatchEvent(new CustomEvent('hw:graph-refresh'))
+      toast(`${res.appended ? 'Appended to' : 'Added to'} Notes-Vault · ${res.folder}/${res.title}`)
+    })
+  }, [popout])
+
+  const visiblePluginTabs = useMemo(() => {
+    const builtins = PLUGIN_TABS.filter(p => !p.hideWhenUninstalled || (pluginsLoaded && pluginStatus[p.backendId] === true))
+    return [...builtins, ...dynamicPlugins]
+  }, [dynamicPlugins, pluginStatus, pluginsLoaded])
   const [savingLoadout, setSavingLoadout] = useState(false)
   const [loadoutName, setLoadoutName] = useState('')
   const [loadoutWindows, setLoadoutWindows] = useState<PopoutWindowSpec[]>([])
@@ -663,8 +702,9 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 <div className="divider my-1" />
                 {entry(close, <Layers {...ICON} />, 'Artifacts', openArtifacts, 'files, images, links')}
                 {entry(close, <FolderTree {...ICON} />, 'Project', openProject, 'files, changes')}
+                {entry(close, <FlaskConical {...ICON} />, 'Model Lab', openModelLab, 'compare, telemetry')}
                 {entry(close, <Puzzle {...ICON} />, 'Capabilities', () => openCapabilities(), 'skills, plugins, MCP')}
-                {PLUGIN_TABS.map(p => {
+                {visiblePluginTabs.map(p => {
                   const Icon = p.icon
                   return <div key={p.id}>{entry(close, <Icon {...ICON} />, p.title, () => openPlugin(p.id))}</div>
                 })}
@@ -824,15 +864,18 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 : tab.kind === 'project' ? (mounted(tab.id) ? <ProjectTab active={tab.id === active} /> : null)
                 : tab.kind === 'chat' ? (mounted(tab.id) ? <ChatPane tab={tab} active={tab.id === active} /> : null)
                 : tab.kind === 'capabilities' ? (mounted(tab.id) ? <CapabilitiesTab initialTab={tab.section} /> : null)
+                : tab.kind === 'model-lab' ? (mounted(tab.id) ? <ModelLabTab /> : null)
                 : tab.kind === 'plugin' ? (mounted(tab.id) ? (() => {
                   const def = pluginTabById(tab.pluginId)
-                  const view = tab.pluginId === 'memory-wiki' ? <MemoryWikiTab />
+                  const builtinView = tab.pluginId === 'memory-wiki' ? <MemoryWikiTab />
                     : tab.pluginId === 'memory' ? <MemoryTab />
                       : tab.pluginId === 'obsidian' ? <ObsidianTab active={tab.id === active} />
                         : tab.pluginId === 'security' ? <SecurityTab /> : null
+                  const view = builtinView ?? (def?.manifest ? <DynamicPluginTab manifest={def.manifest} /> : null)
                   // A tab kept from an older build, or a registry entry with no view here, is never drawn as another plugin's page.
-                  return def && view ? <PluginGate def={def}>{view}</PluginGate>
-                    : <p className="px-6 py-10 text-center text-sm text-tx3">This Workstation has no view for the plugin tab "{tab.pluginId}". Close the tab.</p>
+                  if (def && view) return <PluginGate def={def}>{view}</PluginGate>
+                  if (!pluginsLoaded) return <p className="px-6 py-10 text-center text-sm text-tx3">Loading plugin tab…</p>
+                  return <p className="px-6 py-10 text-center text-sm text-tx3">This Workstation has no view for the plugin tab "{tab.pluginId}". Close the tab.</p>
                 })() : null)
                   // A terminal's shell starts when the tab is first shown, like a page, and then keeps running while hidden.
                   : tab.kind === 'terminal' ? (mounted(tab.id) ? <TerminalTab tab={tab} active={tab.id === active} /> : null)

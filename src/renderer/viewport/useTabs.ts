@@ -34,7 +34,9 @@ export type Tab =
   | { id: string; kind: 'chat'; sessionId: string }
   /** Capabilities manager (skills, plugins, MCP connectors, toolsets). */
   | { id: string; kind: 'capabilities'; section?: CapSection }
-  /** Installed Hermes plugin canvas tab (Memory, Memory Wiki, Security). */
+  /** Model Lab & Prompt Arena (stateless OpenRouter side-by-side comparison + workload telemetry). */
+  | { id: string; kind: 'model-lab' }
+  /** Installed Hermes plugin canvas tab (built-in or manifest-discovered). */
   | { id: string; kind: 'plugin'; pluginId: PluginTabId }
   /** A Windows PowerShell on a real console. `n` tells several apart in the tab strip. The shell itself is not saved: a
    *  restored tab starts a new one when it is first shown. */
@@ -83,6 +85,7 @@ interface TabsState {
   /** The conversation a chat tab shows changed (a branch made in it). */
   setChatSession(id: string, sessionId: string): void
   openCapabilities(section?: CapSection, quiet?: boolean): string
+  openModelLab(quiet?: boolean): string
   openPlugin(pluginId: PluginTabId, quiet?: boolean): string
   openTerminal(quiet?: boolean): string
   /** Opens every missing tab from a saved loadout in one update (lazy-loaded like restored tabs), places loadout tabs in their exact saved canvas rail order (1..N after Graph) while preserving extra open tabs after them, and activates the saved active tab or first opened tab. */
@@ -196,6 +199,10 @@ export const useTabs = create<TabsState>()(
           }
           return add({ id: 'capabilities', kind: 'capabilities', ...(section ? { section } : {}) }, quiet)
         },
+        openModelLab: (quiet = false) => {
+          const found = get().tabs.find(t => t.kind === 'model-lab')
+          return found ? show(found.id, quiet) : add({ id: 'model-lab', kind: 'model-lab' }, quiet)
+        },
         openPlugin: (pluginId, quiet = false) => {
           const id = `plugin:${pluginId}`
           const found = get().tabs.find(t => t.id === id)
@@ -231,6 +238,8 @@ export const useTabs = create<TabsState>()(
               found = pool.find(t => !usedIds.has(t.id) && t.kind === 'project')
             } else if (item.kind === 'capabilities') {
               found = pool.find(t => !usedIds.has(t.id) && t.kind === 'capabilities')
+            } else if (item.kind === 'model-lab') {
+              found = pool.find(t => !usedIds.has(t.id) && t.kind === 'model-lab')
             } else if (item.kind === 'plugin') {
               found = pool.find(t => !usedIds.has(t.id) && t.kind === 'plugin' && t.pluginId === item.pluginId)
             } else if (item.kind === 'terminal') {
@@ -262,6 +271,8 @@ export const useTabs = create<TabsState>()(
               created = { id: 'project', kind: 'project' }
             } else if (item.kind === 'capabilities') {
               created = { id: 'capabilities', kind: 'capabilities', ...(item.section ? { section: item.section } : {}) }
+            } else if (item.kind === 'model-lab') {
+              created = { id: 'model-lab', kind: 'model-lab' }
             } else if (item.kind === 'plugin') {
               created = { id: `plugin:${item.pluginId}`, kind: 'plugin', pluginId: item.pluginId }
             } else if (item.kind === 'terminal') {
@@ -358,6 +369,7 @@ export const openSettings = (page?: string, subpage?: string) => useTabs.getStat
 export const openArtifacts = () => useTabs.getState().openArtifacts()
 export const openProject = () => useTabs.getState().openProject()
 export const openCapabilities = (section?: CapSection) => useTabs.getState().openCapabilities(section)
+export const openModelLab = () => useTabs.getState().openModelLab()
 export const openPlugin = (pluginId: PluginTabId) => useTabs.getState().openPlugin(pluginId)
 export const openTerminal = () => useTabs.getState().openTerminal()
 export const applyLoadout = (items: readonly LoadoutItem[], activeIndex?: number) => useTabs.getState().applyLoadout(items, activeIndex)
@@ -383,6 +395,7 @@ export const tabTitle = (tab: Tab): string => {
   if (tab.kind === 'project') return 'Project'
   if (tab.kind === 'chat') return 'Conversation' // the strip shows the session's own title (`ChatTabLabel`); the bridge and the tag never name it
   if (tab.kind === 'capabilities') return 'Capabilities'
+  if (tab.kind === 'model-lab') return 'Model Lab'
   if (tab.kind === 'plugin') return pluginTabById(tab.pluginId)?.title ?? tab.pluginId
   if (tab.kind === 'terminal') return tab.n > 1 ? `PowerShell ${tab.n}` : 'PowerShell'
   if (tab.kind === 'file') return tab.path.split(/[\\/]/).pop() || tab.path

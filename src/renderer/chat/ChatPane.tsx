@@ -21,7 +21,7 @@ export function ChatTabLabel({ tab }: { tab: ChatTab }) {
   const store = paneStore(tab.id)
   const title = useSessions(s => sessionTitle(s.rows, tab.sessionId))
   const listed = useSessions(s => Boolean(s.rows.find(r => r.session_id === tab.sessionId)?.running))
-  const own = store(s => (s.turn.prompt ? 'alert' : s.turn.busy ? 'run' : ''))
+  const own = store(s => (s.turn.prompt || s.turn.connection ? 'alert' : s.turn.busy ? 'run' : ''))
   const mark = own || (listed ? 'pulse' : '')
   return (
     <>
@@ -41,6 +41,7 @@ export function ChatPane({ tab, active }: { tab: ChatTab; active: boolean }) {
   const turnBusy = store(s => s.turn.busy)
   const turnPhase = store(s => s.turn.phase)
   const turnHasPrompt = store(s => Boolean(s.turn.prompt))
+  const turnHasConnection = store(s => Boolean(s.turn.connection))
   const turnReviewing = store(s => s.turn.reviewing)
   const turnWait = store(s => s.turn.wait)
   const turnFace = store(s => s.turn.face)
@@ -48,7 +49,7 @@ export function ChatPane({ tab, active }: { tab: ChatTab; active: boolean }) {
   const turnModel = store(s => s.turn.model)
   const loading = store(s => s.loading)
   const two = useTwoClick()
-  const plan = orbFor({ ...EMPTY_TURN, busy: turnBusy, phase: turnPhase, prompt: turnHasPrompt ? ({} as any) : null, reviewing: turnReviewing, wait: turnWait, face: turnFace, verb: turnVerb })
+  const plan = orbFor({ ...EMPTY_TURN, busy: turnBusy, phase: turnPhase, prompt: turnHasPrompt ? ({} as any) : null, connection: turnHasConnection ? ({} as any) : null, reviewing: turnReviewing, wait: turnWait, face: turnFace, verb: turnVerb })
   const model = shortModel(turnModel ?? '')
   // The pane shows `tab.sessionId`; a branch made in it moves the tab (and the store has already moved itself).
   useEffect(() => { if (store.getState().sessionId !== tab.sessionId) void store.getState().open(tab.sessionId) }, [store, tab.sessionId])

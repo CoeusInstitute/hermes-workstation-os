@@ -223,15 +223,15 @@ const ids = (p: Partial<PageMenuPayload>) => pageMenuModel({ ...base, ...p }).ma
 
 describe('rev 51 B, the page menu model', () => {
   it('a click on nothing offers the page rows, Back and Forward following the history', () => {
-    expect(ids({})).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url']])
+    expect(ids({})).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
     const [back, forward] = pageMenuModel(base)[0]
     expect([back.disabled, forward.disabled]).toEqual([false, true])
   })
 
   it('a link, with its text when there is some, and never for a non-web address', () => {
-    expect(ids({ linkURL: 'https://a.example/x', linkText: 'A link' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-copy-text', 'link-save']])
-    expect(ids({ linkURL: 'https://a.example/x', linkText: '  ' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-save']])
-    expect(ids({ linkURL: 'javascript:alert(1)' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url']])
+    expect(ids({ linkURL: 'https://a.example/x', linkText: 'A link' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-copy-text', 'link-clip', 'link-save']])
+    expect(ids({ linkURL: 'https://a.example/x', linkText: '  ' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-clip', 'link-save']])
+    expect(ids({ linkURL: 'javascript:alert(1)' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
     expect(ids({ linkURL: 'mailto:a@b.c' })[0][0]).toBe('page-back')
   })
 
@@ -241,7 +241,7 @@ describe('rev 51 B, the page menu model', () => {
     expect(ids({ mediaType: 'video', srcURL: 'https://a.example/v.mp4' })).toEqual([['media-open', 'media-save', 'media-copy-address']])
     expect(pageMenuModel({ ...base, mediaType: 'audio', srcURL: 'https://a.example/a.mp3' })[0].map(i => i.label)).toEqual(['Open audio in new tab', 'Save audio as...', 'Copy audio address'])
     expect(pageMenuModel({ ...base, mediaType: 'video', srcURL: 'https://a.example/v.mp4' })[0].map(i => i.label)).toEqual(['Open video in new tab', 'Save video as...', 'Copy video address'])
-    expect(ids({ mediaType: 'video', srcURL: 'blob:https://a.example/1' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url']])
+    expect(ids({ mediaType: 'video', srcURL: 'blob:https://a.example/1' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
   })
 
   it('a selection: Copy and a search whose label is cut at 40 characters, the query at 200', () => {

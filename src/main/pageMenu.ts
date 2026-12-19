@@ -72,6 +72,7 @@ interface Ctx {
   openWindow(address: string): unknown
   write(value: string): void
   learnWord(target: WebContents, word: string): unknown
+  clip(kind: 'selection' | 'link' | 'page'): unknown
 }
 
 // The fixed list of actions. A window-sent id that is not a key here is refused.
@@ -82,6 +83,7 @@ const ACTIONS: Record<string, (c: Ctx) => unknown> = {
   'link-open-window': c => c.openWindow(c.rec.linkURL),
   'link-copy': c => c.write(c.rec.linkURL),
   'link-copy-text': c => c.write(c.rec.linkText.trim()),
+  'link-clip': c => c.clip('link'),
   'link-save': c => c.contents.downloadURL(c.rec.linkURL),
   'image-open': c => c.open(c.rec.srcURL),
   'image-save': c => c.contents.downloadURL(c.rec.srcURL),
@@ -93,6 +95,7 @@ const ACTIONS: Record<string, (c: Ctx) => unknown> = {
   'media-save': c => c.contents.downloadURL(c.rec.srcURL),
   'media-copy-address': c => c.write(c.rec.srcURL),
   'selection-copy': c => c.contents.copy(),
+  'selection-clip': c => c.clip('selection'),
   'selection-search': c => c.open(searchUrl(c.rec.selectionText)),
   'edit-cut': c => c.contents.cut(),
   'edit-copy': c => c.contents.copy(),
@@ -102,7 +105,8 @@ const ACTIONS: Record<string, (c: Ctx) => unknown> = {
   'page-back': c => c.contents.navigationHistory.goBack(),
   'page-forward': c => c.contents.navigationHistory.goForward(),
   'page-reload': c => c.contents.reload(),
-  'page-copy-url': c => c.write(c.contents.getURL())
+  'page-copy-url': c => c.write(c.contents.getURL()),
+  'page-clip': c => c.clip('page')
 }
 
 const CLIPBOARD_ACTIONS = new Set([
@@ -110,11 +114,22 @@ const CLIPBOARD_ACTIONS = new Set([
   'selection-copy', 'edit-cut', 'edit-copy', 'page-copy-url'
 ])
 
+export interface PageMenuClipRequest {
+  kind: 'selection' | 'link' | 'page'
+  contents: WebContents
+  host: WebContents
+  selectionFallback: string
+  linkURL: string
+  linkText: string
+  profile: 'work' | 'personal'
+}
+
 export interface PageMenuDeps {
   clipboard: { writeText(text: string): unknown }
   learnWord: (target: WebContents, word: string) => unknown
   openWindow?: (address: string, profile?: 'work' | 'personal') => unknown
   onClipboard?: () => void
+  onClip?: (req: PageMenuClipRequest) => unknown
 }
 
 /** Runs one validated action recorded for `contents`. Used by both `page:menu-action` IPC and the zero-blur popup window. */
@@ -134,7 +149,18 @@ export function executePageMenuAction(host: WebContents, contents: WebContents, 
     open: address => host.send('browser:open-tab', { url: address, from: contents.id, background: false, always: true, ...(isPersonal ? { profile: 'personal' } : {}) }),
     openWindow: address => (isPersonal ? openWin(address, 'personal') : openWin(address)),
     write: value => { void deps.clipboard.writeText(value) },
-    learnWord: deps.learnWord
+    learnWord: deps.learnWord,
+    clip: kind => (deps.onClip
+      ? deps.onClip({
+          kind,
+          contents,
+          host,
+          selectionFallback: kind === 'selection' ? rec.selectionText : '',
+          linkURL: rec.linkURL,
+          linkText: rec.linkText,
+          profile: isPersonal ? 'personal' : 'work'
+        })
+      : false)
   }) !== false
   if (ok && CLIPBOARD_ACTIONS.has(name)) deps.onClipboard?.()
   return ok
@@ -150,12 +176,13 @@ export function registerPageMenuIpc(
   learnWord: (target: WebContents, word: string) => unknown,
   /** Opens an address in a browser window of its own; false when no more can be opened. */
   openWindow: (address: string, profile?: 'work' | 'personal') => unknown = () => false,
-  onClipboard?: () => void
+  onClipboard?: () => void,
+  onClip?: (req: PageMenuClipRequest) => unknown
 ): void {
   ipcMain.handle('page:menu-action', (event: IpcMainInvokeEvent, contentsId: unknown, actionId: unknown) => {
     const host = event.sender
     if (!isHost(host)) throw new Error('the page menu is for a workstation window only')
     const contents = guestPage(contentsId, host)
-    return executePageMenuAction(host, contents, actionId, { clipboard, learnWord, openWindow, onClipboard })
+    return executePageMenuAction(host, contents, actionId, { clipboard, learnWord, openWindow, onClipboard, onClip })
   })
 }

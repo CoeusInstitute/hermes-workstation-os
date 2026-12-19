@@ -19,7 +19,7 @@ import { catalogArtUrls, registerHermesApiIpc } from './hermesApi'
 import { stopTickets } from './hermesHttp'
 import { fillLogin, listLogins, removeLogin, saveLogin } from './logins'
 import { registerLoginOffersIpc } from './loginOffers'
-import { executePageMenuAction, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
+import { executePageMenuAction, type PageMenuClipRequest, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
 import { createPageMenuPopup } from './pageMenuPopup'
 import { readBookmarksFile } from './bookmarksImport'
 import { createPopouts, type PopoutSlots } from './popouts'
@@ -29,7 +29,9 @@ import { cleanDockItem, cleanPopoutTab, cleanPopoutWindowSpec, cleanRemoteTabs, 
 import { cleanAnnotatePins } from '../shared/annotate'
 import { createAsker } from './windowAsk'
 import { invalidateModelCatalog, modelCatalog } from './openrouter'
+import { clearModelLabKeyCache, registerModelLabIpc, stopAllModelLabRuns } from './modelLab'
 import { desktopRunning, registerOpsIpc } from './ops'
+import { opsPulse } from './opsPulse'
 import { registerProjectIpc } from './project'
 import { capturePreviewContents, type CaptureRect, type CaptureViewport } from './previewCapture'
 import { invalidateSettingsCaches, registerSettingsIpc } from './settings'
@@ -39,6 +41,7 @@ import { profileName, startStreamDeck, streamDeckUrl } from './streamdeck'
 import { registerSysInfoIpc } from './sysinfo'
 import { startTabBridge } from './tabBridge'
 import { registerTerminalIpc, killAllTerminals } from './terminal'
+import { getNotesVaultDir, saveClipToNotesVault, setNotesVaultDir } from './vaultClip'
 import { registerVoiceIpc, releaseVoiceLease, stopAllVoiceStreams } from './voice'
 import { attachPttForwarder, registerVoiceControlIpc, type VoiceControlMainHandle } from './windowsControl'
 import { registerWorkflowRecordIpc } from './workflowRecord'
@@ -417,10 +420,10 @@ function createWindow() {
   // A reload (the two below, or a development reload) leaves old shells and voice streams running: end them, the new page starts its own.
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) {
-      killAllTerminals(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
+      killAllTerminals(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
     }
   })
-  win.webContents.on('render-process-gone', () => stopAllVoiceStreams())
+  win.webContents.on('render-process-gone', () => { stopAllVoiceStreams(); stopAllModelLabRuns() })
   // Right-click on selected text, editable fields, or misspelled words in any part of the window (ui/SpellMenu).
   win.webContents.on('context-menu', (_event, params) => {
     const payload = buildHostContextMenu(params)
@@ -585,10 +588,84 @@ ipcMain.handle('spell:learn', (event, word: unknown, contentsId?: unknown) => {
 })
 const onPageMenuClipboard = () => { setTimeout(() => { void clipHistory.sample({ includeImages: true }) }, 60) }
 const openPageMenuWindow = (url: string, profile?: 'work' | 'personal') => popouts.openTab({ kind: 'web', url, ...(profile === 'personal' ? { profile } : {}) })
+const NOTES_VAULT_CFG = join(app.getPath('userData'), 'notes-vault.json')
+try {
+  const savedDir = JSON.parse(readFileSync(NOTES_VAULT_CFG, 'utf8'))?.dir
+  if (typeof savedDir === 'string' && savedDir.trim()) setNotesVaultDir(savedDir)
+} catch { /* use default OneDrive/Documents/Notes-Vault */ }
+
+const notifyVaultClipped = (target: WebContents | undefined, result: unknown) => {
+  if (win && !win.isDestroyed()) win.webContents.send('vault:clipped', result)
+  if (target && !target.isDestroyed() && target !== win?.webContents) target.send('vault:clipped', result)
+}
+
+const execGuestWithTimeout = (contents: WebContents, code: string, ms = 1500): Promise<unknown> =>
+  Promise.race([
+    contents.executeJavaScript(code, true).catch(() => ''),
+    new Promise<string>(resolve => setTimeout(() => resolve(''), ms))
+  ])
+
+const onPageMenuClip = (req: PageMenuClipRequest) => {
+  void (async () => {
+    try {
+      const pageUrl = req.contents.isDestroyed() ? '' : req.contents.getURL()
+      const pageTitle = req.contents.isDestroyed() ? '' : req.contents.getTitle()
+      let clipText = req.kind === 'selection' ? req.selectionFallback : ''
+      if (!req.contents.isDestroyed() && req.kind === 'selection') {
+        const live = await execGuestWithTimeout(req.contents, 'String(window.getSelection?.()?.toString?.() || "").slice(0, 32000)')
+        if (typeof live === 'string' && live.trim()) clipText = live
+      } else if (!req.contents.isDestroyed() && req.kind === 'page') {
+        const snippet = await execGuestWithTimeout(
+          req.contents,
+          '(() => { const m = document.querySelector("meta[name=description],meta[property=\'og:description\']"); if (m && m.content) return String(m.content).slice(0, 1200); const p = document.querySelector("article p, main p, p"); return p ? String(p.innerText || "").slice(0, 1200) : ""; })()'
+        )
+        clipText = typeof snippet === 'string' ? snippet : ''
+      }
+      const res = await saveClipToNotesVault({
+        kind: req.kind,
+        text: clipText,
+        url: pageUrl,
+        title: pageTitle,
+        linkUrl: req.linkURL,
+        linkText: req.linkText,
+        profile: req.profile
+      })
+      notifyVaultClipped(req.host, res)
+    } catch (error) {
+      notifyVaultClipped(req.host, { ok: false, path: '', relativePath: '', vaultDir: getNotesVaultDir(), folder: '', title: '', appended: false, error: String((error as Error)?.message ?? error) })
+    }
+  })()
+}
+
+ipcMain.handle('vault:clip', async (event, input: unknown) => {
+  fromAppWindow(event)
+  const raw = (input ?? {}) as Record<string, unknown>
+  const kind = raw.kind === 'selection' || raw.kind === 'link' || raw.kind === 'page' || raw.kind === 'chat' ? raw.kind : 'selection'
+  try {
+    const res = await saveClipToNotesVault({
+      kind,
+      text: typeof raw.text === 'string' ? raw.text : undefined,
+      url: typeof raw.url === 'string' ? raw.url : undefined,
+      title: typeof raw.title === 'string' ? raw.title : undefined,
+      linkUrl: typeof raw.linkUrl === 'string' ? raw.linkUrl : undefined,
+      linkText: typeof raw.linkText === 'string' ? raw.linkText : undefined,
+      profile: raw.profile === 'personal' ? 'personal' : raw.profile === 'work' ? 'work' : undefined,
+      folder: typeof raw.folder === 'string' ? raw.folder : undefined,
+      tags: Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === 'string').slice(0, 12) : undefined
+    })
+    notifyVaultClipped(event.sender, res)
+    return res
+  } catch (error) {
+    const failed = { ok: false, path: '', relativePath: '', vaultDir: getNotesVaultDir(), folder: '', title: '', appended: false, error: String((error as Error)?.message ?? error) }
+    notifyVaultClipped(event.sender, failed)
+    return failed
+  }
+})
+
 // The right-click menu of a browser tab's page: drawn in a non-focus-stealing popup window (`pageMenuPopup.ts`) so clicks never blur the guest `<webview>`.
-registerPageMenuIpc(ipcMain, isAppWindow, guestPage, clipboard, learnWord, openPageMenuWindow, onPageMenuClipboard)
+registerPageMenuIpc(ipcMain, isAppWindow, guestPage, clipboard, learnWord, openPageMenuWindow, onPageMenuClipboard, onPageMenuClip)
 const pageMenuPopup = createPageMenuPopup(ipcMain, isAppWindow, (host, guest, actionId) =>
-  executePageMenuAction(host, guest, actionId, { clipboard, learnWord, openWindow: openPageMenuWindow, onClipboard: onPageMenuClipboard })
+  executePageMenuAction(host, guest, actionId, { clipboard, learnWord, openWindow: openPageMenuWindow, onClipboard: onPageMenuClipboard, onClip: onPageMenuClip })
 )
 setPageMenuPresenter((host, guest, payload) => {
   pageMenuPopup.show(host as WebContents, guest as WebContents, payload)
@@ -794,7 +871,7 @@ registerHermesApiIpc(ipcMain, () => win, async line => {
   })
   return response === 0
 })
-app.on('will-quit', () => { pageMenuPopup.destroy(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
+app.on('will-quit', () => { pageMenuPopup.destroy(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
 /** Catalog artwork for the Capabilities cards, without opening the window's CSP to remote images:
  *  `hw-file://catalog/plugin/<entry name>` is the art of an entry in the catalog Hermes last answered (main holds the
  *  address, https on a GitHub host only), `hw-file://catalog/art/<file>.jpg` is Hermes's own editorial art in its checkout. */
@@ -873,17 +950,20 @@ app.whenReady().then(() => {
   createWindow()
   clipHistory.start()
   // The Workstation window is the app: when it closes, destroy hidden auxiliary windows (pageMenuPopup, voice HUD) and close popouts so window-all-closed fires cleanly.
-  win?.on('closed', () => { pageMenuPopup.destroy(); voiceControlMain?.stop(); stopAllVoiceStreams(); popouts.closeForQuit() })
+  win?.on('closed', () => { pageMenuPopup.destroy(); voiceControlMain?.stop(); stopAllVoiceStreams(); stopAllModelLabRuns(); popouts.closeForQuit() })
   popouts.restore()
   const gateway = startGateway(() => win, app.getVersion(), desktopRunning, () => {
     stopAllVoiceStreams()
     stopTickets()
     invalidateModelCatalog()
     invalidateSettingsCaches()
+    opsPulse.invalidate()
+    clearModelLabKeyCache()
   })
   gatewayRef = gateway
   registerSettingsIpc(ipcMain, gateway, () => win)
   registerOpsIpc(ipcMain, () => win, gateway)
+  registerModelLabIpc(ipcMain, () => win)
   registerProjectIpc(ipcMain, () => win, gateway)
   registerVoiceIpc(ipcMain, () => win, gateway)
   voiceControlMain = registerVoiceControlIpc(

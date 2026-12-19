@@ -35,6 +35,7 @@ export interface OrbPlan { loop: string; speed: number; opacity: number; word: s
 export function orbFor(turn: TurnState): OrbPlan {
   if (turn.prompt?.kind === 'approval') return { loop: 'funnel', speed: 1, opacity: 1, word: 'Approve', alert: true }
   if (turn.prompt?.kind === 'clarify' || turn.prompt?.kind === 'clarify_batch' || turn.prompt?.kind === 'server_prompt') return { loop: 'twinkle', speed: 1, opacity: 1, word: 'Answer', alert: true }
+  if (turn.connection) return { loop: 'funnel', speed: 1, opacity: 1, word: 'Connect', alert: true }
   if (!turn.busy) {
     if (turn.reviewing) return { loop: 'ratchet', speed: 0.7, opacity: 1, word: 'Ready', alert: false }
     return { loop: 'noise', speed: 0.3, opacity: 1, word: 'Ready', alert: false } // slow idle drift, as on the deck

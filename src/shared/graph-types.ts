@@ -25,5 +25,5 @@ export interface GraphData {
 
 export interface GraphHealth {
   memory: Array<{ file: 'MEMORY.md' | 'USER.md'; chars: number; cap: number }>
-  audit: { when: string; findings: number; first?: string } | null
+  audit: { when: string; findings: number; first?: string; issuePaths?: string[] } | null
 }

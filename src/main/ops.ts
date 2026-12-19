@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { UPDATE_CHANNELS, type HermesUpdateInfo, type OpId, type UpdateChannel, type UpdateTarget } from '../shared/types'
 import { attach, cleanEnv, endpoint, hermesCheckout, hermesHome } from './attach'
 import { hermesFetchJson } from './hermesHttp'
+import { opsPulse } from './opsPulse'
 import { profileName } from './streamdeck'
 import { checkWorkstationUpdate } from './workstationUpdate'
 
@@ -310,28 +311,32 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   let starting: Promise<{ ok: true }> | null = null
   ipcMain.handle('ops:gateway-start', event => {
     fromWindow(event)
-    return (starting ??= attach(true, false).then(() => ({ ok: true as const })).finally(() => { starting = null }))
+    return (starting ??= attach(true, false).then(() => { opsPulse.invalidate('backend:status'); return { ok: true as const } }).finally(() => { starting = null }))
   })
 
-  // The gateway's own account of itself (a page it serves on loopback without credentials) and the end of its log.
-  ipcMain.handle('backend:status', async event => {
+  // The gateway's own account of itself (coalesced through opsPulse for 5 s so Backend popover & Status Bar never duplicate probes;
+  // unreachable snapshots are never cached so recovery after gateway start/reconnect is immediate).
+  ipcMain.handle('backend:status', async (event, force?: unknown) => {
     fromWindow(event)
-    const logPath = join(home(), 'logs', 'gateway.log')
-    const [status, log, desktop] = await Promise.all([
-      endpoint.apiOrigin ? fetch(`${endpoint.apiOrigin}/api/status`, { signal: AbortSignal.timeout(8_000) }).then(r => (r.ok ? r.json() : null)).catch(() => null) : null,
-      tail(logPath).then(text => activityLines(text)).catch(() => [] as string[]),
-      desktopRunning()
-    ])
-    const s = (status ?? {}) as Record<string, any>
-    return {
-      reachable: status !== null, version: s.version ?? null, sha: endpoint.codeSha, state: s.gateway_state ?? null, overall: s.overall ?? null,
-      activeSessions: s.active_sessions ?? null, since: s.memory?.boot_id ?? null, canUpdate: s.can_update_hermes === true,
-      components: Object.fromEntries(Object.entries(s.components ?? {}).map(([name, value]) => [name, String((value as any)?.status ?? '')])),
-      platforms: Object.entries(s.gateway_platforms ?? {}).map(([name, value]) => ({ name, state: String((value as any)?.state ?? ''), attention: (value as any)?.needs_attention === true })),
-      diskUsedPercent: typeof s.disk?.used_percent === 'number' ? s.disk.used_percent : null,
-      log, logPath, desktopRunning: desktop
-    }
+    return opsPulse.read('backend:status', 5_000, async () => {
+      const logPath = join(home(), 'logs', 'gateway.log')
+      const [status, log, desktop] = await Promise.all([
+        endpoint.apiOrigin ? fetch(`${endpoint.apiOrigin}/api/status`, { signal: AbortSignal.timeout(8_000) }).then(r => (r.ok ? r.json() : null)).catch(() => null) : null,
+        tail(logPath).then(text => activityLines(text)).catch(() => [] as string[]),
+        desktopRunning()
+      ])
+      const s = (status ?? {}) as Record<string, any>
+      return {
+        reachable: status !== null, version: s.version ?? null, sha: endpoint.codeSha, state: s.gateway_state ?? null, overall: s.overall ?? null,
+        activeSessions: s.active_sessions ?? null, since: s.memory?.boot_id ?? null, canUpdate: s.can_update_hermes === true,
+        components: Object.fromEntries(Object.entries(s.components ?? {}).map(([name, value]) => [name, String((value as any)?.status ?? '')])),
+        platforms: Object.entries(s.gateway_platforms ?? {}).map(([name, value]) => ({ name, state: String((value as any)?.state ?? ''), attention: (value as any)?.needs_attention === true })),
+        diskUsedPercent: typeof s.disk?.used_percent === 'number' ? s.disk.used_percent : null,
+        log, logPath, desktopRunning: desktop
+      }
+    }, force === true, val => val.reachable)
   })
+  ipcMain.handle('ops:pulse', event => { fromWindow(event); return opsPulse.snapshot() })
 
   // An open socket can still be wedged. Closing it sends the client down its ordinary reconnect path, as its own heartbeat
   // does; nothing in the gateway is touched and no turn is interrupted.
@@ -339,6 +344,7 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   // renames the field this quietly does nothing, and the button should then call whatever the client offers instead.
   ipcMain.handle('backend:reconnect', event => {
     fromWindow(event)
+    opsPulse.invalidate('backend:status')
     const socket = (gateway as { ws?: { close(): void } | null }).ws
     if (!socket) return false
     try { socket.close() } catch { return false }

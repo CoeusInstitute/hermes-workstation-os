@@ -32,6 +32,7 @@ import {
 import { useCronPanel } from '../cron/CronPanel'
 import { useStatusPanel } from '../context/statusPanel'
 import { usePalette } from '../palette/Palette'
+import { pluginTabById, usePluginTabs } from '../plugins/registry'
 import { useSessions } from '../sessions/useSessions'
 import { usePanelControl } from '../shell/panelControl'
 import { useBookmarks } from '../viewport/bookmarks'
@@ -432,6 +433,18 @@ async function executeDirectAction(
         case 'open-artifacts': useTabs.getState().openArtifacts(); return { summary: 'Opened Artifacts' }
         case 'open-project': useTabs.getState().openProject(); return { summary: 'Opened Project tab' }
         case 'open-capabilities': useTabs.getState().openCapabilities(); return { summary: 'Opened Capabilities' }
+        case 'open-model-lab': useTabs.getState().openModelLab(); return { summary: 'Opened Model Lab' }
+        case 'clip-page': {
+          const cur = locked.tab
+          if (!cur || (cur.kind !== 'web' && cur.kind !== 'mail')) throw new Error('Open a web tab first to clip it to Notes-Vault.')
+          const res = await window.vaultClip.save({
+            kind: 'page',
+            url: cur.url,
+            title: cur.title,
+            profile: cur.profile
+          })
+          return { summary: res.ok ? `Clipped "${res.title}" to Notes-Vault` : `Clip failed: ${res.error || 'unknown'}` }
+        }
         case 'open-cron': useCronPanel.getState().setOpen(true); return { summary: 'Opened Scheduled jobs' }
         case 'open-palette': usePalette.getState().toggle(); return { summary: 'Opened Command palette' }
         case 'toggle-sidebar': usePanelControl.getState().toggleLeft(); return { summary: 'Toggled sidebar' }
@@ -508,9 +521,48 @@ async function executeDirectAction(
           const res = await window.voiceControl.windowsAct({ action: 'open-app', app: step.target, approvedApps: prefs.approvedApps })
           if (!res.ok) throw new Error(res.summary)
           ran.push(step.target)
+        } else if (step.kind === 'open-tab') {
+          const key = step.target.trim().toLowerCase()
+          if (key === 'graph') useTabs.getState().activate('graph')
+          else if (key === 'model-lab' || key === 'model lab') useTabs.getState().openModelLab()
+          else if (key === 'artifacts') useTabs.getState().openArtifacts()
+          else if (key === 'project') useTabs.getState().openProject()
+          else if (key === 'capabilities') useTabs.getState().openCapabilities()
+          else if (key === 'terminal' || key === 'powershell') useTabs.getState().openTerminal()
+          else if (key === 'settings') openSettings()
+          else {
+            if (!usePluginTabs.getState().loaded) await usePluginTabs.getState().refresh().catch(() => {})
+            if (!pluginTabById(key)) throw new Error(`Unknown recipe tab "${step.target}".`)
+            useTabs.getState().openPlugin(key)
+          }
+          ran.push(`tab:${key}`)
+        } else if (step.kind === 'prompt') {
+          const body = step.target.trim()
+          if (body) {
+            stageIntoComposer(body, false, Boolean(step.submit))
+            ran.push(step.submit ? 'sent prompt' : 'staged prompt')
+          }
+        } else if (step.kind === 'win-snap') {
+          const dir = step.target.trim().toLowerCase()
+          if (dir === 'maximize' || dir === 'minimize' || dir === 'snap-left' || dir === 'snap-right') {
+            const res = await window.voiceControl.windowsAct({ action: 'window-state', state: dir })
+            if (!res.ok) throw new Error(res.summary)
+            ran.push(dir)
+          } else if (dir === 'left' || dir === 'right' || dir === 'top' || dir === 'bottom' || dir === 'main') {
+            const res = await window.voiceControl.windowsAct({ action: 'move-monitor', target: 'this', direction: dir })
+            if (!res.ok) throw new Error(res.summary)
+            ran.push(`monitor:${dir}`)
+          }
+        } else if (step.kind === 'clip-page') {
+          const cur = locked.tab
+          if (cur && (cur.kind === 'web' || cur.kind === 'mail')) {
+            const res = await window.vaultClip.save({ kind: 'page', url: cur.url, title: cur.title, profile: cur.profile })
+            if (!res.ok) throw new Error(res.error || 'Could not clip page to Notes-Vault.')
+            ran.push('clipped page')
+          }
         }
       }
-      return { summary: `Ran recipe ${action.recipe.label} (${ran.length} steps)` }
+      return { summary: `Ran recipe ${action.recipe.label} (${ran.length} ${ran.length === 1 ? 'step' : 'steps'})` }
     }
 
     case 'tab-show': {

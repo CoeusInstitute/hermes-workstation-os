@@ -14,6 +14,8 @@ import {
   type VoiceControlScope,
   type VoiceFeedbackMode,
   type VoiceRecipe,
+  type VoiceRecipeStep,
+  type VoiceRecipeStepKind,
   type VoiceSearchEngine,
   type VoiceUnprefixedPolicy
 } from '../../shared/voiceControl'
@@ -54,7 +56,8 @@ export function FastVoiceControlCard() {
 
   const [recipePhrase, setRecipePhrase] = useState('')
   const [recipeTarget, setRecipeTarget] = useState('')
-  const [recipeKind, setRecipeKind] = useState<'loadout' | 'open-url' | 'open-app'>('open-url')
+  const [recipeKind, setRecipeKind] = useState<VoiceRecipeStepKind>('open-url')
+  const [draftSteps, setDraftSteps] = useState<VoiceRecipeStep[]>([])
   const twoClick = useTwoClick()
 
   const toggleApp = (app: string) => {
@@ -62,20 +65,32 @@ export function FastVoiceControlCard() {
     setPrefs({ approvedApps: has ? prefs.approvedApps.filter(a => a !== app) : [...prefs.approvedApps, app] })
   }
 
+  const pushDraftStep = () => {
+    if (draftSteps.length >= 8) return
+    const target = recipeKind === 'clip-page' ? 'active-page' : recipeTarget.trim()
+    if (!target) return
+    setDraftSteps(prev => [...prev, { kind: recipeKind, target }].slice(0, 8))
+    setRecipeTarget('')
+  }
+
   const saveRecipe = () => {
     const phrase = recipePhrase.trim()
-    const target = recipeTarget.trim()
-    if (!phrase || !target) return
+    const pendingTarget = recipeKind === 'clip-page'
+      ? (draftSteps.at(-1)?.kind === 'clip-page' ? '' : 'active-page')
+      : recipeTarget.trim()
+    const steps = [...draftSteps, ...(pendingTarget ? [{ kind: recipeKind, target: pendingTarget }] : [])].slice(0, 8)
+    if (!phrase || steps.length === 0) return
     const item: VoiceRecipe = {
       id: `rec-${Date.now()}`,
       phrase,
       label: phrase,
       enabled: true,
-      steps: [{ kind: recipeKind, target }]
+      steps
     }
     addRecipe(item)
     setRecipePhrase('')
     setRecipeTarget('')
+    setDraftSteps([])
   }
 
   return (
@@ -302,18 +317,18 @@ export function FastVoiceControlCard() {
         </button>
       </div>
 
-      {/* Learned Voice Recipes */}
+      {/* Learned Multi-Step Voice Recipes */}
       <div className="set-row space-y-2">
         <div>
-          <div className="text-xs font-medium text-tx">Custom voice recipes</div>
-          <p className="text-xs text-tx3">Map a spoken phrase to a saved Loadout, https URL, or approved Windows app for instant zero-AI execution.</p>
+          <div className="text-xs font-medium text-tx">Multi-step voice recipes</div>
+          <p className="text-xs text-tx3">Chain up to 8 steps (Loadout, URL, Canvas tab, Windows app, window snap, prompt, or Notes-Vault clip) under one spoken phrase.</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <input
             type="text"
             aria-label="Spoken recipe phrase"
             className="input !h-7 min-w-[140px] flex-1 !py-1 text-xs"
-            placeholder="Spoken phrase (e.g. deployment board)"
+            placeholder="Spoken phrase (e.g. morning desk)"
             value={recipePhrase}
             onChange={e => setRecipePhrase(e.target.value)}
           />
@@ -321,25 +336,52 @@ export function FastVoiceControlCard() {
             aria-label="Recipe action type"
             className="input !h-7 !w-auto !py-1 text-xs"
             value={recipeKind}
-            onChange={e => setRecipeKind(e.target.value as 'loadout' | 'open-url' | 'open-app')}
+            onChange={e => setRecipeKind(e.target.value as VoiceRecipeStepKind)}
           >
             <option value="open-url">Open URL</option>
             <option value="loadout">Canvas Loadout</option>
+            <option value="open-tab">Canvas Tab</option>
             <option value="open-app">Windows App</option>
+            <option value="prompt">Stage Prompt</option>
+            <option value="win-snap">Snap / Monitor</option>
+            <option value="clip-page">Clip to Notes-Vault</option>
           </select>
-          <input
-            type="text"
-            aria-label="Recipe target"
-            className="input !h-7 min-w-[180px] flex-1 !py-1 text-xs"
-            placeholder={recipeKind === 'open-url' ? 'https://vercel.com/...' : recipeKind === 'loadout' ? 'Loadout name' : 'App name (e.g. outlook)'}
-            value={recipeTarget}
-            onChange={e => setRecipeTarget(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') saveRecipe() }}
-          />
-          <button type="button" className="btn btn-primary !h-7 px-2.5 text-xs" disabled={!recipePhrase.trim() || !recipeTarget.trim()} onClick={saveRecipe}>
-            <Plus size={12} strokeWidth={1.8} /><span>Add</span>
+          {recipeKind !== 'clip-page' ? (
+            <input
+              type="text"
+              aria-label="Recipe target"
+              className="input !h-7 min-w-[180px] flex-1 !py-1 text-xs"
+              placeholder={
+                recipeKind === 'open-url' ? 'https://vercel.com/...'
+                  : recipeKind === 'loadout' ? 'Loadout name'
+                    : recipeKind === 'open-tab' ? 'model-lab, graph, project, obsidian'
+                      : recipeKind === 'prompt' ? 'Prompt or /skill command'
+                        : recipeKind === 'win-snap' ? 'left, right, top, main, maximize'
+                          : 'App name (e.g. cursor)'
+              }
+              value={recipeTarget}
+              onChange={e => setRecipeTarget(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') saveRecipe() }}
+            />
+          ) : null}
+          <button type="button" className="btn btn-secondary !h-7 px-2 text-xs" disabled={draftSteps.length >= 8 || (recipeKind !== 'clip-page' && !recipeTarget.trim())} title={draftSteps.length >= 8 ? 'Maximum 8 steps per recipe' : 'Add this step and chain another step'} onClick={pushDraftStep}>
+            <Plus size={12} strokeWidth={1.8} /><span>Step</span>
+          </button>
+          <button type="button" className="btn btn-primary !h-7 px-2.5 text-xs" disabled={!recipePhrase.trim() || (draftSteps.length === 0 && recipeKind !== 'clip-page' && !recipeTarget.trim())} onClick={saveRecipe}>
+            <Check size={12} strokeWidth={1.8} /><span>Save</span>
           </button>
         </div>
+        {draftSteps.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-ln/60 bg-sunk/40 px-2 py-1.5 text-xs">
+            <span className="text-tx3">Queued steps:</span>
+            {draftSteps.map((s, idx) => (
+              <span key={`${s.kind}:${idx}`} className="set-chip flex items-center gap-1 bg-sf2 text-tx2">
+                {idx + 1}. {s.kind}: {s.target}
+                <button type="button" className="text-tx3 hover:text-rk" aria-label={`Remove step ${idx + 1}`} onClick={() => setDraftSteps(prev => prev.filter((_, i) => i !== idx))}>×</button>
+              </span>
+            ))}
+          </div>
+        ) : null}
         {prefs.recipes.length > 0 ? (
           <div className="space-y-1">
             {prefs.recipes.map(r => (

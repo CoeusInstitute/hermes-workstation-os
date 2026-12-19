@@ -1,4 +1,4 @@
-import { ArrowDown, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, Undo2, Volume2, X } from 'lucide-react'
+import { ArrowDown, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, Pin, PinOff, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, Undo2, Volume2, X } from 'lucide-react'
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -7,6 +7,7 @@ import { extractUserAttachments, resolveSessionFiles, type UserAttachmentItem } 
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { HoverPreview } from '../ui/HoverPreview'
 import { LinkContextMenu, type LinkMenuTarget, resolveLinkTarget, safeMarkdownUrl } from '../ui/LinkContextMenu'
+import { Menu } from '../ui/Menu'
 import { useTwoClick } from '../ui/twoClick'
 import { useSessions } from '../sessions/useSessions'
 import { FileIcon, fileTypeMeta } from '../viewport/fileIcon'
@@ -25,6 +26,7 @@ import { StepIcon } from './stepIcon'
 import { speak, stop as stopSpeech, useSpeech } from './speech'
 import { diffStat, toolText } from './toolLines'
 import { buildFlow, changedFiles, cleanUserPrompt, isGoalStep, latestThought, liveSeq, processLines, reviewParts, storedSeq, stripAttachedContext, stripWorkstationTag, thoughtNow, thoughtParts, thoughtTitle } from './transcriptLogic'
+import { excerptForPin, pinKeyForRow, useTurnPins } from './turnPins'
 import { OWN_SLASH_NAMES, type Row } from './useChat'
 import { focusCompose, useChatStore } from './ChatContext'
 import { useOpenTabs } from '../sessions/openTabs'
@@ -640,8 +642,15 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
   ) : (
     <button type="button" className="icon-btn !h-6 !w-6" disabled={dead} aria-label={label} title={block || (id === 'retry' ? 'Ask Hermes this message again. Everything after it is removed. Takes a second click.' : 'Remove this message and everything after it, and put its text back in the message field. Takes a second click.')} onClick={() => { two.confirm(id) }}><Icon size={13} strokeWidth={1.5} /></button>
   )
+  const canPin = Boolean(sessionId && typeof row.row_id === 'number')
+  const pinKey = canPin ? pinKeyForRow(row.row_id, index) : ''
+  const isPinned = useTurnPins(s => Boolean(canPin && sessionId && s.bySession[sessionId]?.some(p => p.key === pinKey)))
+  const togglePin = () => {
+    if (!canPin || !sessionId) return
+    useTurnPins.getState().toggle(sessionId, { key: pinKey, rowId: row.row_id, index, role: 'user', excerpt: excerptForPin(shown) })
+  }
   return (
-    <div data-query={index} className="group/msg flex flex-col items-end gap-1 pt-2">
+    <div data-query={index} data-pin-key={pinKey || undefined} className="group/msg flex flex-col items-end gap-1 pt-2">
       {editing ? (
         <div className="w-[85%] space-y-1.5">
           <textarea autoFocus className="input text-sm" rows={Math.min(8, Math.max(2, draft.split('\n').length))} value={draft} aria-label="Edit this message" disabled={working}
@@ -658,7 +667,8 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
         </div>
       ) : (
         <div className="relative max-w-[85%]">
-          <div className="whitespace-pre-wrap rounded-lg bg-sf2 px-3 py-2 text-sm text-tx [overflow-wrap:anywhere]">
+          <div className={`whitespace-pre-wrap rounded-lg bg-sf2 px-3 py-2 text-sm text-tx [overflow-wrap:anywhere] ${isPinned ? 'ring-1 ring-ac/50' : ''}`}>
+            {isPinned ? <Pin size={10} strokeWidth={1.8} className="float-right ml-1.5 mt-0.5 text-ac" aria-label="Pinned message" /> : null}
             <UserAttachmentsStrip images={allImages} files={allFiles} hasText={Boolean(cleanText)} openMenu={openMenu} />
             {leadingSlash ? (
               <>
@@ -673,6 +683,12 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
           {/* Floats over the bubble's lower edge so a message does not grow a line; invisible and inert until the row is hovered or focused. */}
           <div className={`glass-menu absolute -bottom-3 right-1 z-10 flex h-6 items-center gap-0.5 rounded-md px-1 transition-opacity group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 ${two.armed || working ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}>
             {stamp ? <span className="num px-1 text-xs text-tx3">{stamp}</span> : null}
+            {canPin ? (
+              <button type="button" className={`icon-btn !h-6 !w-6 ${isPinned ? '!text-ac' : ''}`} aria-pressed={isPinned}
+                aria-label={isPinned ? 'Unpin this message' : 'Pin this message'} title={isPinned ? 'Remove pin from this message' : 'Pin this message for quick jump in this conversation'} onClick={togglePin}>
+                {isPinned ? <PinOff size={13} strokeWidth={1.6} /> : <Pin size={13} strokeWidth={1.5} />}
+              </button>
+            ) : null}
             {stored ? <button type="button" className="icon-btn !h-6 !w-6" disabled={dead} aria-label="Edit message" title={block || 'Edit this message and send it again. Sending removes the messages after it.'} onClick={() => { setDraft(shown); setError(''); setEditing(true) }}><Pencil size={13} strokeWidth={1.5} /></button> : null}
             {stored ? guarded('retry', 'Retry from here', 'Ask again from here?', RotateCcw, () => retry(row)) : null}
             {stored ? guarded('rewind', 'Rewind to here', 'Remove this and everything after?', Undo2, async () => {
@@ -713,25 +729,33 @@ const StoredRow = memo(function StoredRow({ row, index }: { row: Row; index: num
   )
   if (row.role === 'user') return <UserMessage row={row} index={index} />
   if (row.role !== 'assistant') return null
-  return <ReplyRow row={row} />
+  return <ReplyRow row={row} index={index} />
 })
 
-/** A reply: its text, how long the turn took, the time, Branch from here, Speak and Copy. Branch needs the reply's stored id and an idle session. */
-const ReplyRow = memo(function ReplyRow({ row }: { row: Row }) {
+/** A reply: its text, how long the turn took, the time, Pin, Branch from here, Speak and Copy. */
+const ReplyRow = memo(function ReplyRow({ row, index }: { row: Row; index: number }) {
   const useChat = useChatStore()
+  const sessionId = useChat(s => s.sessionId)
   const busy = useChat(s => s.turn.busy)
   const waiting = useChat(s => waitsAtHermes(s.queue))
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const stamp = formatStamp(row.timestamp)
   const block = actionBlock(busy, waiting)
+  const canPin = Boolean(sessionId && typeof row.row_id === 'number')
+  const pinKey = canPin ? pinKeyForRow(row.row_id, index) : ''
+  const isPinned = useTurnPins(s => Boolean(canPin && sessionId && s.bySession[sessionId]?.some(p => p.key === pinKey)))
+  const togglePin = () => {
+    if (!canPin || !sessionId) return
+    useTurnPins.getState().toggle(sessionId, { key: pinKey, rowId: row.row_id, index, role: 'assistant', excerpt: excerptForPin(row.text) })
+  }
   const run = (task: () => Promise<unknown>) => {
     setError('')
     setWorking(true)
     task().catch(e => setError(String((e as Error)?.message ?? e))).finally(() => setWorking(false))
   }
   return (
-    <div className={`group/msg space-y-1 ${row.text ? '' : 'proc'}`}>
+    <div data-pin-key={pinKey || undefined} className={`group/msg space-y-1 ${row.text ? '' : 'proc'} ${isPinned ? 'pl-2.5 shadow-[inset_2px_0_0_var(--ac)]' : ''}`}>
       {row.reasoning ? <Thought text={row.reasoning} /> : null}
       {row.text ? (
         <>
@@ -740,6 +764,15 @@ const ReplyRow = memo(function ReplyRow({ row }: { row: Row }) {
             {/* Desktop shows the turn's length always (left of its actions) and the time on hover. */}
             {row.duration_s ? <span className="num mr-auto select-none px-0.5 text-xs text-tx3" title={`This turn took ${formatDuration(row.duration_s)}`}>Took {formatDuration(row.duration_s)}</span> : null}
             {stamp ? <span className="num mr-1 px-0.5 text-xs text-tx3 opacity-0 transition-opacity group-focus-within/msg:opacity-100 group-hover/msg:opacity-100">{stamp}</span> : null}
+            {canPin ? (
+              <button type="button" className={`icon-btn !h-6 !w-6 ${isPinned ? '!text-ac opacity-100' : 'opacity-0 transition-opacity group-focus-within/msg:opacity-100 group-hover/msg:opacity-100'}`}
+                aria-pressed={isPinned}
+                aria-label={isPinned ? 'Unpin this reply' : 'Pin this reply'}
+                title={isPinned ? 'Unpin this reply' : 'Pin this reply for quick jump in this conversation'}
+                onClick={togglePin}>
+                {isPinned ? <PinOff size={13} strokeWidth={1.6} /> : <Pin size={13} strokeWidth={1.5} />}
+              </button>
+            ) : null}
             {branchable(row) ? <BranchButton row={row} dead={Boolean(block) || working} block={block} run={run} fade /> : null}
             <SpeakButton text={row.text} /><CopyButton text={row.text} />
           </div>
@@ -914,6 +947,55 @@ function QueryTicks({ box, rows }: { box: React.RefObject<HTMLDivElement | null>
   )
 }
 
+/** Compact floating glass trigger showing pinned messages/replies for the active conversation; clicking a pin jumps right to it. */
+function PinnedTurnsBar({ sessionId, box }: { sessionId: string; box: React.RefObject<HTMLDivElement | null> }) {
+  const pins = useTurnPins(s => s.bySession[sessionId])
+  if (!pins || pins.length === 0) return null
+  const jumpTo = (key: string) => {
+    const target = box.current?.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(key)}"]`)
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    else window.dispatchEvent(new CustomEvent('hw:toast', { detail: 'Scroll up to load earlier messages to jump to this pin.' }))
+  }
+  return (
+    <div className="pointer-events-auto absolute bottom-3 left-3 z-20" data-turn-pins-bar>
+      <Menu
+        up
+        align="left"
+        width={320}
+        title="Pinned turns"
+        tip="Jump to pinned questions and replies in this conversation"
+        trigger="glass-menu flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-tx shadow-card hover:text-ac"
+        label={
+          <span className="flex items-center gap-1.5">
+            <Pin size={12} strokeWidth={1.6} className="text-ac" />
+            <span>Pins</span>
+            <span className="num text-tx3">{pins.length}</span>
+          </span>
+        }
+      >
+        {close => (
+          <div className="max-h-[340px] overflow-y-auto py-1">
+            {pins.map(pin => (
+              <div key={pin.key} className="group flex items-start gap-1 px-1">
+                <button type="button" role="menuitem" className="menu-item min-w-0 flex-1 !h-auto flex-col !items-start gap-0.5 py-1.5 text-left"
+                  onClick={() => { close(); jumpTo(pin.key) }}>
+                  <span className="text-xs font-medium text-ac">{pin.role === 'user' ? 'You' : 'Hermes'}</span>
+                  <span className="line-clamp-2 w-full whitespace-normal text-xs text-tx2">{pin.excerpt}</span>
+                </button>
+                <button type="button" className="icon-btn mt-1 !h-6 !w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  aria-label="Remove pin" title="Unpin this turn"
+                  onClick={() => useTurnPins.getState().remove(sessionId, pin.key)}>
+                  <X size={12} strokeWidth={1.5} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Menu>
+    </div>
+  )
+}
+
 export function Transcript() {
   const useChat = useChatStore()
   const { sessionId, rows, turn, loading, error, olderCursor, loadingOlder, storedFiles } = useChat()
@@ -1044,7 +1126,7 @@ export function Transcript() {
           if (!loading && sessionId && useOpenTabs.getState().ids.includes(sessionId)) scrollCache.set(sessionId, { top: el.scrollTop, pinned: gap < 80 })
           if (el.scrollTop < 200 && olderCursor && !loadingOlder && !anchor.current) { anchor.current = { first: rows[0]?.row_id, height: el.scrollHeight }; void loadOlder() }
         }}>
-        <div className="flow">
+        <div className="flow" data-transcript>
           {!sessionId ? <p className="pt-6 text-sm text-tx3">New session. Type a message below to start it.</p> : null}
           {loading ? <p className="text-sm text-tx3">Loading conversation</p> : null}
           {loadingOlder ? <p className="num text-xs text-tx3">Loading earlier messages</p> : null}
@@ -1061,6 +1143,7 @@ export function Transcript() {
       <ErrorBoundary name="Session files" resetKey={sessionId} quiet>
         <SessionFilesPanel key={sessionId ?? 'none'} files={sessionFiles} onContextMenu={openLinkMenu} />
       </ErrorBoundary>
+      {sessionId ? <PinnedTurnsBar sessionId={sessionId} box={box} /> : null}
       {scrolledUp ? (
         <button type="button" className="glass-menu absolute bottom-3 right-8 flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-tx shadow-card transition-colors hover:text-ac"
           aria-label="Jump to latest message" title="Scroll down to the newest message" onClick={jumpBottom}>

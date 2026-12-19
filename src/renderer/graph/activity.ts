@@ -5,11 +5,19 @@ import { edgeKey, mark, type Trace } from './trace'
 import { sourceKey, useGraphView } from './view'
 
 export interface ActivityItem { at: number; kind: 'read' | 'write'; nodeId: string; title: string; source: string }
+export interface ArchivedTurnTrace {
+  id: number
+  at: number
+  trace: Trace
+  links: Record<string, number>
+  items: ActivityItem[]
+}
 
 /** The most nodes one folder touch lights. */
 const MAX_LIT = 60
 /** Up to this many nodes touched by one call count as touched on their own (each gets a ring); more is a group. */
 const SOLO_MAX = 3
+const MAX_HISTORY = 12
 
 interface ActivityState {
   /** This turn's reads and writes, newest first. */
@@ -18,6 +26,10 @@ interface ActivityState {
   trace: Trace
   /** Connections that did not exist before this turn, by edge key, with when they were seen. */
   links: Record<string, number>
+  /** Ring buffer of the last 12 completed turns for interactive history scrubbing on the 3D globe. */
+  history: ArchivedTurnTrace[]
+  /** null = showing live/current turn; 0 = most recent archived turn, etc. */
+  viewingHistoryIndex: number | null
   /** The turn before, kept only while it fades out. */
   ghost: { trace: Trace; links: Record<string, number>; at: number } | null
   /** A turn is running in the open conversation: the paths pulse. */
@@ -26,6 +38,7 @@ interface ActivityState {
   stale: number
   beginTurn(): void
   setRunning(running: boolean): void
+  selectHistory(index: number | null): void
   /** `diff`: this read follows a write by Hermes, so nodes and links it did not hold before are new knowledge. */
   setLookup(nodes: GNode[], edges?: GEdge[], diff?: boolean): void
   touch(kind: 'read' | 'write', target: Touch['target']): void
@@ -72,18 +85,32 @@ function inKnownFolder(target: Touch['target']): boolean {
   return paths.some(p => (target.vault ? p.source === target.vault && p.path.includes(`/${dir}/`) : p.path.startsWith(`${dir}/`)))
 }
 
+let historySeq = 0
+
 export const useGraphActivity = create<ActivityState>((set, get) => ({
   items: [],
   trace: {},
   links: {},
+  history: [],
+  viewingHistoryIndex: null,
   ghost: null,
   running: false,
   stale: 0,
+  selectHistory: index => {
+    const h = get().history
+    if (index === null || index < 0 || index >= h.length) set({ viewingHistoryIndex: null })
+    else set({ viewingHistoryIndex: index })
+  },
   beginTurn: () => {
     queued = []
-    const { trace, links, items } = get()
-    if (Object.keys(trace).length || Object.keys(links).length) set({ ghost: { trace, links, at: Date.now() }, trace: {}, links: {}, items: [] })
-    else if (items.length) set({ items: [] })
+    const { trace, links, items, history } = get()
+    if (Object.keys(trace).length || Object.keys(links).length) {
+      const archived: ArchivedTurnTrace = { id: ++historySeq, at: Date.now(), trace, links, items }
+      const nextHistory = [archived, ...history].slice(0, MAX_HISTORY)
+      set({ ghost: { trace, links, at: Date.now() }, trace: {}, links: {}, items: [], history: nextHistory, viewingHistoryIndex: null })
+    } else if (items.length || get().viewingHistoryIndex !== null) {
+      set({ items: [], viewingHistoryIndex: null })
+    }
   },
   setRunning: running => { if (get().running !== running) set({ running }) },
   setLookup: (nodes, edges = [], diff = false) => {

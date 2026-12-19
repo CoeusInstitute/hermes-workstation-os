@@ -232,9 +232,10 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .term-host .xterm { height: 100%; padding: 12px 4px 12px 16px; }
   /* xterm paints its viewport black behind the screen; left alone, that black shows as a frame in the padding. */
   .term-host .xterm .xterm-viewport { background-color: transparent; }
-  .segmented { display: inline-flex; padding: 2px; border-radius: var(--r-control); background: var(--sf3); box-shadow: inset 0 0 0 1px var(--ln-soft); }
-  .segmented button { height: 22px; padding: 0 8px; border-radius: var(--r-chip); font-size: 12px; color: var(--tx3); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
-  .segmented button[aria-pressed='true'] { background: var(--raise); color: var(--tx); font-weight: 500; box-shadow: inset 0 0 0 1px var(--ln2), var(--sh1); }
+  .segmented { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--sunk); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .segmented button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: var(--r-chip); font-size: 12px; line-height: 1; white-space: nowrap; color: var(--tx3); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
+  .segmented button:hover:not([aria-pressed='true']):not([aria-selected='true']) { background: var(--sf); color: var(--tx); }
+  .segmented button[aria-pressed='true'], .segmented button[aria-selected='true'] { background: var(--sf2); color: var(--tx); font-weight: 500; box-shadow: inset 0 0 0 1px var(--ln2), var(--sh1); }
   /* Full-width bottom status rail: flush full-height items and a 20 px tone toggle that fits inside the 26 px rail. */
   .sb-item { display: inline-flex; height: 100%; align-items: center; gap: 5px; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--tx3); white-space: nowrap; transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
   .sb-item:hover { background: var(--sf3); color: var(--tx); }
