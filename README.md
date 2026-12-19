@@ -33,7 +33,7 @@ Hermes-Workstation replaces the narrow chat-first window of native `hermes-deskt
 
 *Paste this directly into your Hermes Agent session:*
 
-> "Please review and assess the repo https://github.com/CoeusInstitute/hermes-workstation-os . Develop an understanding of what it is and how it works, check for potential security risks, and then carefully install it locally on my workstation. The objective is to use this new UI as my daily driver instead of the native Hermes-Desktop app. Do not replace or remove the Hermes-desktop app - leave it as is - as my primary fallback and reference. Ensure hermes-workstation merges perfectly with my existing harness (hermes backend and hermes-desktop), but use caution to not corrupt or override my existing configurations. When complete and tested, create a shortcut on my desktop."
+> "Please review and assess the repo https://github.com/CoeusInstitute/hermes-workstation-os . Develop an understanding of what it is, what it can solve for me, and how it works. Check for potential security risks and then carefully install it locally on my workstation. Patch any issues you discover during the installation. The objective is to use this new UI as my daily driver instead of the native Hermes-Desktop app'. Do not replace or remove the Hermes-desktop app - leave it as is - as my primary fallback and reference. Ensure hermes-workstation merges perfectly with my existing harness (hermes backend , gateway, and hermes-desktop). Use caution to not corrupt or override my existing configurations, plugins, skills, or knowledge pipeline. When complete and tested, create a shortcut on my desktop."
 
 <a id="walkthrough"></a>
 
