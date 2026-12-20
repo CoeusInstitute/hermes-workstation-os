@@ -49,5 +49,5 @@ Delete the skill's folder under `<HERMES_HOME>\skills\harness\`. Nothing else wa
 
 ## License
 
-MIT, like the rest of this repository. Personal data, accounts and private paths were removed. Some rules still describe the kind
+[MITNC-1.0](../LICENSE) (`LicenseRef-MITNC-1.0`), like the rest of this repository. Personal data, accounts and private paths were removed. Some rules still describe the kind
 of failure they came from, without names. If you find anything personal, report it as a bug.

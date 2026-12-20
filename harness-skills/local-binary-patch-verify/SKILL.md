@@ -3,7 +3,7 @@ name: local-binary-patch-verify
 description: "Use when patching a Windows app you don't own. A/B it first."
 version: 1.0.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows]
 metadata:
   hermes:

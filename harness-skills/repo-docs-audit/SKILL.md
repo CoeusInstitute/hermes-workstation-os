@@ -3,7 +3,7 @@ name: repo-docs-audit
 description: "Use when auditing a repo's docs. Fix drift and artifacts."
 version: 1.0.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [linux, macos, windows]
 metadata:
   hermes:

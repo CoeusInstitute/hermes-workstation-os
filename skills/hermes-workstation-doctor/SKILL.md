@@ -3,7 +3,7 @@ name: hermes-workstation-doctor
 description: "Use when checking Workstation health. Sync, fix, align."
 version: 1.1.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows]
 metadata:
   hermes:

@@ -3,7 +3,7 @@ name: workstation-canvas
 description: "Use when workstation-ui, canvas tabs, comments or Record."
 version: 4.1.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows]
 metadata:
   hermes:

@@ -3,7 +3,7 @@ name: hermes-workstation-shell
 description: "Use when changing the Hermes Workstation shell."
 version: 3.0.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows]
 metadata:
   hermes:

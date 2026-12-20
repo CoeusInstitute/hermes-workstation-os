@@ -2,6 +2,6 @@ name: workstation-companion
 version: 1.0.0
 description: "Optional backend companion for Hermes Workstation OS: live self-improvement review status events, ElevenLabs voice tuning forwarded to the SDK, and OpenRouter session costs recorded from reported charges. Wraps functions in memory only; never edits the Hermes checkout."
 author: "Hermes Workstation OS"
-license: MIT
+license: LicenseRef-MITNC-1.0
 provides_hooks:
   - on_session_start

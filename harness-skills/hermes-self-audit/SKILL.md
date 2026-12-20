@@ -3,7 +3,7 @@ name: hermes-self-audit
 description: Use when auditing Hermes memory/skills. Measure, report.
 version: 1.0.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows, linux, macos]
 metadata:
   hermes:

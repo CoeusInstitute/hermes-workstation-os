@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/version-1.1.4-3b82f6?style=for-the-badge)](package.json)
 [![GitHub Stars](https://img.shields.io/github/stars/CoeusInstitute/hermes-workstation-os?style=for-the-badge&logo=github&color=c89b3c&label=Stars)](https://github.com/CoeusInstitute/hermes-workstation-os/stargazers)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0f172a?style=for-the-badge&logo=windows11&logoColor=white)](#requirements-and-caveats)
-[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=for-the-badge)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-dc2626?style=for-the-badge)](LICENSE)
 [![Stack](https://img.shields.io/badge/Electron%2044-React%20%C2%B7%20Three.js%20%C2%B7%20WebGPU-475569?style=for-the-badge)](docs/ARCHITECTURE.md)
 
 <p>
@@ -358,8 +358,8 @@ Optional Stream Deck hardware integration is off by default and activates only w
 | [`harness-skills/README.md`](harness-skills/README.md) & [`plugins/workstation-companion/README.md`](plugins/workstation-companion/README.md) | Optional general harness skills and optional backend companion plugin |
 | [`AGENTS.md`](AGENTS.md) | Developer operating contract for customizing or extending this repository |
 | [`SECURITY.md`](SECURITY.md) & [`CONTRIBUTING.md`](CONTRIBUTING.md) | Vulnerability reporting, machine boundaries, and contribution guidelines |
-| [`THIRD-PARTY.md`](THIRD-PARTY.md) & [`LICENSE`](LICENSE) | MIT license and third-party attributions (Nous Research `hermes-shared` MIT, Geist & Geist Mono SIL OFL 1.1) |
+| [`THIRD-PARTY.md`](THIRD-PARTY.md) & [`LICENSE`](LICENSE) | MITNC-1.0 license and third-party attributions (Nous Research `hermes-shared` MIT, Geist & Geist Mono SIL OFL 1.1) |
 
 ## License
 
-[MIT](LICENSE). Hermes Workstation OS is an independent community client. It is not affiliated with or endorsed by Nous Research. "Hermes Agent" and other product names belong to their owners.
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`): MIT-style permissive terms for everyone except Anthropic, PBC. Third-party attributions remain under their original licenses in [`THIRD-PARTY.md`](THIRD-PARTY.md). Hermes Workstation OS is an independent community client. It is not affiliated with or endorsed by Nous Research. "Hermes Agent" and other product names belong to their owners.

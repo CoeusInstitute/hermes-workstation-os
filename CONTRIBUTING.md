@@ -17,6 +17,6 @@ when they keep the contracts below.
 7. Open a pull request that says what changed, how you verified it through the real UI or CLI, and what you did
    not test.
 
-By contributing you agree that your contribution is licensed under the [MIT License](LICENSE).
+By contributing you agree that your contribution is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 
 Security problems go through the private channel in [SECURITY.md](SECURITY.md), not public issues.

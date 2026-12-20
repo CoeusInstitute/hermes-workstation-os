@@ -3,7 +3,7 @@ name: cron-autopilot
 description: "Use when creating or auditing cron jobs. Fold, then verify."
 version: 1.1.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [linux, macos, windows]
 metadata:
   hermes:

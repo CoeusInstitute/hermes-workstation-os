@@ -3,7 +3,7 @@ name: lessons-learned
 description: Use when a tool or method fails. File and reuse the fix.
 version: 1.0.0
 author: Hermes Workstation OS
-license: MIT
+license: LicenseRef-MITNC-1.0
 platforms: [windows, linux, macos]
 metadata:
   hermes:

@@ -4,7 +4,7 @@ Read this file completely before modifying source code in this repository. For f
 
 ## What This Repo Is
 
-Hermes Workstation OS is an open-source widescreen Electron command center for Hermes Agent on Windows 11. It connects to the user's local Hermes gateway (`hermes gateway attach --json`) and shares the exact same session store, tools, skills, MCP connectors, and settings as native Hermes Desktop. Native Hermes Desktop remains completely untouched as a fallback.
+Hermes Workstation OS is a source-available (MITNC-1.0) widescreen Electron command center for Hermes Agent on Windows 11. It connects to the user's local Hermes gateway (`hermes gateway attach --json`) and shares the exact same session store, tools, skills, MCP connectors, and settings as native Hermes Desktop. Native Hermes Desktop remains completely untouched as a fallback.
 
 ## Read First
 
