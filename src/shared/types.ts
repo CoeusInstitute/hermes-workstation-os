@@ -27,7 +27,9 @@ export interface SessionCostModelRow {
 }
 /** Session cost breakdown in USD from Hermes's ledger (main loop + auxiliary models + sub-agents, compression lineage included). */
 export interface SessionCostBreakdown { total: number; main: number; aux: number; subagents: number; models?: SessionCostModelRow[] }
-/** One entry in the session-only RAM clipboard history ring (last 5 copied text snippets or images). */
+/** Maximum number of recent text snippets or images retained in the RAM-only clipboard ring. */
+export const MAX_CLIPBOARD_HISTORY = 10
+/** One entry in the session-only RAM clipboard history ring (last 10 copied text snippets or images). */
 export interface ClipboardHistoryEntry {
   id: string
   kind: 'text' | 'image'
@@ -124,7 +126,7 @@ export interface ShellPort {
   paste(): Promise<string>
   /** Runs a standard Chromium edit command (cut/copy/paste/delete/selectAll) on the focused host window or a named guest webview. */
   editAction?(action: 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll', contentsId?: number): Promise<void>
-  /** RAM-only history of the last 5 text snippets and images seen on the Windows clipboard. */
+  /** RAM-only history of the last 10 text snippets and images seen on the Windows clipboard. */
   clipboardHistory?: {
     list(): Promise<ClipboardHistoryEntry[]>
     onChange(listener: (entries: ClipboardHistoryEntry[]) => void): () => void
@@ -138,6 +140,8 @@ export interface ShellPort {
   /** Replaces the misspelled word under the caret in the window or the named guest webview. */
   spellReplace(word: string, contentsId?: number): Promise<void>
   spellLearn(word: string, contentsId?: number): Promise<boolean>
+  /** Intelligently fixes all misspelled words in a Composer draft via main-process `llm.oneshot`, preserving code/URLs/paths/slash commands. */
+  spellCheckAll?(text: string, sessionId?: string | null): Promise<{ text: string; changed: boolean; count: number; fixes: Array<{ from: string; to: string }> }>
   /** Registers a validated website favicon URL in main and returns a CSP-safe `hw-file://favicon/<key>` URL. */
   registerFavicon(url: string): Promise<string | null>
   /** A desktop notification, shown only while the window is out of sight. Clicking it opens the session. */
@@ -354,6 +358,17 @@ export interface HermesUpdateInfo {
   commits?: Array<{ sha?: string; summary?: string; author?: string; at?: string }>
 }
 
+export interface PostUpdateNotice {
+  kind: 'updated' | 'manual' | 'failed' | 'drift'
+  message?: string
+  warnings?: string[]
+  fromSha?: string | null
+  toSha?: string | null
+  clientSha?: string | null
+  target?: string | null
+  runDoctor?: boolean
+}
+
 export interface GpuSample {
   name: string
   utilPercent: number
@@ -383,9 +398,12 @@ export interface OpsPort {
   pulse?(): Promise<import('../main/opsPulse').OpsPulseSnapshot>
   /** Drops the connection to the gateway so the client dials again. Interrupts nothing. */
   reconnect(): Promise<boolean>
-  /** Starts Hermes's own Windows updater. `closeDesktop` allows it to close native Desktop first, which the update requires. */
-  /** Resolves once the updater has started. This app then closes within seconds; `reopens` says whether the updater will start it again. */
-  update(options: { closeDesktop: boolean; target: UpdateTarget; rollback: boolean }): Promise<{ reopens: boolean }>
+  /** Starts Hermes's own Windows updater. `closeDesktop` allows it to close native Desktop first, which the update requires.
+   *  `runDoctor` defaults to true so Workstation launches `/hermes-workstation-doctor` automatically when it reopens.
+   *  Resolves once the updater has started. This app then closes within seconds; `reopens` says whether the updater will start it again. */
+  update(options: { closeDesktop: boolean; target: UpdateTarget; rollback: boolean; runDoctor?: boolean }): Promise<{ reopens: boolean }>
+  /** Checks and consumes any completed Workstation-started Hermes update result (or reports external upstream gateway drift). */
+  postUpdate?(): Promise<PostUpdateNotice | null>
   /** Runs a scheduled job now, as its own Hermes process. Resolves once it has started; `onCronDone` says when it ended. */
   cronRun(jobId: string): Promise<boolean>
   /** The jobs this window started that are still running. */
@@ -587,6 +605,102 @@ export interface WorkflowRecordPort {
   onStep(listener: (event: { steps: number }) => void): () => void
   onEnded(listener: (result: WorkflowRecordStopResult) => void): () => void
 }
+export type HermesInstanceKind = 'local' | 'cloud' | 'lan'
+export type HermesInstanceState = 'online' | 'asleep' | 'connecting' | 'offline' | 'unknown'
+export interface HermesInstance {
+  id: string
+  name: string
+  kind: HermesInstanceKind
+  state: HermesInstanceState
+  detail: string
+  note?: string
+  dashboardUrl?: string | null
+  error?: string
+}
+export interface InstancesSnapshot {
+  activeId: string
+  instances: HermesInstance[]
+}
+export interface InstancesPort {
+  list(force?: boolean): Promise<InstancesSnapshot>
+  select(id: string): Promise<{ ok: boolean; activeId: string; error?: string }>
+  quickSend(id: string, message: string): Promise<{ ok: boolean; reply?: string; sessionId?: string; error?: string }>
+  onChanged(listener: (snapshot: InstancesSnapshot) => void): () => void
+}
+export interface RapidAskMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  reasoning?: string
+  model?: string
+  effort?: string
+  provider?: string
+  ttftMs?: number
+  elapsedMs?: number
+  tokensPerSec?: number
+  promptTokens?: number
+  completionTokens?: number
+  reasoningTokens?: number
+  costUsd?: number
+  finishReason?: string
+  stopped?: boolean
+  createdAt: number
+}
+export interface RapidAskTab {
+  id: string
+  title: string
+  customTitle?: boolean
+  model: string
+  effort: string
+  createdAt: number
+  updatedAt: number
+  messages: RapidAskMessage[]
+}
+export interface RapidAskSettings {
+  model: string
+  effort: string
+  enforcePolicy: boolean
+  systemPrompt: string
+}
+export interface RapidAskState {
+  version: 1
+  storagePath: string
+  settings: RapidAskSettings
+  activeTabId: string
+  tabs: RapidAskTab[]
+}
+export interface RapidAskDeltaEvent {
+  tabId: string
+  messageId: string
+  model: string
+  type: 'start' | 'reasoning' | 'delta' | 'done' | 'error'
+  text?: string
+  ttftMs?: number
+  elapsedMs?: number
+  tokensPerSec?: number
+  promptTokens?: number
+  completionTokens?: number
+  reasoningTokens?: number
+  costUsd?: number
+  provider?: string
+  finishReason?: string
+  policyPinned?: string[]
+  error?: string
+}
+export interface RapidAskPort {
+  load(): Promise<RapidAskState>
+  saveSettings(patch: Partial<RapidAskSettings>): Promise<RapidAskState>
+  createTab(opts?: { title?: string; model?: string; effort?: string }): Promise<RapidAskState>
+  selectTab(tabId: string): Promise<RapidAskState>
+  renameTab(tabId: string, title: string): Promise<RapidAskState>
+  updateTabModel(tabId: string, model: string, effort?: string): Promise<RapidAskState>
+  clearTab(tabId: string): Promise<RapidAskState>
+  deleteTab(tabId: string): Promise<RapidAskState>
+  send(req: { tabId: string; prompt?: string; regenerate?: boolean; model?: string; effort?: string }): Promise<{ ok: boolean; tabId: string; messageId: string }>
+  cancel(tabId: string): Promise<boolean>
+  onDelta(listener: (event: RapidAskDeltaEvent) => void): () => void
+  onState(listener: (state: RapidAskState) => void): () => void
+}
 export type { StreamDeckAck, StreamDeckCommand, StreamDeckPhase, StreamDeckPort, StreamDeckState } from './streamdeck'
-declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort; modelLab: ModelLabPort; vaultClip: VaultClipPort } }
+declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort; modelLab: ModelLabPort; vaultClip: VaultClipPort; instances?: InstancesPort; rapidAsk?: RapidAskPort } }
 declare global { interface Window { gw: GatewayPort; shell: ShellPort; tabs: TabsPort; settings: SettingsPort; artifacts: ArtifactsPort; capabilities: CapabilitiesPort; plugins: PluginsPort; term: TermPort; ops: OpsPort; voice: VoicePort } }

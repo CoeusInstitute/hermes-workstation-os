@@ -83,3 +83,34 @@
 [data-mode="light"][data-tone="cool"] {
   --ms-adaptive-1: oklch(0.34 0.13 265); --ms-adaptive-2: var(--act); --ms-adaptive-3: var(--ac); --ms-adaptive-4: oklch(0.48 0.12 228); --ms-adaptive-5: var(--nu); --ms-adaptive-6: oklch(0.40 0.10 192);
 }
+
+/* Universal Elevated Solid Popup & Floating-Window Surface Language (rev 109):
+   zero radial gradients, zero muddy translucency bleed — crisp solid surfaces, distinct chrome/body/well steps,
+   clear outer borders, and grounded multi-layer elevation across all four appearances. */
+:root {
+  --float-bg: var(--bg2);
+  --float-chrome: var(--bg);
+  --float-card: var(--sf);
+  --float-well: var(--sb);
+  --float-border: var(--ln2);
+  --float-hi: oklch(1 0 0 / 0.07);
+  --menu-bg: var(--bg3);
+  --menu-shadow: 0 16px 40px oklch(0 0 0 / 0.58), 0 4px 12px oklch(0 0 0 / 0.36);
+  --float-shadow: 0 26px 70px oklch(0 0 0 / 0.68), 0 8px 22px oklch(0 0 0 / 0.44);
+  --scrim-bg: oklch(0.10 0.004 70 / 0.56);
+}
+[data-tone="cool"] {
+  --scrim-bg: oklch(0.10 0.008 255 / 0.56);
+}
+[data-mode="light"] {
+  --float-bg: var(--pop);
+  --float-chrome: var(--bg2);
+  --float-card: var(--sf);
+  --float-well: var(--bg3);
+  --float-border: var(--ln);
+  --float-hi: oklch(1 0 0 / 0.72);
+  --menu-bg: var(--pop);
+  --menu-shadow: 0 14px 34px oklch(0.2 0.01 70 / 0.16), 0 3px 9px oklch(0.2 0.01 70 / 0.09);
+  --float-shadow: 0 24px 60px oklch(0.2 0.01 70 / 0.24), 0 6px 18px oklch(0.2 0.01 70 / 0.12);
+  --scrim-bg: oklch(0.20 0.008 70 / 0.34);
+}

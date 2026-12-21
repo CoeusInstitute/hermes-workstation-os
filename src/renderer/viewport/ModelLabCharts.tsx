@@ -15,15 +15,16 @@ const fmtUsd = (n: number | null | undefined) => {
 const fmtInt = (n: number | undefined) => (n === undefined || !Number.isFinite(n) ? '—' : n.toLocaleString())
 
 /** Reusable precision SVG horizontal track with crisp vertical reference gridlines and 0–100% scale. */
-function BarTrack({ segments, ticks = [25, 50, 75] }: {
+export function BarTrack({ segments, ticks = [25, 50, 75], className = 'h-2.5' }: {
   segments: Array<{ pct: number; color: string; opacity?: number }>
   ticks?: readonly number[]
+  className?: string
 }) {
   let cursor = 0
   return (
-    <svg viewBox="0 0 100 8" preserveAspectRatio="none" className="h-2.5 w-full overflow-hidden rounded-sm bg-sunk" aria-hidden="true">
+    <svg viewBox="0 0 100 8" preserveAspectRatio="none" className={`${className} w-full overflow-hidden rounded-sm bg-sunk shadow-[inset_0_0_0_1px_var(--ln-soft)]`} aria-hidden="true">
       {ticks.map(t => (
-        <line key={t} x1={t} y1={0} x2={t} y2={8} stroke="var(--ln)" strokeOpacity={0.5} strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
+        <line key={t} x1={t} y1={0} x2={t} y2={8} stroke="var(--ln)" strokeOpacity={0.55} strokeWidth={0.5} vectorEffect="non-scaling-stroke" />
       ))}
       {segments.map((seg, idx) => {
         if (seg.pct <= 0) return null
@@ -247,76 +248,116 @@ export function CostAndSpeedSvgChart({ lanes, summary }: { lanes: readonly Arena
   )
 }
 
-/** Audit-grade side-by-side post-run benchmark comparison matrix with sticky model headers, right-aligned tabular numbers, and clear winner tags. */
+const barPct = (value: number | undefined, max: number): number => {
+  if (value === undefined || !Number.isFinite(value) || value <= 0 || max <= 0) return 0
+  return Math.max(4, Math.min(100, (value / max) * 100))
+}
+
+/** Audit-grade side-by-side post-run benchmark comparison matrix with equal-width model columns, inline proportional bars, sticky headers, and clear winner tags. */
 export function PostRunBenchmarkTable({ lanes, summary, benchmarks }: {
   lanes: readonly ArenaMetricLane[]
   summary: ArenaSummary
   benchmarks: Record<string, OpenRouterModelBenchmark>
 }) {
   const bestIntel = Math.max(...lanes.map(l => benchmarks[l.model]?.intelligenceIndex ?? -1))
+  const maxTps = Math.max(0, ...lanes.map(l => l.tokensPerSec ?? 0))
+  const maxReasoning = Math.max(0, ...lanes.map(l => l.reasoningTokens ?? 0))
+  const singleBar = (pct: number, idx: number, winner?: boolean) =>
+    pct > 0 ? [{ pct, color: laneColor(idx), opacity: winner ? 0.96 : 0.78 }] : []
+
   const rows: Array<{
     label: string
     hint: string
-    cells: Array<{ text: string; delta?: string; winner?: boolean }>
+    cells: Array<{
+      text: string
+      delta?: string
+      winner?: boolean
+      segments?: Array<{ pct: number; color: string; opacity?: number }>
+    }>
   }> = [
     {
       label: 'Total Latency',
       hint: 'Lower is faster',
-      cells: lanes.map(l => {
+      cells: lanes.map((l, idx) => {
         const ms = l.elapsedMs
         const delta = ms !== undefined && summary.minElapsedMs > 0 && ms > summary.minElapsedMs
           ? `+${fmtMs(ms - summary.minElapsedMs)}`
           : undefined
-        return { text: fmtMs(ms), delta, winner: summary.fastestTotalId === l.laneId }
+        const winner = summary.fastestTotalId === l.laneId
+        return { text: fmtMs(ms), delta, winner, segments: singleBar(barPct(ms, summary.maxElapsedMs), idx, winner) }
       })
     },
     {
       label: 'Time to First Token',
       hint: 'Lower is faster',
-      cells: lanes.map(l => ({ text: fmtMs(l.ttftMs), winner: summary.fastestTtftId === l.laneId }))
+      cells: lanes.map((l, idx) => {
+        const winner = summary.fastestTtftId === l.laneId
+        return { text: fmtMs(l.ttftMs), winner, segments: singleBar(barPct(l.ttftMs, summary.maxTtftMs), idx, winner) }
+      })
     },
     {
       label: 'Throughput',
       hint: 'Higher is faster',
-      cells: lanes.map(l => ({ text: l.tokensPerSec !== undefined ? `${l.tokensPerSec} tok/s` : '—', winner: summary.highestTpsId === l.laneId }))
+      cells: lanes.map((l, idx) => {
+        const winner = summary.highestTpsId === l.laneId
+        return {
+          text: l.tokensPerSec !== undefined ? `${l.tokensPerSec} tok/s` : '—',
+          winner,
+          segments: singleBar(barPct(l.tokensPerSec, maxTps), idx, winner)
+        }
+      })
     },
     {
       label: 'Run Cost',
       hint: 'Lower is cheaper',
-      cells: lanes.map(l => {
+      cells: lanes.map((l, idx) => {
         const c = l.costUsd
         const delta = c !== undefined && summary.minCostUsd > 0 && c > summary.minCostUsd
           ? `${(c / summary.minCostUsd).toFixed(1)}x cost`
           : undefined
-        return { text: fmtUsd(c), delta, winner: summary.cheapestId === l.laneId }
+        const winner = summary.cheapestId === l.laneId
+        return { text: fmtUsd(c), delta, winner, segments: singleBar(barPct(c, summary.maxCostUsd), idx, winner) }
       })
     },
     {
       label: 'Tokens (In / Out)',
       hint: 'Prompt / Completion',
-      cells: lanes.map(l => ({
-        text: l.promptTokens !== undefined || l.completionTokens !== undefined
-          ? `${fmtInt(l.promptTokens)} / ${fmtInt(l.completionTokens)}`
-          : '—'
-      }))
+      cells: lanes.map((l, idx) => {
+        const pTok = l.promptTokens ?? 0
+        const cTok = l.completionTokens ?? 0
+        const hasTok = l.promptTokens !== undefined || l.completionTokens !== undefined
+        const maxTok = Math.max(summary.maxTotalTokens, 1)
+        const segments = hasTok && pTok + cTok > 0
+          ? [
+              ...(pTok > 0 ? [{ pct: Math.max(2, (pTok / maxTok) * 100), color: 'var(--nu)', opacity: 0.85 }] : []),
+              ...(cTok > 0 ? [{ pct: Math.max(3, (cTok / maxTok) * 100), color: laneColor(idx), opacity: 0.88 }] : [])
+            ]
+          : []
+        return {
+          text: hasTok ? `${fmtInt(l.promptTokens)} / ${fmtInt(l.completionTokens)}` : '—',
+          segments
+        }
+      })
     },
     {
       label: 'Reasoning Tokens',
       hint: 'Hidden thinking',
-      cells: lanes.map(l => ({
+      cells: lanes.map((l, idx) => ({
         text: l.reasoningTokens
           ? fmtInt(l.reasoningTokens)
           : l.status === 'done' && l.completionTokens !== undefined
             ? '0'
-            : '—'
+            : '—',
+        segments: singleBar(barPct(l.reasoningTokens, maxReasoning), idx, false)
       }))
     },
     {
       label: 'Intelligence Index',
       hint: 'Higher is better',
-      cells: lanes.map(l => {
+      cells: lanes.map((l, idx) => {
         const v = benchmarks[l.model]?.intelligenceIndex
-        return { text: v !== undefined ? v.toFixed(1) : '—', winner: v !== undefined && bestIntel > 0 && lanes.length >= 2 && v === bestIntel }
+        const winner = v !== undefined && bestIntel > 0 && lanes.length >= 2 && v === bestIntel
+        return { text: v !== undefined ? v.toFixed(1) : '—', winner, segments: singleBar(barPct(v, 100), idx, winner) }
       })
     },
     {
@@ -328,17 +369,21 @@ export function PostRunBenchmarkTable({ lanes, summary, benchmarks }: {
 
   return (
     <section className="mb-4 rounded-lg border border-ln/80 bg-bg">
-      <table className="w-full text-left text-xs" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+      <table className="w-full table-fixed text-left text-xs" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+        <colgroup>
+          <col className="w-48" />
+          {lanes.map(l => <col key={l.laneId} />)}
+        </colgroup>
         <thead>
           <tr>
-            <th className="sticky top-0 z-20 w-48 whitespace-nowrap rounded-tl-lg border-b border-ln2/60 bg-sf3 px-3 py-2.5 font-medium text-tx">Benchmark Metric</th>
+            <th className="sticky top-0 z-20 whitespace-nowrap rounded-tl-lg border-b border-ln2/60 bg-sf3 px-3 py-2.5 font-medium text-tx">Benchmark Metric</th>
             {lanes.map((l, i) => (
-              <th key={l.laneId} className={`sticky top-0 z-20 whitespace-nowrap border-b border-ln2/60 bg-sf3 px-3 py-2.5 text-right font-medium text-tx ${i === lanes.length - 1 ? 'rounded-tr-lg' : ''}`}>
-                <span className="inline-flex items-center justify-end gap-1.5">
+              <th key={l.laneId} className={`sticky top-0 z-20 whitespace-nowrap border-b border-l border-ln2/60 border-l-ln/55 bg-sf3 px-3 py-2.5 text-right font-medium text-tx ${i === lanes.length - 1 ? 'rounded-tr-lg' : ''}`}>
+                <span className="inline-flex max-w-full items-center justify-end gap-1.5">
                   <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                  <span className="kbd">M{i + 1}</span>
-                  <span className="num">{shortModel(l.model)}</span>
-                  {l.status === 'running' ? <span className="text-xs font-normal text-ac">(running)</span> : null}
+                  <span className="kbd shrink-0">M{i + 1}</span>
+                  <span className="num truncate">{shortModel(l.model)}</span>
+                  {l.status === 'running' ? <span className="shrink-0 text-xs font-normal text-ac">(running)</span> : null}
                 </span>
               </th>
             ))}
@@ -352,17 +397,24 @@ export function PostRunBenchmarkTable({ lanes, summary, benchmarks }: {
                 <div className="text-xs text-tx3">{row.hint}</div>
               </td>
               {row.cells.map((cell, idx) => (
-                <td key={idx} className="num whitespace-nowrap border-b border-ln/45 px-3 py-2 text-right align-middle">
-                  <div className="flex items-center justify-end gap-2">
-                    {cell.delta ? (
-                      <span className="rounded-sm bg-sf2 px-1.5 py-0.5 text-xs text-tx2">{cell.delta}</span>
+                <td key={idx} className="num whitespace-nowrap border-b border-l border-ln/45 border-l-ln/55 px-3 py-2 text-right align-middle">
+                  <div className="flex items-center justify-end gap-2.5">
+                    {cell.segments !== undefined ? (
+                      <div className="min-w-[40px] flex-1" data-table-bar>
+                        <BarTrack segments={cell.segments} className="h-2" />
+                      </div>
                     ) : null}
-                    {cell.winner ? (
-                      <span className="inline-flex items-center gap-1 rounded-sm bg-ps/14 px-1.5 py-0.5 text-xs font-medium text-ps">
-                        <Trophy size={11} strokeWidth={1.8} />Best
-                      </span>
-                    ) : null}
-                    <span className={cell.winner ? 'font-semibold text-ps' : 'text-tx'}>{cell.text}</span>
+                    <div className="flex shrink-0 items-center justify-end gap-1.5">
+                      {cell.delta ? (
+                        <span className="rounded-sm bg-sf2 px-1.5 py-0.5 text-xs text-tx2">{cell.delta}</span>
+                      ) : null}
+                      {cell.winner ? (
+                        <span className="inline-flex items-center gap-1 rounded-sm bg-ps/14 px-1.5 py-0.5 text-xs font-medium text-ps">
+                          <Trophy size={11} strokeWidth={1.8} />Best
+                        </span>
+                      ) : null}
+                      <span className={cell.winner ? 'font-semibold text-ps' : 'text-tx'}>{cell.text}</span>
+                    </div>
                   </div>
                 </td>
               ))}

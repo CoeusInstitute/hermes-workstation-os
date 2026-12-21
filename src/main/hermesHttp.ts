@@ -294,6 +294,44 @@ export async function fetchOpenRouterKeyForModelLab(): Promise<string> {
   }
 }
 
+const PEER_KEY_ENV_RE = /^HERMES_PEER_[A-Z0-9_]+_KEY$/
+
+/** Main-process-only helper for Home Network LAN peer connections: fetches `HERMES_PEER_<NAME>_KEY` through Hermes's
+ *  authenticated local reveal route using a single-use native-http ticket. Strictly allowlisted to peer keys; never
+ *  exposed to IPC or `safeApiPath()`, and never touches `.env` on disk. */
+export async function fetchPeerKeyForInstances(envKey: string): Promise<string> {
+  if (!PEER_KEY_ENV_RE.test(envKey)) return ''
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    let answer: Response
+    try {
+      const origin = await current.ready
+      const token = await current.ticket('native-http')
+      answer = await fetch(`${origin}/api/env/reveal`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(8_000),
+        headers: { 'X-Hermes-Gateway-Ticket': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: envKey })
+      })
+    } catch (error) {
+      const timedOut = (error as { name?: string })?.name === 'TimeoutError'
+      if (attempt === 0 && !timedOut) { await restartTickets(current); continue }
+      return ''
+    }
+    if (answer.status === 401 && attempt === 0) {
+      await restartTickets(current)
+      continue
+    }
+    if (!answer.ok) return ''
+    try {
+      const data = await answer.json() as { value?: unknown }
+      return typeof data?.value === 'string' ? data.value.trim() : ''
+    } catch {
+      return ''
+    }
+  }
+}
+
 function parseErrorDetail(status: number, text: string): string {
   try {
     const parsed = JSON.parse(text)

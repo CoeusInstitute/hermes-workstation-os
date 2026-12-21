@@ -13,10 +13,11 @@ import { probeAnnotateFrame, type FrameProbeRequest } from './annotateFrame'
 import { hermesCheckout, hermesHome } from './attach'
 import { readZipBinaryEntry } from './filePreview'
 import { registerFileIpc } from './files-ipc'
-import { startGateway } from './gateway'
+import { type GatewayHost, startGateway } from './gateway'
 import { registerGraphIpc } from './graph/ipc'
 import { catalogArtUrls, registerHermesApiIpc } from './hermesApi'
 import { stopTickets } from './hermesHttp'
+import { type InstancesController, registerInstancesIpc } from './instances'
 import { fillLogin, listLogins, removeLogin, saveLogin } from './logins'
 import { registerLoginOffersIpc } from './loginOffers'
 import { executePageMenuAction, type PageMenuClipRequest, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
@@ -30,11 +31,13 @@ import { cleanAnnotatePins } from '../shared/annotate'
 import { createAsker } from './windowAsk'
 import { invalidateModelCatalog, modelCatalog } from './openrouter'
 import { clearModelLabKeyCache, registerModelLabIpc, stopAllModelLabRuns } from './modelLab'
+import { registerRapidAskIpc, stopAllRapidAskRuns } from './rapidAsk'
 import { desktopRunning, registerOpsIpc } from './ops'
 import { opsPulse } from './opsPulse'
 import { registerProjectIpc } from './project'
 import { capturePreviewContents, type CaptureRect, type CaptureViewport } from './previewCapture'
 import { invalidateSettingsCaches, registerSettingsIpc } from './settings'
+import { spellCheckAllText } from './spellcheck'
 import { EMPTY_STORED_FILES } from '../shared/sessionFiles'
 import { readSessionCost, readSessionCostBreakdown, readSessionCosts, readSessionFigures, readSessionFiles } from './stats'
 import { profileName, startStreamDeck, streamDeckUrl } from './streamdeck'
@@ -129,7 +132,8 @@ function savedWindow() {
 
 let dirtyTabCount = 0
 let warmSessions: Array<{ id: string; revision: number | null; generation: number | null; subscriptionId: string | null }> = []
-let gatewayRef: { request(method: string, params?: Record<string, unknown>): Promise<unknown> } | null = null
+let gatewayRef: GatewayHost | null = null
+let instancesCtrl: InstancesController | null = null
 let allowDirtyClose = false
 let focusSeq = 0
 const windowFocusAt = new WeakMap<BrowserWindow, number>()
@@ -420,10 +424,10 @@ function createWindow() {
   // A reload (the two below, or a development reload) leaves old shells and voice streams running: end them, the new page starts its own.
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) {
-      killAllTerminals(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
+      killAllTerminals(); instancesCtrl?.disconnectRemote(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
     }
   })
-  win.webContents.on('render-process-gone', () => { stopAllVoiceStreams(); stopAllModelLabRuns() })
+  win.webContents.on('render-process-gone', () => { stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns() })
   // Right-click on selected text, editable fields, or misspelled words in any part of the window (ui/SpellMenu).
   win.webContents.on('context-menu', (_event, params) => {
     const payload = buildHostContextMenu(params)
@@ -443,12 +447,13 @@ ipcMain.handle('win:is-maximized', event => ownWindow(event)?.isMaximized() ?? f
 ipcMain.handle('win:is-focused', event => ownWindow(event)?.isFocused() ?? false)
 // Returns an error text, or an empty string when native Desktop was launched.
 ipcMain.handle('app:open-native', event => { fromMainWindow(event); return shell.openPath(resolveNativeDesktopExe()) })
-ipcMain.handle('stats:cost', (event, id: unknown) => { fromMainWindow(event); return typeof id === 'string' ? readSessionCost(id) : null })
-ipcMain.handle('stats:cost-breakdown', (event, id: unknown) => { fromMainWindow(event); return typeof id === 'string' ? readSessionCostBreakdown(id) : null })
+const isLocalInstance = () => !gatewayRef || (gatewayRef.getActiveInstanceId?.() ?? 'local') === 'local'
+ipcMain.handle('stats:cost', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' ? readSessionCost(id) : null })
+ipcMain.handle('stats:cost-breakdown', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' ? readSessionCostBreakdown(id) : null })
 ipcMain.handle('stats:costs', event => { fromMainWindow(event); return readSessionCosts() })
 ipcMain.handle('models:catalog', (event, force?: unknown) => { fromMainWindow(event); return modelCatalog(force === true) })
-ipcMain.handle('stats:figures', (event, id: unknown) => { fromMainWindow(event); return typeof id === 'string' ? readSessionFigures(id) : {} })
-ipcMain.handle('stats:files', (event, id: unknown) => { fromMainWindow(event); return typeof id === 'string' && id ? readSessionFiles(id) : EMPTY_STORED_FILES })
+ipcMain.handle('stats:figures', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' ? readSessionFigures(id) : {} })
+ipcMain.handle('stats:files', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' && id ? readSessionFiles(id) : EMPTY_STORED_FILES })
 
 // Attachments: files chosen in a dialog or dropped on the window; main reads them so the renderer never touches the disk.
 async function stagePaths(paths: string[]) {
@@ -585,6 +590,10 @@ const learnWord = (target: WebContents, word: string): boolean => {
 ipcMain.handle('spell:learn', (event, word: unknown, contentsId?: unknown) => {
   if (!isAppWindow(event.sender) || typeof word !== 'string' || word.length > 100) return false
   return learnWord(spellTarget(contentsId, event.sender), word)
+})
+ipcMain.handle('spell:check-all', (event, text: unknown, sessionId?: unknown) => {
+  if (!isAppWindow(event.sender)) throw new Error('forbidden')
+  return spellCheckAllText(text, sessionId, gatewayRef)
 })
 const onPageMenuClipboard = () => { setTimeout(() => { void clipHistory.sample({ includeImages: true }) }, 60) }
 const openPageMenuWindow = (url: string, profile?: 'work' | 'personal') => popouts.openTab({ kind: 'web', url, ...(profile === 'personal' ? { profile } : {}) })
@@ -870,8 +879,8 @@ registerHermesApiIpc(ipcMain, () => win, async line => {
     detail: `${line}\n\nIt runs with your Windows account's rights. Add it only if you know what it does.`
   })
   return response === 0
-})
-app.on('will-quit', () => { pageMenuPopup.destroy(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
+}, () => gatewayRef?.getRemoteAdapter()?.searchSessions ?? null)
+app.on('will-quit', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
 /** Catalog artwork for the Capabilities cards, without opening the window's CSP to remote images:
  *  `hw-file://catalog/plugin/<entry name>` is the art of an entry in the catalog Hermes last answered (main holds the
  *  address, https on a GitHub host only), `hw-file://catalog/art/<file>.jpg` is Hermes's own editorial art in its checkout. */
@@ -950,7 +959,7 @@ app.whenReady().then(() => {
   createWindow()
   clipHistory.start()
   // The Workstation window is the app: when it closes, destroy hidden auxiliary windows (pageMenuPopup, voice HUD) and close popouts so window-all-closed fires cleanly.
-  win?.on('closed', () => { pageMenuPopup.destroy(); voiceControlMain?.stop(); stopAllVoiceStreams(); stopAllModelLabRuns(); popouts.closeForQuit() })
+  win?.on('closed', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); voiceControlMain?.stop(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); popouts.closeForQuit() })
   popouts.restore()
   const gateway = startGateway(() => win, app.getVersion(), desktopRunning, () => {
     stopAllVoiceStreams()
@@ -961,9 +970,11 @@ app.whenReady().then(() => {
     clearModelLabKeyCache()
   })
   gatewayRef = gateway
+  instancesCtrl = registerInstancesIpc(ipcMain, () => win, gateway, app.getVersion())
   registerSettingsIpc(ipcMain, gateway, () => win)
   registerOpsIpc(ipcMain, () => win, gateway)
   registerModelLabIpc(ipcMain, () => win)
+  registerRapidAskIpc(ipcMain, () => win)
   registerProjectIpc(ipcMain, () => win, gateway)
   registerVoiceIpc(ipcMain, () => win, gateway)
   voiceControlMain = registerVoiceControlIpc(

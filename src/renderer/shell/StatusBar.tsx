@@ -1,12 +1,12 @@
 import {
   Activity, AlertCircle, AppWindow, AudioLines, Blocks, CalendarClock, Check, ClipboardList, ClipboardPaste, Command, Copy, Cpu, EyeOff, Flame, Folder, FolderOpen,
-  FolderTree, Gauge, Globe, Image as ImageIcon, Layers, LayoutGrid, Loader2, LocateFixed, MicOff, Moon, PanelBottom, PanelLeft, PanelRight,
+  FolderTree, Gauge, Globe, Image as ImageIcon, Layers, LayoutGrid, LocateFixed, MicOff, Moon, PanelBottom, PanelLeft, PanelRight,
   Puzzle, Radio, RefreshCw, RotateCcw, Settings, Snowflake, Square, SquarePen, Sun, Terminal, Timer, Trash2, X, Zap,
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { ClipboardHistoryEntry, ConnStatus, SystemResources } from '../../shared/types'
+import { MAX_CLIPBOARD_HISTORY, type ClipboardHistoryEntry, type ConnStatus, type SystemResources } from '../../shared/types'
 import { BackendPanel } from '../backend/Backend'
 import { useOps } from '../backend/ops'
 import { openBeside } from '../chat/panes'
@@ -26,6 +26,7 @@ import { useWatch } from '../sessions/watch'
 import { useTwoClick } from '../ui/twoClick'
 import { setAppearance, useAppearance } from '../ui/appearance'
 import { Menu, menuKeys } from '../ui/Menu'
+import { TerminalSpinner } from '../ui/TerminalLoader'
 import { pasteClipboardEntry } from '../ui/pasteTarget'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
 import { remoteWindowCount, subscribeRemoteTabs } from '../viewport/bridgeHost'
@@ -182,7 +183,7 @@ function AgentsItem() {
         waiting
           ? <AlertCircle {...ICON} className="shrink-0 text-rk" />
           : totalLiveSubs > 0 || runningSessions.length > 0
-            ? <Loader2 {...ICON} className="shrink-0 animate-spin text-ac" />
+            ? <TerminalSpinner size={14} loop="vortex" />
             : <LocateFixed {...ICON} className="shrink-0" />
       }
       label={
@@ -402,7 +403,7 @@ function TurnTimerItem() {
   if (!busy || startedAt === null) return null
   return (
     <span className="sb-text" data-statusbar-item="turn-timer" title="Elapsed time for the running turn">
-      <Loader2 {...ICON} className="shrink-0 animate-spin text-ac" />
+      <TerminalSpinner size={14} loop="converge" />
       <span className="num text-tx2">{formatElapsed(now - startedAt)}</span>
     </span>
   )
@@ -570,7 +571,7 @@ function ClipboardItem() {
         title="Clipboard history"
         tip={entries.length
           ? `Open clipboard history (${entries.length} recent ${entries.length === 1 ? 'item' : 'items'}). Re-copy or paste previous text and images.`
-          : 'Open clipboard history (last 5 copied text snippets and images)'}
+          : `Open clipboard history (last ${MAX_CLIPBOARD_HISTORY} copied text snippets and images)`}
         up
         align="right"
         width={408}
@@ -589,7 +590,7 @@ function ClipboardItem() {
             <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-medium text-tx">Clipboard history</span>
-                <span className="num plate rounded border border-ln-soft px-1.5 py-0.5 text-xs text-tx2">{entries.length} / 5</span>
+                <span className="num plate rounded border border-ln-soft px-1.5 py-0.5 text-xs text-tx2">{entries.length} / {MAX_CLIPBOARD_HISTORY}</span>
               </div>
               <button
                 type="button"
@@ -608,7 +609,7 @@ function ClipboardItem() {
             {entries.length === 0 ? (
               <div className="plate rounded-md border border-ln-soft px-3 py-4 text-center text-xs text-tx2">
                 <p>No recent clipboard items yet.</p>
-                <p className="mt-1 text-tx3">The last 5 text snippets or images copied on Windows appear here (kept in memory only).</p>
+                <p className="mt-1 text-tx3">The last {MAX_CLIPBOARD_HISTORY} text snippets or images copied on Windows appear here (kept in memory only).</p>
               </div>
             ) : (
               <div className="max-h-[420px] space-y-2 overflow-y-auto pr-0.5">
@@ -621,7 +622,7 @@ function ClipboardItem() {
                     : [`${entry.charCount ?? entry.preview.length} chars`, entry.lineCount && entry.lineCount > 1 ? `${entry.lineCount} lines` : '', age].filter(Boolean).join(' · ')
                   return (
                     <div key={entry.id} data-clipboard-entry={entry.kind} className={`plate rounded-md border p-2.5 transition-colors ${isTop ? 'border-ln2' : 'border-ln-soft'}`}>
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
                         <div className="min-w-0 flex-1">
                           {entry.kind === 'image' && entry.thumbDataUrl ? (
                             <div className="mb-2 flex items-center justify-center overflow-hidden rounded border border-ln-soft bg-tx/[0.04] p-1.5">
@@ -635,7 +636,7 @@ function ClipboardItem() {
                         </div>
                         <button
                           type="button"
-                          className={`icon-btn -mr-1 -mt-1 !h-6 shrink-0 ${two.armed === `rm:${entry.id}` ? '!w-auto px-1.5 !text-rk' : '!w-6 text-tx2 hover:text-tx'}`}
+                          className={`icon-btn -mr-1 -mt-1 ml-auto !h-6 shrink-0 ${two.armed === `rm:${entry.id}` ? '!w-auto px-1.5 !text-rk' : '!w-6 text-tx2 hover:text-tx'}`}
                           aria-label={two.armed === `rm:${entry.id}` ? 'Click again to remove clipboard item' : 'Remove clipboard item'}
                           title={two.armed === `rm:${entry.id}`
                             ? 'Click again to remove this item from clipboard history'
@@ -646,13 +647,13 @@ function ClipboardItem() {
                         </button>
                       </div>
 
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="mt-2 flex items-center justify-between gap-2" data-clipboard-row-footer>
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                           {isTop ? <span className="num shrink-0 rounded-sm bg-ps/15 px-1.5 py-0.5 text-xs text-ps">Active</span> : null}
                           {entry.kind === 'image' ? <ImageIcon size={12} strokeWidth={1.5} className="shrink-0 text-tx2" aria-hidden="true" /> : null}
-                          <span className="num text-xs text-tx2">{meta}</span>
+                          <span className="num min-w-0 truncate text-xs text-tx2" title={meta}>{meta}</span>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="ml-auto flex shrink-0 items-center gap-1.5" data-clipboard-actions>
                           <button
                             type="button"
                             data-clipboard-recopy={entry.id}

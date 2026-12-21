@@ -1,7 +1,7 @@
-import { ChevronDown, ChevronRight, CircleDashed, FileText, Gavel, HeartPulse, History, Hourglass, Info, ListChecks, Pause, Play, Plus, Repeat, ShieldCheck, Target, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleDashed, FileText, Gavel, HeartPulse, History, Hourglass, Info, ListChecks, Pause, Pencil, Play, Plus, Repeat, ShieldCheck, Target, Trash2, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTwoClick } from '../ui/twoClick'
-import { type ControlAction, type GoalDetails, type RowControl, type StandingRow, criterionAdd, criterionClear, criterionRemove, standingRows } from './standing'
+import { type ControlAction, type GoalDetails, type RowControl, type StandingRow, criterionAdd, criterionClear, criterionRemove, goalEdit, standingRows } from './standing'
 import { useChatStore } from './ChatContext'
 
 const FOLD = 'hermes-workstation:v1:standing-folded'
@@ -9,7 +9,7 @@ const KIND_ICON = { goal: Target, loop: Repeat, heartbeat: HeartPulse }
 const CONTROL_ICON = { pause: Pause, play: Play, clear: X }
 const FACT_ICON = { why: Info, verdict: Gavel, wait: Hourglass, turns: History }
 const DETAILS_ID = 'standing-goal-details'
-type Act = (action: ControlAction, args?: { text?: string; index?: number }) => Promise<boolean>
+type Act = (action: ControlAction, args?: { text?: string; index?: number; expected_title?: string }) => Promise<boolean>
 
 const Heading = ({ icon: Icon, children, trailing }: { icon: typeof Info; children: ReactNode; trailing?: ReactNode }) => (
   <div className="flex min-h-6 items-center gap-2 px-2 pt-1.5">
@@ -21,10 +21,24 @@ const Heading = ({ icon: Icon, children, trailing }: { icon: typeof Info; childr
 
 /** A goal unfolded under its row: all its text, why it stands as it does, its criteria (added, removed and cleared here, as Desktop's goal card does)
  *  and, read-only, Hermes's contract and quality gates (`session.control` refuses to change those). At most about 12 rows high, then it scrolls. */
-function GoalDetailsView({ details, busy, two, act }: { details: GoalDetails; busy: boolean; two: ReturnType<typeof useTwoClick>; act: Act }) {
+function GoalDetailsView({ details, busy, two, act, onRenamed }: { details: GoalDetails; busy: boolean; two: ReturnType<typeof useTwoClick>; act: Act; onRenamed?: (title: string) => void }) {
   const [draft, setDraft] = useState('')
   const [hint, setHint] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [titleDraft, setTitleDraft] = useState(details.text)
+  const [editHint, setEditHint] = useState('')
   const field = useRef<HTMLInputElement>(null)
+  useEffect(() => { setTitleDraft(details.text); setEditing(false); setEditHint('') }, [details.text])
+  const saveTitle = async () => {
+    if (busy) return
+    const call = goalEdit(titleDraft, details.text)
+    if ('refusal' in call) { setEditHint(call.refusal); return }
+    setEditHint('')
+    if (await act(call.action, call.args)) {
+      setEditing(false)
+      onRenamed?.(call.args.text)
+    }
+  }
   const add = async () => {
     if (busy) return
     const call = criterionAdd(draft, details.criteria)
@@ -37,7 +51,31 @@ function GoalDetailsView({ details, busy, two, act }: { details: GoalDetails; bu
   const clearArmed = two.armed === 'criteria:clear'
   return (
     <div id={DETAILS_ID} className="max-h-80 overflow-y-auto pb-1">
-      <p className="px-2 pt-1 text-xs text-tx text-balance break-words">{details.text}</p>
+      {editing ? (
+        <>
+          <div className="row">
+            <input className="input min-w-0 flex-1 !py-1 text-xs" value={titleDraft} aria-label="Edit goal objective" placeholder="Goal objective" title="Edit this goal's objective in place without starting a new turn. Enter saves, Esc cancels."
+              autoFocus
+              onChange={e => { setTitleDraft(e.target.value); setEditHint('') }}
+              onKeyDown={e => {
+                if (e.key === 'Escape') { e.preventDefault(); setEditing(false); setTitleDraft(details.text); setEditHint('') }
+                else if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void saveTitle() }
+              }} />
+            <button type="button" className={iconBtn} disabled={busy || !titleDraft.trim()} aria-label="Save goal objective" title="Save updated goal objective (Enter)" onClick={() => void saveTitle()}><Check size={13} strokeWidth={1.5} /></button>
+            <button type="button" className={iconBtn} disabled={busy} aria-label="Cancel goal edit" title="Cancel editing (Esc)" onClick={() => { setEditing(false); setTitleDraft(details.text); setEditHint('') }}><X size={13} strokeWidth={1.5} /></button>
+          </div>
+          {editHint ? <p role="alert" className="px-2 pb-1 text-xs text-rk">{editHint}</p> : null}
+        </>
+      ) : (
+        <div className="flex items-start gap-1 px-2 pt-1">
+          <p className="min-w-0 flex-1 text-xs text-tx text-balance break-words">{details.text}</p>
+          {details.canAdd ? (
+            <button type="button" className={iconBtn} disabled={busy} aria-label="Edit goal objective" title="Edit this goal's objective in place without starting a new turn" onClick={() => { setTitleDraft(details.text); setEditHint(''); setEditing(true) }}>
+              <Pencil size={12} strokeWidth={1.5} />
+            </button>
+          ) : null}
+        </div>
+      )}
       {details.facts.map(fact => {
         const Icon = FACT_ICON[fact.kind]
         return (
@@ -135,7 +173,7 @@ export function StandingWork() {
   const fold = () => { const next = !folded; setFolded(next); try { localStorage.setItem(FOLD, next ? '1' : '0') } catch { /* a blocked store only loses the preference */ } }
   // A note belongs to the row's text as well, so it never stays under a later goal.
   const noteKey = (row: StandingRow) => `${row.kind}:${row.text}`
-  const act = (row: StandingRow, action: ControlAction, args?: { text?: string; index?: number }): Promise<boolean> => {
+  const act = (row: StandingRow, action: ControlAction, args?: { text?: string; index?: number; expected_title?: string }): Promise<boolean> => {
     setNotes(n => ({ ...n, [noteKey(row)]: { text: '', error: false } }))
     return useChat.getState().control(action, args).then(
       said => { if (said) setNotes(n => ({ ...n, [noteKey(row)]: { text: said, error: false } })); return true },
@@ -183,7 +221,7 @@ export function StandingWork() {
                 })}
               </div>
               {note?.text ? <p role={note.error ? 'alert' : 'status'} className={`px-2 pb-1 text-xs ${note.error ? 'text-rk' : 'text-tx3'}`}>{note.text}</p> : null}
-              {unfolded && row.details ? <GoalDetailsView details={row.details} busy={Boolean(busy)} two={two} act={(action, args) => act(row, action, args)} /> : null}
+              {unfolded && row.details ? <GoalDetailsView details={row.details} busy={Boolean(busy)} two={two} act={(action, args) => act(row, action, args)} onRenamed={next => setOpen(next)} /> : null}
             </div>
           )
         })}

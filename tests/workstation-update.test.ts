@@ -51,14 +51,19 @@ describe('Hermes-Workstation UI updater', () => {
     expect(fresh.reason).toBe('current')
   })
 
-  it('builds a clear hybrid update prompt pointing to the public repo and AGENT_INSTALL.md', () => {
-    const prompt = buildWorkstationUpdatePrompt(evaluateWorkstationUpdate({ currentVersion: '1.0.0', latestVersion: '1.1.0' }))
+  it('builds a clear step-by-step update prompt with guardrails for smaller or older models', () => {
+    const prompt = buildWorkstationUpdatePrompt(evaluateWorkstationUpdate({ currentVersion: '1.1.4', latestVersion: '1.1.5' }))
     expect(prompt).toContain(WORKSTATION_REPO_URL)
     expect(prompt).toContain('AGENT_INSTALL.md')
     expect(prompt).toContain('Updating an Existing Install')
-    expect(prompt).toContain('v1.0.0')
-    expect(prompt).toContain('v1.1.0')
+    expect(prompt).toContain('v1.1.4')
+    expect(prompt).toContain('v1.1.5')
     expect(prompt).toContain('native Hermes Desktop')
+    expect(prompt).toContain('npm run verify')
+    expect(prompt).toContain('scripts/setup.ps1 -Build')
+    expect(prompt).toContain('RELEASED')
+    expect(prompt).toContain('NEVER run `git reset --hard`')
+    expect(prompt).toContain('rapid-response')
   })
 
   it('expands right panel, opens New Session, prefills composer without submitting, and protects an existing New Session draft', () => {

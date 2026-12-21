@@ -1,5 +1,5 @@
 import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FlaskConical, FolderOpen, FolderTree, Globe, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BROWSER_PROFILES } from '../../shared/browserProfiles'
 import { isRunnable } from '../../shared/canvasFiles'
 import { hostOf } from '../../shared/loginFill'
@@ -7,7 +7,7 @@ import type { PopoutTab, PopoutWindowSpec } from '../../shared/popout'
 import { PluginGate } from '../plugins/PluginGate'
 import { PLUGIN_TABS, PLUGINS_CHANGED, pluginTabById, usePluginTabs } from '../plugins/registry'
 import { IDLE_SLEEP_MS, MAX_HOT_FILE_TABS, MAX_HOT_PAGE_TABS, canSleepFileTab, canSleepTab, idleFileTabsToSleep, idleTabsToSleep, isTabKeptAwake, isTabSleepHeld, overflowFileTabsToSleep, overflowTabsToSleep, withActive, withoutIds } from './activated'
-import { holdMovedTab, isTabPiloted } from './bridgeHost'
+import { getAgentUseSnapshot, holdMovedTab, isTabPiloted, subscribeAgentUse } from './bridgeHost'
 import { BrowserTab } from './BrowserTab'
 import { FileIcon } from './fileIcon'
 import { captureLoadoutItems, loadoutItemLabel, restoreLoadoutWindows, type TabLoadout, useLoadouts } from './loadouts'
@@ -219,6 +219,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   // A tab is loaded once it has been shown, or when Hermes opened it behind the tab in view and needs its page.
   const warm = useTabs(st => st.warm)
   const owner = useTabs(st => st.owner)
+  const activeAgentTabs = useSyncExternalStore(subscribeAgentUse, getAgentUseSnapshot)
   const recordingTabId = useWorkflowRecord(st => st.tabId)
   const mounted = (id: string) => seen.has(id) || id === active || Boolean(warm[id])
   // Record when background tabs are warmed by Hermes so they also become eligible for idle sleep once unused.
@@ -556,6 +557,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 aria-selected={isActive}
                 className={`canvas-tab group/tab no-drag ${compact ? 'shrink-0 gap-1.5' : tab.kind === 'graph' ? 'shrink-0 gap-2 !px-2.5' : 'min-w-[96px] max-w-[188px] flex-1 basis-[156px] gap-1.5 normal-case'} ${mark?.id === tab.id ? (mark.after ? 'shadow-[inset_-2px_0_0_var(--ac)]' : 'shadow-[inset_2px_0_0_var(--ac)]') : ''}`}
                 data-kind={tab.kind}
+                data-tab-id={tab.id}
                 data-compact-tab={compact ?? undefined}
                 data-sleeping={sleeping ? 'true' : undefined}
                 draggable={tab.kind !== 'graph'}
@@ -624,8 +626,25 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 {isPageTab(tab) && tabProfile(tab) === 'personal' ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ps" title={`Personal profile (${BROWSER_PROFILES.personal.accounts})`} data-tab-profile="personal" /> : null}
                 <TabIcon tab={tab} prominent={Boolean(compact || tab.kind === 'graph')} darkInvert={Boolean(compactMeta?.darkInvert)} lightInvert={Boolean(compactMeta?.lightInvert)} />
                 {tab.kind === 'chat' ? <ChatTabLabel tab={tab} /> : <span className={`${compact ? 'whitespace-nowrap' : 'min-w-0 flex-1 truncate'} ${sleeping ? 'text-tx3' : ''}`} title={tipText}>{shownLabel}</span>}
-                {/* A tab Hermes opened says so, so it is plain which tabs are its own to use and to close. */}
-                {owner[tab.id] ? <span title="Hermes opened this tab" data-owner className="inline-flex shrink-0 text-[color:var(--g-new)]"><Bot size={11} strokeWidth={1.5} /></span> : null}
+                {/* Robot badge: shown whenever any agent session is actively using this tab (read or drive, in canvas or popout) and on tabs Hermes opened. */}
+                {(() => {
+                  const agentActive = Boolean(activeAgentTabs[tab.id])
+                  const agentOwned = Boolean(owner[tab.id])
+                  if (!agentActive && !agentOwned) return null
+                  const botTitle = agentActive
+                    ? (agentOwned ? 'Hermes is actively using this tab (opened by Hermes)' : 'Hermes is actively using this tab')
+                    : 'Hermes opened this tab'
+                  return (
+                    <span
+                      title={botTitle}
+                      data-owner={agentOwned ? '' : undefined}
+                      data-agent-active={agentActive ? 'true' : undefined}
+                      className={`inline-flex shrink-0 text-[color:var(--g-new)] ${agentActive ? 'canvas-tab-bot-active' : ''}`}
+                    >
+                      <Bot size={agentActive ? 13 : 11} strokeWidth={agentActive ? 1.75 : 1.5} />
+                    </span>
+                  )
+                })()}
                 {tab.kind === 'graph' ? null : (
                   <button
                     className={`no-drag btn-quiet ml-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-sm transition-opacity ${isActive ? 'opacity-75 hover:opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/tab:opacity-100'}`}
@@ -653,6 +672,15 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                           onClick={() => { closeMenu(); activate(tab.id) }}>
                           <TabIcon tab={tab} />
                           <span className={`min-w-0 flex-1 truncate ${tab.id === active ? 'text-ac' : ''}`}>{title}</span>
+                          {activeAgentTabs[tab.id] || owner[tab.id] ? (
+                            <span
+                              title={activeAgentTabs[tab.id] ? 'Hermes is actively using this tab' : 'Hermes opened this tab'}
+                              data-agent-active={activeAgentTabs[tab.id] ? 'true' : undefined}
+                              className={`inline-flex shrink-0 text-[color:var(--g-new)] ${activeAgentTabs[tab.id] ? 'canvas-tab-bot-active' : ''}`}
+                            >
+                              <Bot size={12} strokeWidth={activeAgentTabs[tab.id] ? 1.75 : 1.5} />
+                            </span>
+                          ) : null}
                         </button>
                         {tab.kind === 'graph' ? null : (
                           <button

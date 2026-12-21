@@ -7,12 +7,12 @@ import { fetchOpenRouterKeyForModelLab, hermesFetchJson, sanitizeDetail } from '
 import { modelCatalog } from './openrouter'
 import { opsPulse } from './opsPulse'
 
-const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions'
+export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MAX_PROMPT_CHARS = 32_000
 const MAX_SYSTEM_CHARS = 8_000
 const MAX_LANES = 4
 const MAX_CONCURRENT_RUNS = 6
-const STREAM_TIMEOUT_MS = 120_000
+const STREAM_TIMEOUT_MS = 600_000
 
 export interface ModelLabModelStat {
   model: string
@@ -101,6 +101,7 @@ export interface ArenaDeltaEvent {
   reasoningTokens?: number
   costUsd?: number
   provider?: string
+  finishReason?: string
   policyPinned?: string[]
   error?: string
 }
@@ -110,7 +111,7 @@ interface PolicyRouting {
   ids: Set<string>
 }
 
-async function readPolicyRouting(): Promise<PolicyRouting> {
+export async function readPolicyRouting(): Promise<PolicyRouting> {
   return opsPulse.read('openrouter:policy', 60_000, async () => {
     try {
       const raw = JSON.parse(await readFile(join(hermesHome(), 'scripts', 'openrouter_policy', 'policy.json'), 'utf8'))
@@ -137,7 +138,7 @@ export function clearModelLabKeyCache(): void {
 }
 
 /** Fetches OPENROUTER_API_KEY through Hermes's authenticated local single-purpose helper (never opens `.env` directly; cached in main-process RAM only). */
-async function readOpenRouterKey(): Promise<string> {
+export async function readOpenRouterKey(): Promise<string> {
   if (process.env.OPENROUTER_API_KEY?.trim()) return process.env.OPENROUTER_API_KEY.trim()
   if (cachedOpenRouterKey) return cachedOpenRouterKey
   const val = await fetchOpenRouterKeyForModelLab().catch(() => '')
@@ -148,7 +149,7 @@ async function readOpenRouterKey(): Promise<string> {
   return ''
 }
 
-function redactArenaError(msg: string, apiKey: string): string {
+export function redactArenaError(msg: string, apiKey: string): string {
   let clean = sanitizeDetail(msg)
   if (apiKey && apiKey.length >= 6) clean = clean.split(apiKey).join('[REDACTED]')
   return clean.slice(0, 500)
@@ -370,6 +371,7 @@ export function parseOpenRouterSseLine(line: string): {
   completionTokens?: number
   reasoningTokens?: number
   costUsd?: number
+  finishReason?: string
   error?: string
 } | null {
   const trimmed = line.trim()
@@ -401,6 +403,8 @@ export function parseOpenRouterSseLine(line: string): {
       if (pieces.length) reasoning = pieces.join('')
     }
     const provider = typeof json.provider === 'string' && json.provider.trim() ? json.provider.trim() : undefined
+    const finishRaw = json.choices?.[0]?.finish_reason
+    const finishReason = typeof finishRaw === 'string' && finishRaw.trim() ? finishRaw.trim() : undefined
     const usage = json.usage && typeof json.usage === 'object' ? json.usage : null
     const promptTokens = typeof usage?.prompt_tokens === 'number' ? usage.prompt_tokens : undefined
     const completionTokens = typeof usage?.completion_tokens === 'number' ? usage.completion_tokens : undefined
@@ -411,6 +415,7 @@ export function parseOpenRouterSseLine(line: string): {
       ...(delta !== undefined ? { delta } : {}),
       ...(reasoning !== undefined && reasoning.length > 0 ? { reasoning } : {}),
       ...(provider ? { provider } : {}),
+      ...(finishReason ? { finishReason } : {}),
       ...(promptTokens !== undefined ? { promptTokens } : {}),
       ...(completionTokens !== undefined ? { completionTokens } : {}),
       ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
@@ -424,7 +429,7 @@ export function parseOpenRouterSseLine(line: string): {
 const SAFE_OR_SLUG = /^[a-z0-9][a-z0-9_.-]{0,63}\/[a-z0-9][a-z0-9_.:-]{0,95}$/i
 const BENCHMARK_TTL_MS = 30 * 60_000
 const BENCHMARK_ANCHOR = 'deepseek/deepseek-v4.1-flash-1214'
-const ALLOWED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent'])
+export const ALLOWED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent'])
 
 const parseNum = (raw: string | undefined): number | undefined => {
   if (!raw) return undefined
@@ -654,6 +659,7 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
       const started = Date.now()
       let firstTokenAt: number | null = null
       let provider: string | undefined
+      let finishReason: string | undefined
       let promptTokens: number | undefined
       let completionTokens: number | undefined
       let reasoningTokens: number | undefined
@@ -677,7 +683,8 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
           stream_options: { include_usage: true },
           ...(typeof lane.temperature === 'number' && Number.isFinite(lane.temperature) ? { temperature: Math.max(0, Math.min(2, lane.temperature)) } : {}),
           ...(typeof lane.topP === 'number' && Number.isFinite(lane.topP) ? { top_p: Math.max(0.05, Math.min(1, lane.topP)) } : {}),
-          ...(typeof lane.maxTokens === 'number' && Number.isFinite(lane.maxTokens) ? { max_tokens: Math.max(64, Math.min(16_384, Math.round(lane.maxTokens))) } : {}),
+          // Omit max_tokens by default so OpenRouter lets each model use its native output ceiling.
+          ...(typeof lane.maxTokens === 'number' && Number.isFinite(lane.maxTokens) && lane.maxTokens > 0 ? { max_tokens: Math.round(lane.maxTokens) } : {}),
           ...(reasoningParam ? { reasoning: reasoningParam } : {}),
           ...(pinned?.length ? { provider: { only: pinned, allow_fallbacks: false } } : {})
         }
@@ -722,6 +729,7 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
               return false
             }
             if (parsed.provider) provider = parsed.provider
+            if (parsed.finishReason) finishReason = parsed.finishReason
             if (typeof parsed.promptTokens === 'number') promptTokens = parsed.promptTokens
             if (typeof parsed.completionTokens === 'number') completionTokens = parsed.completionTokens
             if (typeof parsed.reasoningTokens === 'number') reasoningTokens = parsed.reasoningTokens
@@ -785,6 +793,7 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
           ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
           ...(costUsd !== undefined ? { costUsd } : {}),
           ...(provider ? { provider } : {}),
+          ...(finishReason ? { finishReason } : {}),
           ...(pinned?.length ? { policyPinned: pinned } : {})
         })
       } catch (err) {

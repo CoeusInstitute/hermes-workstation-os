@@ -72,6 +72,7 @@ export function Maintenance() {
   const [branches, setBranches] = useState<string[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [launching, setLaunching] = useState(false)
+  const [runDoctorAfter, setRunDoctorAfter] = useState(true)
   const [filter, setFilter] = useState('')
   const [updateNote, setUpdateNote] = useState<{ text: string; bad: boolean } | null>(null)
   const log = useRef<HTMLPreElement>(null)
@@ -88,6 +89,7 @@ export function Maintenance() {
     setBranches(null)
     setLoading(false)
     setLaunching(false)
+    setRunDoctorAfter(true)
     setFilter('')
     setUpdateNote(null)
     void window.ops.status().then(next => { if (openGen.current === gen) setStatus(next) }).catch(() => { if (openGen.current === gen) setStatus(null) })
@@ -126,8 +128,13 @@ export function Maintenance() {
     const gen = openGen.current
     setConfirming(null); setLaunching(true)
     try {
-      const { reopens } = await window.ops.update({ closeDesktop: status?.desktopRunning === true, target, rollback })
-      if (openGen.current === gen) setUpdateNote({ text: `The Hermes updater has started in its own window. The Workstation closes now${reopens ? ' and opens again when the update is done.' : '; open it again when the update is done.'}`, bad: false })
+      const { reopens } = await window.ops.update({ closeDesktop: status?.desktopRunning === true, target, rollback, ...(runDoctorAfter ? {} : { runDoctor: false }) })
+      if (openGen.current === gen) {
+        const afterNote = reopens
+          ? (runDoctorAfter ? ' and opens again to run /hermes-workstation-doctor when the update is done.' : ' and opens again when the update is done.')
+          : '; open it again when the update is done.'
+        setUpdateNote({ text: `The Hermes updater has started in its own window. The Workstation closes now${afterNote}`, bad: false })
+      }
     } catch (failure) {
       if (openGen.current === gen) {
         setLaunching(false)
@@ -222,6 +229,10 @@ export function Maintenance() {
                   {working > 0 ? <>, which <span className="text-ng">interrupts the {working} {working === 1 ? 'session that is' : 'sessions that are'} working</span></> : null}.
                   {status?.desktopRunning ? <> <span className="text-ng">Hermes Desktop is open and will be closed</span>, because the update rebuilds it.</> : null}
                 </p>
+                <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-xs leading-5 text-tx">
+                  <input type="checkbox" className="mt-1 shrink-0 accent-[color:var(--ac)]" checked={runDoctorAfter} onChange={e => setRunDoctorAfter(e.target.checked)} />
+                  <span>Run <span className="num text-tx">/hermes-workstation-doctor</span> after reopen to review and merge new changes</span>
+                </label>
                 <div className="mt-2 flex justify-end gap-2">
                   <button type="button" className="btn btn-secondary" autoFocus onClick={() => setConfirming(null)}>Not now</button>
                   <button type="button" className={`btn ${rollback || !channel ? 'btn-danger' : 'btn-primary'}`} disabled={busy} onClick={() => void update()}>{rollback ? 'Roll back Hermes' : 'Update Hermes'}</button>

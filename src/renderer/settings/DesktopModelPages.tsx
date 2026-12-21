@@ -1,11 +1,12 @@
-import { ArrowUpRight, ChevronDown, ChevronRight, Plus, ShieldCheck, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Plus, ShieldCheck, SlidersHorizontal, Star, Trash2, Zap } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AUX_ROUTE_GROUPS, auxTaskDetail } from '../../shared/help'
 import {
   AUX_EFFORT_OPTIONS, nativeProviderForModel, pinnedProviderRoutes, routeProviderFor, type SettingField, subgroups
 } from '../../shared/settings'
-import { ModelPicker, useModelCatalog } from '../chat/ModelMenus'
-import { alignModelForProvider, findProvider, platforms } from '../chat/models'
+import { ModelPicker, ThinkingPicker, useModelCatalog } from '../chat/ModelMenus'
+import { useRapidAsk } from '../chat/useRapidAsk'
+import { alignModelForProvider, clampEffort, effortsFor, findProvider, platforms } from '../chat/models'
 import { useGatewayEpoch } from '../shell/ConnectionBanner'
 import { GlassSelect } from '../ui/GlassSelect'
 import { ipcMessage } from '../ui/ipcMessage'
@@ -36,6 +37,151 @@ function FieldCard({ title, blurb, badge, fields, extra }: {
       </div>
       {fields.map(f => <SettingRow key={f.key} field={f} />)}
       {extra}
+    </section>
+  )
+}
+
+function RapidAskSettingsCard() {
+  const loaded = useRapidAsk(s => s.loaded)
+  const settings = useRapidAsk(s => s.settings)
+  const load = useRapidAsk(s => s.load)
+  const saveSettings = useRapidAsk(s => s.saveSettings)
+  const openWindow = useRapidAsk(s => s.openWindow)
+  const options = useModelCatalog(s => s.options)
+  const catalog = useModelCatalog(s => s.catalog)
+  const offered = useMemo(() => platforms(options?.providers ?? []), [options])
+  const openRouterPlatform = useMemo(() => findProvider(offered, 'openrouter'), [offered])
+
+  const [promptDraft, setPromptDraft] = useState(settings.systemPrompt)
+  const [status, setStatus] = useState<string | null>(null)
+
+  useEffect(() => { if (!loaded) void load() }, [loaded, load])
+  useEffect(() => { setPromptDraft(settings.systemPrompt) }, [settings.systemPrompt])
+
+  const flash = (msg: string) => {
+    setStatus(msg)
+    setTimeout(() => setStatus(cur => (cur === msg ? null : cur)), 2000)
+  }
+
+  const pickModel = (nextModel: string) => {
+    if (!nextModel) return
+    const efforts = effortsFor(nextModel, openRouterPlatform, catalog)
+    const nextEffort = efforts.length === 0
+      ? ''
+      : settings.effort
+        ? clampEffort(settings.effort, efforts) ?? efforts[0]
+        : efforts[0]
+    void saveSettings({ model: nextModel, effort: nextEffort }).then(() => flash('Saved Rapid Response model')).catch(() => {})
+  }
+
+  const promptDirty = promptDraft.trim() !== settings.systemPrompt.trim()
+
+  return (
+    <section className="set-card" aria-label="Rapid Response Model" data-rapid-ask-settings>
+      <div className="set-card-head">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Zap size={15} strokeWidth={1.7} className="shrink-0 text-ac" aria-hidden="true" />
+            <h3 className="text-base font-medium text-tx">Rapid Response</h3>
+            <span className="set-chip bg-ac/15 text-ac">Direct OpenRouter</span>
+          </div>
+          <p className="mt-1 text-xs leading-5 text-tx2">
+            Default model, thinking level, and behavior for the floating Rapid Response window (lightning button right of Prompt Library, or Ctrl+Shift+Q). Bypasses Hermes skills, tools, and your main session cache while keeping its own saved tabs.
+          </p>
+        </div>
+        <button type="button" className="btn btn-quiet !h-7 shrink-0 text-xs" onClick={openWindow}>
+          Open window
+        </button>
+      </div>
+
+      <div className="set-row flex flex-wrap items-start gap-x-8 gap-y-2.5" data-setting="rapid-ask.model">
+        <div className="min-w-[240px] flex-1">
+          <span className="text-sm font-medium text-tx">Default Model &amp; Thinking Level</span>
+          <p className="mt-1 text-xs leading-5 text-tx2">
+            New Rapid Response tabs start on this OpenRouter model and thinking level. You can still override either per tab inside the popup.
+          </p>
+          <div className="num mt-1 text-xs text-tx3">
+            {settings.model}{settings.effort ? ` · thinking: ${settings.effort}` : ''}
+          </div>
+        </div>
+        <div className="flex w-[420px] max-w-full flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <ModelPicker
+              className="min-w-0 flex-1"
+              value={settings.model}
+              providerSlug="openrouter"
+              allowCustom
+              title="Pick the default OpenRouter model for Rapid Response tabs"
+              placeholder="Select Rapid Response model"
+              onSelect={pickModel}
+            />
+            <ThinkingPicker
+              align="right"
+              model={settings.model}
+              providerSlug="openrouter"
+              value={settings.effort}
+              title="Default thinking level for Rapid Response"
+              onSelect={level => { void saveSettings({ effort: level }).then(() => flash('Saved thinking level')).catch(() => {}) }}
+            />
+          </div>
+          {status ? <span className="text-xs text-ps" role="status">{status}</span> : null}
+        </div>
+      </div>
+
+      <div className="set-row flex flex-wrap items-center justify-between gap-4" data-setting="rapid-ask.policy">
+        <div className="min-w-[240px] flex-1">
+          <span className="text-sm font-medium text-tx">Respect OpenRouter Routing Policy</span>
+          <p className="mt-1 text-xs leading-5 text-tx2">
+            Pin requests for models in your OpenRouter routing policy strictly to their first-party native provider.
+          </p>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-tx">
+          <input
+            type="checkbox"
+            checked={settings.enforcePolicy}
+            onChange={e => { void saveSettings({ enforcePolicy: e.target.checked }).then(() => flash('Saved routing policy')).catch(() => {}) }}
+          />
+          <span>{settings.enforcePolicy ? 'Enabled' : 'Disabled'}</span>
+        </label>
+      </div>
+
+      <div className="set-row flex flex-wrap items-start gap-x-8 gap-y-2.5" data-setting="rapid-ask.system">
+        <div className="min-w-[240px] flex-1">
+          <span className="text-sm font-medium text-tx">System Prompt</span>
+          <p className="mt-1 text-xs leading-5 text-tx2">
+            Short standalone instruction prepended to Rapid Response tabs (kept lean so answers stay fast and inexpensive).
+          </p>
+        </div>
+        <div className="flex w-[420px] max-w-full flex-col gap-2">
+          <textarea
+            rows={2}
+            className="input resize-y text-xs leading-5"
+            aria-label="Rapid Response system prompt"
+            value={promptDraft}
+            onChange={e => setPromptDraft(e.target.value)}
+          />
+          <div className="flex items-center gap-2">
+            {promptDirty ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary !h-6 text-xs"
+                  onClick={() => { void saveSettings({ systemPrompt: promptDraft.trim() }).then(() => flash('Saved system prompt')).catch(() => {}) }}
+                >
+                  Save prompt
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet !h-6 text-xs"
+                  onClick={() => setPromptDraft(settings.systemPrompt)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </div>
     </section>
   )
 }
@@ -163,6 +309,7 @@ export function ModelMainSubpage({ fields }: { fields: SettingField[] }) {
         </div>
         {restFields.map(f => <SettingRow key={f.key} field={f} />)}
       </section>
+      <RapidAskSettingsCard />
       {pins.length > 0 ? (
         <section className="set-card" aria-label="OpenRouter native-provider pins">
           <details className="set-fold">

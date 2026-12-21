@@ -1,6 +1,6 @@
 // Standing work: a goal, a loop and a heartbeat of one conversation, as `session.control.read` and `session.control.update` carry
 // them (tui_gateway/methods_session_control.py `_snapshot_control`, gateway/session_ancillary.py `control_snapshot`).
-export type ControlAction = 'goal.pause' | 'goal.resume' | 'goal.clear' | 'goal.unwait' | 'subgoal.add' | 'subgoal.remove' | 'subgoal.clear' | 'loop.pause' | 'loop.resume' | 'loop.stop' | 'heartbeat.pause' | 'heartbeat.resume' | 'heartbeat.clear'
+export type ControlAction = 'goal.pause' | 'goal.resume' | 'goal.clear' | 'goal.unwait' | 'goal.edit' | 'subgoal.add' | 'subgoal.remove' | 'subgoal.clear' | 'loop.pause' | 'loop.resume' | 'loop.stop' | 'heartbeat.pause' | 'heartbeat.resume' | 'heartbeat.clear'
 
 export interface Gate { command: string; timeout_seconds: number; max_retries: number; attempts: number; last_exit_code: number | null }
 /** What a goal waits for: `target` is a time (unix seconds), a conversation id or a process id, by `type`. */
@@ -110,6 +110,15 @@ export function criterionAdd(text: string, existing: string[]): CriterionCall | 
 }
 export const criterionRemove = (position: number): CriterionCall => ({ action: 'subgoal.remove', args: { index: position + 1 } })
 export const criterionClear = (): CriterionCall => ({ action: 'subgoal.clear', args: {} })
+
+/** Edits the active goal objective in place without starting a new turn (`goal.edit`, fenced on `expected_title`). */
+export type GoalEditCall = { action: 'goal.edit'; args: { text: string; expected_title: string } }
+export function goalEdit(text: string, expectedTitle: string): GoalEditCall | { refusal: string } {
+  const typed = text.trim()
+  if (!typed) return { refusal: 'Type the goal objective first.' }
+  if (same(typed, expectedTitle)) return { refusal: 'The goal objective is unchanged.' }
+  return { action: 'goal.edit', args: { text: typed, expected_title: expectedTitle } }
+}
 
 export interface RowControl { action: ControlAction; label: string; tip: string; icon: 'pause' | 'play' | 'clear'; /** Two clicks: it ends the standing work. */ confirm: boolean }
 export interface StandingRow {

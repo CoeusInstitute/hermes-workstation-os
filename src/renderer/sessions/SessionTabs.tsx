@@ -91,7 +91,7 @@ function Tab({ id, active, armed, draftPreview, onOpen, onClose, onContextMenu }
 
 const MENU_ICON = { size: 14, strokeWidth: 1.5, className: 'shrink-0 text-tx3' } as const
 
-/** One tab per open conversation, above the transcript; not drawn while there is only one. */
+/** One tab per open conversation above the transcript; stays visible even with a single session so `+` is always one click away in the right column. */
 export function SessionTabs() {
   const ids = useOpenTabs(s => s.ids)
   const { rows, selected, loading, error, truncated } = useSessions()
@@ -173,13 +173,14 @@ export function SessionTabs() {
       return false
     } finally { setActionBusy(false) }
   }
-  const step = (dir: 1 | -1) => go(stepTab(here(order), current, dir))
+  const step = (dir: 1 | -1) => { if (order.length >= 2) go(stepTab(here(order), current, dir)) }
   const stepRef = useRef(step)
   stepRef.current = step
-  // Ctrl+Tab / Ctrl+Shift+Tab, as in native Desktop; the canvas and the message field leave this chord alone.
-  const shown = order.length >= 2
-  const shownRef = useRef(shown)
-  shownRef.current = shown
+  // Ctrl+Tab / Ctrl+Shift+Tab switches when 2+ tabs exist; strip itself stays visible from 1 tab onward so `+` is always reachable.
+  const canStep = order.length >= 2
+  const shown = order.length >= 1
+  const shownRef = useRef(canStep)
+  shownRef.current = canStep
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey || e.key !== 'Tab' || e.defaultPrevented || !shownRef.current) return

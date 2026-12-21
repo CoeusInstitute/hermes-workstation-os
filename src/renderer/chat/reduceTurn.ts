@@ -1,4 +1,5 @@
 import type { GwEvent } from '../../shared/types'
+import type { ApprovalBoundary, ApprovalEffect } from '../../../vendor/hermes-shared/src/gateway-contract.generated'
 import { usageFromTick } from '../../../vendor/hermes-shared/src/usage-tick'
 import type { ConnectionRequestState, ConnectionTargetRow } from './ConnectionCard'
 
@@ -22,8 +23,22 @@ export type ServerPromptMethod = 'secret' | 'sudo' | 'vault.code' | 'vault.save_
 export interface Prompt {
   kind: 'clarify' | 'clarify_batch' | 'approval' | 'server_prompt'; promptId: string; generation: number
   question?: string; choices?: string[]; multiSelect?: boolean; command?: string; description?: string
+  runsOn?: string; why?: string; boundary?: ApprovalBoundary; effect?: ApprovalEffect
   questions?: BatchQuestion[]; answers?: Record<string, string | null> | null
   serverMethod?: ServerPromptMethod; serverParams?: Record<string, any>
+}
+
+function approvalDisclosures(p: any): Pick<Prompt, 'runsOn' | 'why' | 'boundary' | 'effect'> {
+  if (!p || typeof p !== 'object') return {}
+  const runsOn = typeof p.runs_on === 'string' && p.runs_on.trim() ? p.runs_on.trim() : undefined
+  const why = typeof p.why === 'string' && p.why.trim() ? p.why.trim() : undefined
+  const boundary = p.boundary && typeof p.boundary === 'object' && typeof p.boundary.host === 'string' && p.boundary.mounts && p.boundary.network
+    ? (p.boundary as ApprovalBoundary)
+    : undefined
+  const effect = p.effect && typeof p.effect === 'object' && (p.effect.action === 'send' || p.effect.action === 'draft' || p.effect.action === 'delete')
+    ? (p.effect as ApprovalEffect)
+    : undefined
+  return { ...(runsOn ? { runsOn } : {}), ...(why ? { why } : {}), ...(boundary ? { boundary } : {}), ...(effect ? { effect } : {}) }
 }
 export interface Usage { context_used?: number; context_max?: number; context_percent?: number; calls?: number; cache_hit_pct?: number; active_subagents?: number; avg_tps?: number; cache_warm_until?: number; compressions?: number }
 /** Which model route is actively serving the current step of the turn: the main agent model, a delegated auxiliary
@@ -132,7 +147,8 @@ export function seedTurn(snapshot: any): TurnState {
     usage: readUsage(info.usage, info),
     prompt: pending
       ? { kind: pending.kind === 'approval' ? 'approval' : 'clarify', promptId: pending.prompt_id, generation: pending.execution_generation ?? snapshot.execution_generation ?? 0,
-          question: pending.question, choices: pending.choices ?? [], ...(pending.multi_select ? { multiSelect: true } : {}), command: pending.command, description: pending.description }
+          question: pending.question, choices: pending.choices ?? [], ...(pending.multi_select ? { multiSelect: true } : {}), command: pending.command, description: pending.description,
+          ...(pending.kind === 'approval' ? approvalDisclosures(pending) : {}) }
       : null,
     connection: parseConnectionPayload(snapshot?.pending_connection)
   }
@@ -309,7 +325,7 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
       return { ...s, prompt: { kind: 'clarify_batch', promptId: String(p.request_id || p.prompt_id || 'batch'), generation: p.execution_generation ?? ev.execution_generation ?? 0, questions: qs, answers: p.answers ?? null } }
     }
     case 'approval.request':
-      return { ...s, prompt: { kind: 'approval', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, command: p.command, description: p.description, choices: p.choices ?? [] } }
+      return { ...s, prompt: { kind: 'approval', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, command: p.command, description: p.description, choices: p.choices ?? [], ...approvalDisclosures(p) } }
     case 'server_prompt.request':
       return {
         ...s,

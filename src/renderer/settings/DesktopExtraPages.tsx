@@ -1,13 +1,13 @@
 import {
   Archive, ArchiveRestore, Check, ChevronLeft, ChevronRight, Database, ExternalLink, FileText, Globe,
-  KeyRound, Lock, Moon, Play, Plus, Power, Puzzle, RefreshCw, Search, Shield, Sun, Trash2, Unlock, Wrench, X, Zap
+  KeyRound, Lock, Moon, Play, Plus, Power, Puzzle, RefreshCw, Search, Shield, Star, Sun, Trash2, Unlock, Wrench, X, Zap
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useModelCatalog } from '../chat/ModelMenus'
 import { parseGatewayError } from '../chat/useChat'
 import { PLUGIN_TABS } from '../plugins/registry'
 import { useMaintenance } from '../backend/Maintenance'
-import { updateTrackLabel, useOps, useRestartWatch } from '../backend/ops'
+import { runWorkstationDoctor, updateTrackLabel, useOps, useRestartWatch } from '../backend/ops'
 import { launchWorkstationUpdate, useWorkstationUpdate } from '../backend/workstationUpdate'
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { applyToSession } from '../sessions/rowActions'
@@ -24,7 +24,13 @@ import { useSettings } from './useSettings'
 export interface EnvVarMeta {
   is_set?: boolean; redacted_value?: string | null; description?: string; url?: string | null
   category?: string; provider?: string; provider_label?: string; is_password?: boolean; advanced?: boolean; channel_managed?: boolean
+  provider_primary?: boolean
 }
+
+const OPENROUTER_ACCOUNT_URL = 'https://openrouter.ai/keys'
+const NOUS_ACCOUNT_URL = 'https://portal.nousresearch.com'
+const STARRED_KEY_RANK: Record<string, number> = { OpenRouter: 0, 'Nous Portal': 1, Nous: 1 }
+const normalizeProviderGroup = (raw: string) => (raw === 'NOUS' || raw === 'Nous' ? 'Nous Portal' : raw)
 
 function EnvRow({ name, info, providerSetup, onSaved }: {
   name: string; info: EnvVarMeta; providerSetup?: boolean; onSaved(next: Record<string, EnvVarMeta>): void
@@ -123,6 +129,7 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
   const [oauthFlow, setOauthFlow] = useState<{ providerId: string; sessionId: string; flow?: string; userCode?: string; url?: string; status?: string } | null>(null)
   const [pkceCode, setPkceCode] = useState('')
   const [pkceSubmitting, setPkceSubmitting] = useState(false)
+  const [openRouterEditor, setOpenRouterEditor] = useState(false)
 
   const gatewayEpoch = useGatewayEpoch()
   const load = useCallback(async () => {
@@ -149,10 +156,13 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
     const map = new Map<string, Array<[string, EnvVarMeta]>>()
     for (const [k, info] of Object.entries(envVars ?? {})) {
       if (info.category !== 'provider') continue
-      const group = info.provider_label?.trim() || info.provider?.trim() || k.split('_')[0]
+      const group = normalizeProviderGroup(info.provider_label?.trim() || info.provider?.trim() || k.split('_')[0])
       map.set(group, [...(map.get(group) ?? []), [k, info]])
     }
     return [...map.entries()].sort((a, b) => {
+      const aStar = STARRED_KEY_RANK[a[0]] ?? 99
+      const bStar = STARRED_KEY_RANK[b[0]] ?? 99
+      if (aStar !== bStar) return aStar - bStar
       const aSet = a[1].some(([, i]) => i.is_set) ? 0 : 1
       const bSet = b[1].some(([, i]) => i.is_set) ? 0 : 1
       return aSet - bSet || a[0].localeCompare(b[0])
@@ -228,12 +238,24 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
       void window.settings.oauthCancel(oauthFlow.providerId, oauthFlow.sessionId).catch(() => {}) // the sign-in is abandoned either way; Hermes expires it
       setOauthFlow(null); setPkceCode('')
     }
+    const orderedOauth = [...oauth].sort((a, b) => (a.id === 'nous' ? 0 : 1) - (b.id === 'nous' ? 0 : 1))
+    const openRouterMeta: EnvVarMeta = envVars?.OPENROUTER_API_KEY ?? {
+      is_set: false,
+      description: 'OpenRouter API key (primary model gateway for Hermes Workstation)',
+      url: OPENROUTER_ACCOUNT_URL,
+      category: 'provider',
+      provider: 'openrouter',
+      provider_label: 'OpenRouter',
+      is_password: true,
+      provider_primary: true
+    }
+    const openRouterSet = Boolean(openRouterMeta.is_set)
     return (
       <section className="set-card" aria-label="Provider OAuth accounts">
         <div className="set-card-head">
           <div className="min-w-0 flex-1">
             <h3 className="text-base font-medium text-tx">Connected Provider Accounts</h3>
-            <p className="mt-0.5 text-xs text-tx2">OAuth-authenticated model providers stored in Hermes.</p>
+            <p className="mt-0.5 text-xs text-tx2">Recommended gateways and OAuth-authenticated model providers stored in Hermes.</p>
           </div>
         </div>
         {error ? <p className="px-4 py-2 text-xs text-rk" role="alert">{error}</p> : null}
@@ -265,25 +287,68 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
             ) : null}
           </div>
         ) : null}
+        <div data-provider-row="openrouter" data-provider-starred="true">
+          <div className="set-row flex flex-wrap items-center gap-4">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${openRouterSet ? 'bg-ps' : 'bg-sf4'}`} />
+            <div className="min-w-[200px] flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Star size={14} strokeWidth={1.6} className="shrink-0 fill-current text-ac" aria-hidden="true" />
+                <span className="text-sm font-medium text-tx">OpenRouter</span>
+                <span className="set-chip bg-ac/15 text-ac">Primary</span>
+                <span className={`set-chip ${openRouterSet ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{openRouterSet ? 'Connected' : 'Not configured'}</span>
+              </div>
+              <p className="mt-0.5 text-xs text-tx2">
+                Primary model gateway for Hermes Workstation{openRouterSet && openRouterMeta.redacted_value ? <> · <span className="num">{openRouterMeta.redacted_value}</span></> : ' · Access 400+ models with one API key.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn btn-quiet !h-7 text-xs" data-provider-signup="openrouter"
+                title="Create an OpenRouter account or generate an API key in a canvas tab"
+                onClick={() => openWeb(openRouterMeta.url || OPENROUTER_ACCOUNT_URL)}>
+                <ExternalLink size={12} />{openRouterSet ? 'OpenRouter account' : 'Create account'}
+              </button>
+              <button type="button" className={`btn !h-7 text-xs ${openRouterSet ? 'btn-quiet' : 'btn-primary'}`} data-openrouter-key-toggle
+                title={openRouterEditor ? 'Hide the OpenRouter API key editor' : 'Set, test, or remove your OpenRouter API key right here'}
+                onClick={() => setOpenRouterEditor(v => !v)}>
+                <KeyRound size={12} />{openRouterEditor ? 'Hide key' : openRouterSet ? 'Manage key' : 'Set API key'}
+              </button>
+            </div>
+          </div>
+          {openRouterEditor ? (
+            <div className="bg-bg3 pl-6">
+              <EnvRow name="OPENROUTER_API_KEY" info={openRouterMeta} providerSetup onSaved={setEnvVars} />
+            </div>
+          ) : null}
+        </div>
         {!oauthLoaded ? <p className="px-4 py-6 text-sm text-tx3">Loading accounts...</p>
-          : oauth.length === 0 ? <p className="px-4 py-6 text-sm text-tx3">{error ? 'Could not reach Hermes OAuth providers.' : 'No OAuth providers available.'}</p>
-            : oauth.map(p => {
+          : orderedOauth.length === 0 ? <p className="px-4 py-6 text-sm text-tx3">{error ? 'Could not reach Hermes OAuth providers.' : 'No OAuth providers available.'}</p>
+            : orderedOauth.map(p => {
               // B2: Hermes OAuth catalog sets `status.logged_in`.
               const isConnected = Boolean(p.status?.logged_in ?? p.connected)
+              const isNous = p.id === 'nous'
               const detail = p.account || p.status?.source_label || p.status?.token_preview
+              const accountUrl = p.docs_url || (isNous ? NOUS_ACCOUNT_URL : undefined)
               return (
-                <div key={p.id} className="set-row flex flex-wrap items-center gap-4">
+                <div key={p.id} className="set-row flex flex-wrap items-center gap-4" data-provider-row={p.id} data-provider-starred={isNous ? 'true' : undefined}>
                   <span className={`h-2 w-2 shrink-0 rounded-full ${isConnected ? 'bg-ps' : 'bg-sf4'}`} />
                   <div className="min-w-[200px] flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isNous ? <Star size={14} strokeWidth={1.6} className="shrink-0 fill-current text-ac" aria-hidden="true" /> : null}
                       <span className="text-sm font-medium text-tx">{p.name}</span>
+                      {isNous ? <span className="set-chip bg-ac/15 text-ac">Featured</span> : null}
                       <span className={`set-chip ${isConnected ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{isConnected ? 'Connected' : 'Not connected'}</span>
                     </div>
                     {detail ? <p className="num mt-0.5 text-xs text-tx2">{detail}</p> : null}
                     {!isConnected && p.cli_command ? <p className="num mt-0.5 text-xs text-tx3">External CLI: {p.cli_command}</p> : null}
                   </div>
                   <div className="flex items-center gap-2">
-                    {p.docs_url ? <button type="button" className="btn btn-quiet !h-7 text-xs" title={`Open the ${p.name} console in a canvas tab`} onClick={() => openWeb(p.docs_url!)}><ExternalLink size={12} />Console</button> : null}
+                    {accountUrl ? (
+                      <button type="button" className="btn btn-quiet !h-7 text-xs" data-provider-signup={isNous ? 'nous' : undefined}
+                        title={isNous ? 'Create a Nous Portal account or open your console in a canvas tab' : `Open the ${p.name} console in a canvas tab`}
+                        onClick={() => openWeb(accountUrl)}>
+                        <ExternalLink size={12} />{isNous ? (isConnected ? 'Nous account' : 'Create account') : 'Console'}
+                      </button>
+                    ) : null}
                     {isConnected ? (
                       <button type="button" className="btn btn-quiet !h-7 text-xs text-rk" disabled={busy}
                         title={twoClick.armed === `oauth:${p.id}` ? `Click again to sign out of ${p.name}. You would have to connect again to use it.` : `Sign out of ${p.name}. Takes a second click.`}
@@ -424,14 +489,25 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
   const secondary = q || savedOnly ? [] : filteredGroups.filter(([group, rows]) => !rows.some(([, i]) => i.is_set) && !TOP_PLATFORMS.has(group))
 
   const renderGroupCard = ([group, rows]: [string, Array<[string, EnvVarMeta]>]) => {
-    const primary = rows.filter(([, i]) => !i.advanced)
-    const more = rows.filter(([, i]) => i.advanced)
+    const primary = rows.filter(([, i]) => i.provider_primary || !i.advanced)
+    const more = rows.filter(([, i]) => !i.provider_primary && i.advanced)
     const setCount = rows.filter(([, i]) => i.is_set).length
+    const isStarred = group in STARRED_KEY_RANK
+    const signupUrl = group === 'OpenRouter' ? OPENROUTER_ACCOUNT_URL : group === 'Nous Portal' || group === 'Nous' ? NOUS_ACCOUNT_URL : null
     return (
-      <section key={group} className="set-card">
+      <section key={group} className="set-card" data-provider-key-group={group} data-provider-starred={isStarred ? 'true' : undefined}>
         <div className="set-card-head items-center">
+          {isStarred ? <Star size={14} strokeWidth={1.6} className="shrink-0 fill-current text-ac" aria-hidden="true" /> : null}
           <h4 className="text-sm font-medium text-tx">{group}</h4>
+          {group === 'OpenRouter' ? <span className="set-chip bg-ac/15 text-ac">Primary</span> : isStarred ? <span className="set-chip bg-ac/15 text-ac">Featured</span> : null}
           <span className={`set-chip ${setCount ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{setCount ? `${setCount} saved` : 'Not set'}</span>
+          {signupUrl ? (
+            <button type="button" className="btn btn-quiet ml-auto !h-6 text-xs"
+              title={`Create a ${group} account or manage credentials in a canvas tab`}
+              onClick={() => openWeb(signupUrl)}>
+              <ExternalLink size={11} />{setCount ? 'Account' : 'Create account'}
+            </button>
+          ) : null}
         </div>
         {(primary.length ? primary : more).map(([k, i]) => <EnvRow key={k} name={k} info={i} providerSetup onSaved={setEnvVars} />)}
         {primary.length > 0 && more.length > 0 ? (
@@ -1683,7 +1759,14 @@ export function AboutSubpage() {
               </div>
             ))}
           </dl>
-          {drift ? <p className="text-xs leading-5 text-ng">The running gateway is on a different Hermes commit than this build's vendored client. Run <span className="num">npm run sync</span> in the repo to refresh.</p> : null}
+          {drift ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-bg3/70 px-3 py-2 text-xs leading-5 text-ng" data-about-drift>
+              <span>The running gateway is on a different Hermes commit than this build's vendored client. Run Workstation Doctor to review, merge and sync.</span>
+              <button type="button" className="btn btn-primary !h-7 whitespace-nowrap text-xs" onClick={() => void runWorkstationDoctor({ kind: 'drift', fromSha: info.clientSha, toSha: info.gatewaySha })}>
+                Run Workstation Doctor
+              </button>
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn" onClick={() => openFile(`${info.home}\\config.yaml`)}><FileText size={13} />Open config.yaml</button>
             <button type="button" className="btn btn-quiet" title="Copy this list of versions and paths to the clipboard" onClick={() => void window.shell.copy(rows.map(r => `${r[0]}: ${r[1]}`).join('\n')).then(ok => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500) } })}>

@@ -109,8 +109,8 @@ export interface ChatState {
   /** The control running now (`session.control`); the strip's buttons wait for it. */
   standingBusy: ControlAction | null
   /** Runs one control of standing work (`session.control`, no fences). Answers a line to show when Hermes resumed a goal but its next step could not be sent now (a reply is running); '' otherwise. A refusal throws, in words. */
-  /** `args` carries what an action needs (the gateway allows only `text` and `index`). */
-  control(action: ControlAction, args?: { text?: string; index?: number }): Promise<string>
+  /** `args` carries what an action needs (text, index, or expected_title for `goal.edit`). */
+  control(action: ControlAction, args?: { text?: string; index?: number; expected_title?: string }): Promise<string>
   /** Makes a new conversation holding everything up to and including `row` (`session.mutate` branch, `through_message_id`), leaves the original as it is and opens the new one the way a click on its row does. Answers its id. Only for a `branchable` row, only while idle. */
   branch(row: Row): Promise<{ child: string; text: string }>
   answerBatch(requestId: string, result: { answers?: Record<string, string | null> | null; outcome?: 'submitted' | 'cancelled' }): Promise<void>

@@ -90,7 +90,8 @@ export function evaluateWorkstationUpdate(input: EvaluateWorkstationUpdateInput)
   }
 }
 
-/** Concise, editable agent prompt prefilled (never auto-submitted) into a fresh New Session tab. */
+/** Structured, editable agent prompt prefilled (never auto-submitted) into a fresh New Session tab.
+ *  Explicitly numbered with hard guardrails so smaller, cheaper, or older models execute upgrades safely. */
 export function buildWorkstationUpdatePrompt(info?: WorkstationUpdateInfo | null): string {
   const verNote = info?.latestVersion && info.updateAvailable
     ? ` (currently v${info.currentVersion}, latest v${info.latestVersion})`
@@ -98,11 +99,23 @@ export function buildWorkstationUpdatePrompt(info?: WorkstationUpdateInfo | null
       ? ` (currently v${info.currentVersion})`
       : ''
   return [
-    `Please check ${WORKSTATION_REPO_URL}${verNote} for the latest updates, fixes, and patches, inspect the changes for any potential security risks, and carefully update my local Hermes-Workstation installation by following the "Updating an Existing Install" section of AGENT_INSTALL.md in that repository.`,
+    `Please safely update my local Hermes-Workstation installation from ${WORKSTATION_REPO_URL}${verNote}.`,
+    'Follow the "Updating an Existing Install" section of AGENT_INSTALL.md in that repository step by step. Do not improvise or skip verification gates.',
     '',
-    'Requirements:',
-    '- Handle rewritten/squashed upstream git history safely without losing any local customizations, saved browser profile data, logins, bookmarks, or Hermes configuration.',
-    '- Leave native Hermes Desktop completely untouched as fallback.',
-    '- Update bundled Workstation skills if installed, run `npm run verify`, rebuild and reinstall the packaged app, and summarize what changed.'
+    'Step-by-step plan (execute in order):',
+    '1. Locate my existing local `hermes-workstation-os` clone (check the target path of `Hermes Workstation OS.lnk` if unsure) and inspect `git status --short`, `git diff`, and `git remote get-url origin`.',
+    '2. Back up any uncommitted edits or custom local commits to a patch file outside Git (under `%LOCALAPPDATA%\\hermes-workstation-os-install\\backup-<timestamp>\\`) before changing anything.',
+    '3. Fetch `origin/main` (`git fetch origin main`), inspect the incoming changes for security risks (`git diff HEAD..origin/main --stat`), and align cleanly even if upstream history was squashed/rewritten — re-applying any intentional local customizations after reviewing conflicts.',
+    '4. Refresh dependencies if `package-lock.json` changed (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -InstallDeps`), ensure `node_modules/electron/dist/electron.exe` exists (`node node_modules/electron/install.js` if missing), and check whether `vendor/` needs syncing against my local Hermes checkout.',
+    '5. Run `npm run verify` and require all 5 gates to exit 0 (TypeScript, Vitest, design check, ESLint, production build).',
+    '6. Rebuild and swap the packaged app with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -Build` and confirm the output prints `RELEASED` (keep `release/win-unpacked.prev` for rollback).',
+    '7. Refresh the `canvas` CLI shim and bundled Workstation skills (`workstation-canvas`, `hermes-workstation-doctor`, `hermes-workstation-shell`, `rapid-response`) using `node scripts/integrations.mjs` without overwriting any skills I customized.',
+    '8. Run `node scripts/doctor.mjs --repo "<clone>" --json`, verify the updated version launches cleanly, and summarize what changed, what was verified, and where the rollback backup lives.',
+    '',
+    'Strict guardrails (NEVER violate):',
+    '- NEVER run `git reset --hard`, `git clean`, or delete `%APPDATA%\\hermes-workstation-os` (my bookmarks, saved logins, browser cookies, and loadouts live there).',
+    '- NEVER modify or remove native Hermes Desktop (keep it untouched as fallback).',
+    '- NEVER hand-edit my Hermes `config.yaml`, `.env`, sessions, memory, or restart the running gateway during this turn.',
+    '- NEVER print secrets from `.env` or bypass a failed check. If any verification or build gate fails twice, STOP immediately and report the exact error.'
   ].join('\n')
 }

@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, AudioLines, AudioWaveform, Check, ChevronDown, ChevronRight, Circle, CircleDot, File, Folder, Layers, ListStart, Loader, Mic, MicVocal, MicOff, Navigation, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Square, Terminal, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowUp, AtSign, AudioLines, AudioWaveform, Check, ChevronDown, ChevronRight, Circle, CircleDot, File, Folder, Layers, ListStart, Mic, MicVocal, MicOff, Navigation, Pencil, Play, Plus, SlidersHorizontal, Sparkles, SpellCheck, Square, Terminal, Volume2, VolumeX, X, Zap } from 'lucide-react'
 import { acceptsPromptSuggestion, offeredPromptSuggestion } from '@hermes/shared/prompt-suggestion'
 import { type ClipboardEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { mediaUrl } from '../../shared/canvasFiles'
@@ -6,10 +6,12 @@ import { pickRecordableTab } from '../../shared/workflowRecord'
 import { useComposerAutopredict } from '../ui/appearance'
 import { HoverPreview } from '../ui/HoverPreview'
 import { Menu } from '../ui/Menu'
+import { TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import { ConnectionCard } from './ConnectionCard'
 import { ModelControls } from './ModelMenus'
 import { PromptLibraryButton } from './PromptLibraryButton'
+import { useRapidAsk } from './useRapidAsk'
 import { composeInto, DEFAULT_SLASH_META, isRunnableSlash } from '../palette/paletteLogic'
 import { pilotTabs } from '../viewport/bridgeHost'
 import { knownSites } from '../viewport/sites'
@@ -22,7 +24,8 @@ import { cleanUserPrompt, workstationTag } from './transcriptLogic'
 import { composesInto, focusCompose, useChatStore } from './ChatContext'
 import { isSpeaking, type Speech, stop as stopSpeech, useSpeech, useSpeechError } from './speech'
 import { buildSlashItems, detectLoadedSlashes, insertSlash, removeLoadedSlash, type SlashItem, slashToken, useSlashCatalog } from './slashCatalog'
-import { draftKeyFor, useDrafts } from './drafts'
+import { type DraftEditOptions, draftKeyFor, useDrafts } from './drafts'
+import { useInstances } from '../sessions/useInstances'
 import { notifyStreamDeck, registerComposer } from './streamdeck'
 import { OWN_SLASH_NAMES } from './useChat'
 import { LIVE_FINAL_MS, listenTo } from './liveWords'
@@ -262,6 +265,82 @@ function PromptCard({ prompt }: { prompt: Prompt }) {
   return <SinglePromptCard prompt={prompt} />
 }
 
+const RUNS_ON_LABELS: Record<string, string> = {
+  user_device: 'Your computer (outside sandbox)',
+  device: 'Your computer (outside sandbox)',
+  docker: 'Docker sandbox',
+  ssh: 'Remote SSH host',
+  modal: 'Modal sandbox',
+  daytona: 'Daytona sandbox',
+  singularity: 'Singularity sandbox'
+}
+
+function ApprovalDisclosures({ prompt }: { prompt: Prompt }) {
+  const runsOn = prompt.runsOn && prompt.runsOn !== 'local' ? prompt.runsOn : null
+  const targetsDevice = runsOn === 'user_device' || runsOn === 'device' || prompt.boundary?.host === 'device'
+  const boundary = prompt.boundary
+  const effect = prompt.effect
+  const why = prompt.why
+  if (!runsOn && !boundary && !effect && !why) return null
+  const filesText = boundary
+    ? boundary.mounts.scope === 'listed'
+      ? (boundary.mounts.paths?.length ? boundary.mounts.paths.join(', ') : boundary.mounts.paths ? 'None' : 'Unknown')
+      : boundary.mounts.scope === 'host' ? 'Full host filesystem'
+      : boundary.mounts.scope === 'device' ? 'Your computer filesystem'
+      : 'Unknown'
+    : ''
+  const effectTarget = effect?.action === 'draft' ? 'Draft for' : effect?.action === 'delete' ? 'Deletes in' : 'Sends to'
+  const undoNote = effect
+    ? effect.reversible === true ? 'Reversible'
+      : effect.reversible === false ? 'Cannot be undone'
+      : 'Reversibility unknown'
+    : ''
+  return (
+    <div className="mt-2 flex flex-col gap-1.5 text-xs" data-approval-disclosures>
+      {runsOn ? (
+        <p className={targetsDevice ? 'font-medium text-ng' : 'text-tx2'} data-approval-runs-on={runsOn}>
+          Runs on: {RUNS_ON_LABELS[runsOn] ?? runsOn}
+        </p>
+      ) : null}
+      {boundary?.availability === 'unavailable' ? (
+        <p role="alert" className="rounded bg-sunk px-2 py-1 font-medium text-rk" data-approval-unavailable>
+          Configured sandbox is unavailable. Verify before approving.
+        </p>
+      ) : null}
+      {boundary ? (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded bg-sunk px-2.5 py-1.5" data-approval-boundary>
+          <dt className="text-tx3">Host</dt>
+          <dd className="min-w-0 break-words text-tx2">{boundary.host === 'device' ? 'Your computer' : 'Agent host'} · {boundary.availability}</dd>
+          <dt className="text-tx3">Files</dt>
+          <dd className="min-w-0 break-words text-tx2">{filesText}{boundary.mounts.host_access ? ' · host access' : ''}</dd>
+          <dt className="text-tx3">Network</dt>
+          <dd className="min-w-0 break-words text-tx2">{boundary.network.policy}</dd>
+        </dl>
+      ) : null}
+      {effect ? (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded bg-sunk px-2.5 py-1.5" data-approval-effect={effect.action}>
+          <dt className="text-tx3">{effectTarget}</dt>
+          <dd className="min-w-0 break-words text-tx">{effect.recipients?.length ? effect.recipients.join(', ') : 'Not readable from arguments'}</dd>
+          <dt className="text-tx3">Acts as</dt>
+          <dd className="min-w-0 break-words text-tx2">{effect.account || 'Unknown account'}</dd>
+          {effect.unreadable?.length ? (
+            <>
+              <dt className="text-tx3">Unread</dt>
+              <dd className="min-w-0 break-words text-tx2">{effect.unreadable.join(', ')}</dd>
+            </>
+          ) : null}
+          <dd className="col-span-2 text-tx3">{effect.action === 'draft' ? `Saves a draft (not sent). ${undoNote}.` : `${undoNote}.`}</dd>
+        </dl>
+      ) : null}
+      {why ? (
+        <p className="text-tx2" data-approval-why>
+          {why.split('`').map((part, i) => (i % 2 ? <code key={i} className="num text-tx">{part}</code> : part))}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 function SinglePromptCard({ prompt }: { prompt: Prompt }) {
   const useChat = useChatStore()
   const answer = useChat(s => s.answer)
@@ -285,6 +364,7 @@ function SinglePromptCard({ prompt }: { prompt: Prompt }) {
     <div className="card max-h-[50vh] overflow-y-auto p-3" role="group" aria-label={isApproval ? 'Approval needed' : 'Question from Hermes'}>
       <p className="whitespace-pre-wrap break-words text-sm text-tx">{isApproval ? prompt.description ?? 'Hermes asks to run a command.' : prompt.question}</p>
       {isApproval && prompt.command ? <pre className="num mt-2 overflow-x-auto rounded bg-sunk px-3 py-2 text-xs text-tx2">{prompt.command}</pre> : null}
+      {isApproval ? <ApprovalDisclosures prompt={prompt} /> : null}
       {sent ? <p className="num mt-2 break-words text-xs text-tx3">Answered: {sent}</p> : isApproval ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {/* Each button carries the gateway's own choice text, so the label is the value that gets sent. */}
@@ -511,7 +591,7 @@ function WorkflowRecordButton({ onError }: { onError(text: string): void }) {
       onClick={() => void toggle(onError)}
     >
       {busy ? (
-        <Loader size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-tx3" />
+        <TerminalSpinner size={14} loop="tide" />
       ) : recording ? (
         <Square size={10} strokeWidth={2} className="shrink-0 fill-current" />
       ) : (
@@ -610,7 +690,7 @@ function DictateButton({ dictation, pushToTalk }: { dictation: Dictation; pushTo
                 : 'Dictate into the message field. Nothing is sent until you send it'}
       aria-pressed={state === 'recording'}
       disabled={state === 'reading' || (hasMic === false && state === 'idle')} onClick={toggle}>
-      {state === 'reading' ? <Loader size={15} strokeWidth={1.5} className="animate-spin" />
+      {state === 'reading' ? <TerminalSpinner size={15} loop="wave" />
         : pttLive ? <span className="num flex items-center gap-1.5 text-xs"><MicBars bars={bars} />Release L-Alt · {clock(seconds)}</span>
           : state === 'recording' ? <span className="num flex items-center gap-1 text-xs"><Square size={10} strokeWidth={2} className="fill-current" /><MicBars bars={bars} />{clock(seconds)}</span>
             : <Mic size={16} strokeWidth={1.5} />}
@@ -921,9 +1001,10 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   const draftKeyRef = useRef(draftKey)
   draftKeyRef.current = draftKey
   const text = useDrafts(s => s.drafts[draftKey] ?? '')
-  const setText = useCallback((next: string | ((current: string) => string), key = draftKeyRef.current) => {
+  const setText = useCallback((next: string | ((current: string) => string), key = draftKeyRef.current, opts?: DraftEditOptions) => {
     const current = useDrafts.getState().drafts[key] ?? ''
-    useDrafts.getState().setDraft(key, typeof next === 'function' ? next(current) : next)
+    const value = typeof next === 'function' ? next(current) : next
+    useDrafts.getState().setDraft(key, value, opts ?? { discrete: true, prevCaret: box.current?.selectionStart ?? current.length })
   }, [])
   const [failed, setFailed] = useState<string | null>(null)
   const [dictationError, setDictationError] = useState<string | null>(null)
@@ -942,6 +1023,10 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   const askNow = useRef(false)
   const [active, setActive] = useState(0)
   const [dropping, setDropping] = useState(false)
+  const [spellBusy, setSpellBusy] = useState(false)
+  const rapidOpen = useRapidAsk(s => s.open)
+  const rapidStreaming = useRapidAsk(s => Object.keys(s.streamingByTab).length > 0)
+  const toggleRapidAsk = useRapidAsk(s => s.toggleWindow)
   const slashBox = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const lastSubmitError = useRef('')
@@ -1146,14 +1231,18 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     const typed = (spoken ?? text).trim()
     if (!typed && attachments.length === 0) return Promise.resolve(false)
     const plain = typed || (attachments.length > 0 ? 'See attached.' : '')
-    // A prompt sent from the shell carries the window's tab context; Hermes strips it from what it shows and uses it to drive the tab.
-    const value = typed.startsWith('/') ? plain : plain + workstationTag(pilotTabs(), knownSites().map(site => site.host))
+    // A prompt sent from the shell carries the window's tab context only when talking to the local workstation instance.
+    const tag = useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host)) : ''
+    const value = typed.startsWith('/') ? plain : plain + tag
     const originKey = draftKeyRef.current
     if (spoken === undefined) setText('')
     if (spoken === undefined) setSlash([])
     setFailed(null)
     lastSubmitError.current = ''
-    return (spoken === undefined || !voiceTurn ? send(value) : send(value, undefined, true)).then(() => true, error => {
+    return (spoken === undefined || !voiceTurn ? send(value) : send(value, undefined, true)).then(() => {
+      if (spoken === undefined && !useDrafts.getState().drafts[originKey]) useDrafts.getState().clearDraft(originKey)
+      return true
+    }, error => {
       lastSubmitError.current = String(error.message)
       if (spoken === undefined) setText(typed, originKey)
       if (draftKeyRef.current === originKey) setFailed(String(error.message))
@@ -1206,6 +1295,26 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     : null
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Deterministic per-draft Undo / Redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) so undo works across typed bursts, programmatic
+    // insertions (spell check, prompt library, dictation, slash/@ completion, clipboard paste) and session switches.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.nativeEvent.isComposing) {
+      const k = event.key.toLowerCase()
+      const isUndo = (k === 'z' || event.code === 'KeyZ') && !event.shiftKey
+      const isRedo = ((k === 'z' || event.code === 'KeyZ') && event.shiftKey) || ((k === 'y' || event.code === 'KeyY') && !event.shiftKey)
+      if (isUndo || isRedo) {
+        event.preventDefault()
+        const curCaret = box.current?.selectionStart ?? caret
+        const snap = isUndo
+          ? useDrafts.getState().undoDraft(draftKeyRef.current, curCaret)
+          : useDrafts.getState().redoDraft(draftKeyRef.current, curCaret)
+        if (snap) {
+          caretTo.current = snap.caret
+          setCaret(snap.caret)
+          setSlash([])
+        }
+        return
+      }
+    }
     // Hold Left Alt while the message box is focused to activate push-to-talk after a brief 160 ms hold gate (so Alt+Tab & Alt+<key> shortcuts stay untouched).
     // When Fast Voice Control is active (`observe` or `on`), `voiceControlEngine` owns Left Alt universally across Composer, Canvas, Popouts, and Windows.
     if (!pane && useVoiceControl.getState().prefs.mode === 'off' && talk.prefs.pushToTalk && event.code === 'AltLeft' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -1375,6 +1484,49 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   }), [useChat])
   useEffect(() => { notifyStreamDeck() }, [dictation.state, talk.prefs.conversation, talk.loop.phase, talk.muted])
 
+  const runSpellCheckAll = async () => {
+    const snapshot = textRef.current
+    const startMoved = moved.current
+    if (!snapshot.trim() || spellBusy || typeof window.shell?.spellCheckAll !== 'function') return
+    setSpellBusy(true)
+    setFailed(null)
+    try {
+      const res = await window.shell.spellCheckAll(snapshot, useChat.getState().sessionId)
+      if (moved.current !== startMoved || textRef.current !== snapshot) {
+        window.dispatchEvent(new CustomEvent('hw:toast', { detail: 'Draft changed while spell checking; kept your latest edits.' }))
+        return
+      }
+      if (!res.changed) {
+        window.dispatchEvent(new CustomEvent('hw:toast', { detail: 'No misspellings found' }))
+        return
+      }
+      const prevCaret = box.current?.selectionStart ?? snapshot.length
+      const nextCaret = prevCaret >= snapshot.length ? res.text.length : Math.min(prevCaret, res.text.length)
+      caretTo.current = nextCaret
+      setText(res.text)
+      setCaret(nextCaret)
+      box.current?.focus()
+      window.dispatchEvent(new CustomEvent('hw:toast', {
+        detail: {
+          text: res.count === 1 ? 'Fixed 1 misspelled word' : `Fixed ${res.count} misspelled words`,
+          actionLabel: 'Undo',
+          onAction: () => {
+            if (moved.current === startMoved && textRef.current === res.text) {
+              caretTo.current = snapshot.length
+              setText(snapshot)
+              setCaret(snapshot.length)
+              box.current?.focus()
+            }
+          }
+        }
+      }))
+    } catch (error) {
+      setFailed(`Spell check failed: ${ipcMessage(error)}`)
+    } finally {
+      setSpellBusy(false)
+    }
+  }
+
   return (
     <div className="relative shrink-0">
       {turn.prompt ? <PromptCard key={turn.prompt.promptId} prompt={turn.prompt} /> : null}
@@ -1422,7 +1574,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
       ) : slashOpen && !slashCatalog && slashLoading && !slashDismissed ? (
         <div className="menu-panel absolute bottom-full left-3 right-3 z-40 mb-1" role="status">
           <div className="menu-item text-xs text-tx3">
-            <Loader size={13} strokeWidth={1.5} className="shrink-0 animate-spin" />
+            <TerminalSpinner size={14} loop="grid" />
             <span>Loading commands...</span>
           </div>
         </div>
@@ -1492,9 +1644,9 @@ export function Composer({ pane = false }: { pane?: boolean }) {
           ) : null}
           {liveWords ? <p className="px-2 pt-1 text-sm text-tx3" data-live-words>{liveWords.length > 240 ? `…${liveWords.slice(-240)}` : liveWords}</p> : null}
           <div className="relative">
-            <textarea ref={box} data-composer-input rows={2} className={`min-h-[44px] w-full resize-none bg-transparent py-1 pl-2 ${offeredSuggestion ? 'pr-10' : 'pr-2'} text-sm text-tx outline-none placeholder:text-n1`}
+            <textarea ref={box} data-composer-input spellCheck rows={2} className={`min-h-[44px] w-full resize-none bg-transparent py-1 pl-2 ${offeredSuggestion ? 'pr-10' : 'pr-2'} text-sm text-tx outline-none placeholder:text-n1`}
               placeholder={turn.busy ? 'Adjust or continue' : offeredSuggestion ?? 'Message Hermes, or type / for commands'} value={text}
-              onChange={e => { setText(e.target.value); setCaret(e.target.selectionStart); if (e.target.value.trim()) useChat.getState().prepare() }} onSelect={e => { if (caretTo.current === null) setCaret(e.currentTarget.selectionStart) }} onFocus={() => focusCompose(useChat)} onKeyDown={onKey} onPaste={onPaste} aria-label="Message" />
+              onChange={e => { setText(e.target.value, draftKeyRef.current, { prevCaret: caret, discrete: false }); setCaret(e.target.selectionStart); if (e.target.value.trim()) useChat.getState().prepare() }} onSelect={e => { if (caretTo.current === null) setCaret(e.currentTarget.selectionStart) }} onFocus={() => focusCompose(useChat)} onKeyDown={onKey} onPaste={onPaste} aria-label="Message" />
             {offeredSuggestion ? <kbd className="kbd pointer-events-none absolute right-2 top-1.5 opacity-75" aria-hidden>Tab</kbd> : null}
           </div>
           <div className="flex items-center justify-between gap-1">
@@ -1505,16 +1657,41 @@ export function Composer({ pane = false }: { pane?: boolean }) {
               ) : dictation.state !== 'idle' ? (
                 <DictateButton dictation={dictation} pushToTalk={!pane && talk.prefs.pushToTalk} />
               ) : (
-                <PromptLibraryButton
-                  currentText={text}
-                  onInsert={next => {
-                    caretTo.current = next.length
-                    setText(next)
-                    setCaret(next.length)
-                    if (next.trim()) useChat.getState().prepare()
-                    box.current?.focus()
-                  }}
-                />
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn shrink-0 text-tx2 hover:text-tx"
+                    data-spellcheck-all
+                    disabled={spellBusy || !text.trim()}
+                    aria-label="Spell check all"
+                    title={spellBusy ? 'Checking spelling...' : !text.trim() ? 'Type a message first to spell check' : 'Intelligently fix all misspelled words in this draft'}
+                    onClick={() => void runSpellCheckAll()}
+                  >
+                    {spellBusy ? <TerminalSpinner size={16} loop="ratchet" /> : <SpellCheck size={15} strokeWidth={1.7} />}
+                  </button>
+                  <PromptLibraryButton
+                    currentText={text}
+                    onInsert={next => {
+                      caretTo.current = next.length
+                      setText(next)
+                      setCaret(next.length)
+                      if (next.trim()) useChat.getState().prepare()
+                      box.current?.focus()
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={`icon-btn relative shrink-0 ${rapidOpen ? '!text-ac bg-ac/20 ring-1 ring-ac/40' : 'text-tx2 hover:text-ac'}`}
+                    data-rapid-ask-btn
+                    aria-label="Rapid Response"
+                    aria-pressed={rapidOpen}
+                    title="Open Rapid Response (Ctrl+Shift+Q) — fast direct side chat with its own saved tabs, isolated from this session's cache and tools"
+                    onClick={toggleRapidAsk}
+                  >
+                    <Zap size={15} strokeWidth={1.8} />
+                    {rapidStreaming ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-ac animate-pulse" aria-hidden="true" /> : null}
+                  </button>
+                </>
               )}
               {turn.busy ? (
                 <>
@@ -1556,7 +1733,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {speech.state !== 'idle' ? (
               <button type="button" className="icon-btn" aria-label="Stop reading aloud" title={pane ? 'Stop the reply being read aloud' : 'Stop the reply being read aloud (Esc)'} onClick={stopSpeech}>
-                {speech.state === 'loading' ? <Loader size={14} strokeWidth={1.5} className="animate-spin" /> : <Volume2 size={14} strokeWidth={1.5} className="text-ac" />}
+                {speech.state === 'loading' ? <TerminalSpinner size={15} loop="wave" /> : <Volume2 size={14} strokeWidth={1.5} className="text-ac" />}
               </button>
             ) : null}
             <WorkflowRecordButton onError={setFailed} />

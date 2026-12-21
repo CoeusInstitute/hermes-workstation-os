@@ -553,7 +553,7 @@ function Invoke-InstallSkills {
   if (Test-ExternalSkillDirs $hermesHome) { Write-Warning 'This profile lists external skill folders (skills.external_dirs). Confirm by hand that none of them holds a skill named like the three Workstation skills.' }
 
   $dirs = @(Get-ChildItem -LiteralPath $srcSkills -Directory)
-  $expected = @('workstation-canvas','hermes-workstation-doctor','hermes-workstation-shell')
+  $expected = @('workstation-canvas','hermes-workstation-doctor','hermes-workstation-shell','rapid-response')
   if ($dirs.Count -ne $expected.Count -or (Compare-Object $expected $dirs.Name)) { throw 'Unexpected skill bundle. Compare with git ls-files skills.' }
   $pending = @()
   foreach ($dir in $dirs) {

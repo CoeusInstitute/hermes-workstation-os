@@ -10,13 +10,15 @@ import { StandingWork } from './chat/StandingWork'
 import { watchStreamDeck } from './chat/streamdeck'
 import { VoiceControlOverlay } from './chat/VoiceControlOverlay'
 import { watchVoiceControl } from './chat/voiceControlEngine'
+import { RapidAskWindow } from './chat/RapidAskWindow'
+import { useRapidAsk } from './chat/useRapidAsk'
 import { SubAgentWindow } from './context/SubAgentWindow'
 import { CronPanel } from './cron/CronPanel'
 import { Palette, usePalette } from './palette/Palette'
 import { PLUGINS_CHANGED, invalidatePluginCatalogCache } from './plugins/registry'
 import { watchNotifications } from './shell/notifications'
 import { Toast } from './shell/Toast'
-import { handleBridgeRequest, pilotTabs, setRemoteTabs } from './viewport/bridgeHost'
+import { clearSessionTakeovers, handleBridgeRequest, pilotTabs, releaseSessionAgentUse, setRemoteTabs } from './viewport/bridgeHost'
 import { knownSites } from './viewport/sites'
 import { stageAnnotations } from './viewport/useAnnotate'
 import { Transcript } from './chat/Transcript'
@@ -30,6 +32,7 @@ import { touches } from './graph/touches'
 import { SessionTabs } from './sessions/SessionTabs'
 import { Sidebar } from './sessions/Sidebar'
 import { useSessions } from './sessions/useSessions'
+import { useInstances, watchInstances } from './sessions/useInstances'
 import { resetWatch, watchEvent } from './sessions/watch'
 import { useSettings } from './settings/useSettings'
 import { BrowserPrompts } from './ui/BrowserPrompts'
@@ -85,6 +88,12 @@ export function App() {
     const wasBusy = useChat.getState().turn.busy
     watchEvent(ev) // a turn running in a conversation that is not open: its row in the session list mirrors its orb
     deliverEvent(ev) // every live store (the right column's and each pane's) takes the event; each ignores other sessions'
+    if (ev.type === 'message.start' && typeof ev.session_id === 'string') clearSessionTakeovers(ev.session_id)
+    if ((ev.type === 'message.complete' || ev.type === 'error') && typeof ev.session_id === 'string') releaseSessionAgentUse(ev.session_id)
+    if (ev.type === 'subagent.complete') {
+      const cid = typeof ev.payload?.child_session_id === 'string' ? ev.payload.child_session_id : typeof ev.payload?.session_id === 'string' ? ev.payload.session_id : ''
+      if (cid) releaseSessionAgentUse(cid)
+    }
     if (ev.session_id !== useChat.getState().sessionId) return
     // What the agent reads and writes lights up on the globe; a page it opens lands in a browser tab.
     if (ev.type === 'tool.start') for (const t of touches(String(ev.payload?.name ?? ''), ev.payload?.args)) useGraphActivity.getState().touch(t.kind, t.target)
@@ -159,6 +168,7 @@ export function App() {
         return
       }
       if (event.key.toLowerCase() === 'k') { event.preventDefault(); usePalette.getState().toggle() }
+      if (event.shiftKey && event.key.toLowerCase() === 'q') { event.preventDefault(); useRapidAsk.getState().toggleWindow() }
       if (event.key === ',') { event.preventDefault(); openSettings() }
       // Ctrl+\ opens the right column's conversation beside it, in the canvas.
       if (event.key === '\\') { const open = useChat.getState().sessionId; if (open) { event.preventDefault(); openBeside(open) } }
@@ -180,6 +190,8 @@ export function App() {
   useEffect(() => watchPasteTarget(), [])
   // The maintenance operation running in main (a doctor, a backup), followed from the moment the window exists.
   useEffect(() => watchOps(), [])
+  // Connected Hermes instances (local workstation, Nous Cloud machines, home-network peers).
+  useEffect(() => watchInstances(), [])
   useEffect(() => window.shell.onNotifyOpen(id => { if (id) useSessions.getState().select(id) }), [])
   // Browser/mail downloads announce themselves with a quick button to open the file straight in the canvas (D2).
   useEffect(() => watchDownloads(), [])
@@ -222,9 +234,9 @@ export function App() {
   }, [])
   // Hermes drives this window's tabs over a loopback channel; every command runs here, where the tabs are.
   useEffect(() => window.tabs.onRequest(request => handleBridgeRequest(request)), [])
-  // Expanded slash commands (/skill ...) also carry the Workstation surface tag so Hermes always knows where it runs.
+  // Expanded slash commands (/skill ...) also carry the Workstation surface tag when talking to the local workstation instance.
   useEffect(() => {
-    setWorkstationTagBuilder(() => workstationTag(pilotTabs(), knownSites().map(site => site.host)))
+    setWorkstationTagBuilder(() => (useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host)) : ''))
     return () => setWorkstationTagBuilder(null)
   }, [])
 
@@ -248,6 +260,7 @@ export function App() {
       <ErrorBoundary name="Scheduled jobs" resetKey={selected} quiet><CronPanel /></ErrorBoundary>
       <ErrorBoundary name="Maintenance" resetKey={selected} quiet><Maintenance /></ErrorBoundary>
       <ErrorBoundary name="Sub-agent window" resetKey={selected} quiet><SubAgentWindow /></ErrorBoundary>
+      <ErrorBoundary name="Rapid response" quiet><RapidAskWindow /></ErrorBoundary>
       <ErrorBoundary name="Notices" resetKey={selected} quiet><Toast /></ErrorBoundary>
       <ErrorBoundary name="Voice control" quiet><VoiceControlOverlay /></ErrorBoundary>
       <ErrorBoundary name="Browser prompts" quiet><BrowserPrompts /></ErrorBoundary>

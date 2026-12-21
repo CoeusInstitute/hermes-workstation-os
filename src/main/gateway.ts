@@ -1,7 +1,7 @@
 import { type BrowserWindow, ipcMain } from 'electron'
 import { GatewayClient } from '@hermes/shared/node/gateway-client'
 import { isAllowedMethod } from '../shared/used-contract'
-import type { ConnStatus, GwEvent } from '../shared/types'
+import type { ConnStatus, GwEvent, SessionHit } from '../shared/types'
 import { attach, missingCapabilities } from './attach'
 import { answerUnsupported, needsPerson, type IncomingRequest } from './serverRequests'
 
@@ -20,14 +20,34 @@ export function scrubSystemPrompt<T>(value: T): T {
   return (out ?? value) as T
 }
 
+export interface RemoteGatewayAdapter {
+  readonly instanceId: string
+  status(): ConnStatus
+  request(method: string, params: Record<string, unknown>): Promise<unknown>
+  respondRequest(requestId: string, result: Record<string, unknown>): boolean
+  searchSessions?(query: string): Promise<SessionHit[]>
+  dispose(): void
+}
+
+export interface GatewayHost extends GatewayClient {
+  /** Routes renderer `gw:*` IPC to a remote instance adapter (`null` returns instantly to the always-warm local gateway). */
+  setRemoteAdapter(adapter: RemoteGatewayAdapter | null): void
+  getRemoteAdapter(): RemoteGatewayAdapter | null
+  getActiveInstanceId(): string
+  getLocalStatus(): ConnStatus
+  emitRemoteEvent(instanceId: string, event: GwEvent): void
+  emitRemoteStatus(instanceId: string, next: ConnStatus): void
+}
+
 export function startGateway(
   getWindow: () => BrowserWindow | null,
   version: string,
   desktopRunning: () => Promise<boolean> = async () => true,
   onRestart?: () => void
-) {
+): GatewayHost {
   const gw = new GatewayClient({ connect: attach, source: 'gui', replySurface: 'desktop', client: { name: 'hermes-workstation', version } })
-  let status: ConnStatus = { state: 'connecting' }
+  let localStatus: ConnStatus = { state: 'connecting' }
+  let remote: RemoteGatewayAdapter | null = null
   let readyBefore = false
   let dropped = false
   let lastInstanceId: string | null = null
@@ -35,7 +55,10 @@ export function startGateway(
     const win = getWindow()
     if (win && !win.isDestroyed()) win.webContents.send(channel, value)
   }
-  const setStatus = (next: ConnStatus) => { status = next; send('gw:status', next) }
+  const setLocalStatus = (next: ConnStatus) => {
+    localStatus = next
+    if (!remote) send('gw:status', next)
+  }
   // Trust boundary: only the app window drives the gateway; a page that ever got the bridge must not.
   const fromWindow = (event: { sender: unknown }) => {
     const win = getWindow()
@@ -47,7 +70,7 @@ export function startGateway(
       const described = await gw.request('runtime.describe', {}) as any
       const missing = missingCapabilities(described)
       if (missing.length) {
-        setStatus({ state: 'incompatible', detail: `This Hermes version lacks: ${missing.join(', ')}. Use native Hermes Desktop, or run npm run sync (or /hermes-workstation-doctor) in your hermes-workstation-os folder.` })
+        setLocalStatus({ state: 'incompatible', detail: `This Hermes version lacks: ${missing.join(', ')}. Use native Hermes Desktop, or run npm run sync (or /hermes-workstation-doctor) in your hermes-workstation-os folder.` })
         return
       }
       const instanceId = typeof described?.instance_id === 'string' && described.instance_id ? described.instance_id : null
@@ -57,9 +80,9 @@ export function startGateway(
       if (instanceId) lastInstanceId = instanceId
       // Bust main-process catalogues and stale HTTP tickets before telling the renderer the restarted gateway is ready.
       if (restarted) onRestart?.()
-      setStatus({ state: 'ready' })
+      setLocalStatus({ state: 'ready' })
     } catch (error) {
-      setStatus({ state: 'down', detail: String((error as Error)?.message ?? error) })
+      setLocalStatus({ state: 'down', detail: String((error as Error)?.message ?? error) })
     }
   }
 
@@ -78,7 +101,7 @@ export function startGateway(
   const held = new Map<string, ReturnType<typeof setTimeout>>()
   const release = (id: string) => { clearTimeout(held.get(id)); held.delete(id) }
   const declineAfterGrace = (request: IncomingRequest) => {
-    const decline = () => answerUnsupported(request, event => send('gw:event', event))
+    const decline = () => answerUnsupported(request, event => { if (!remote) send('gw:event', event) })
     const id = request.id
     if (!id || !desktopNow()) return decline()
     release(id)
@@ -88,12 +111,12 @@ export function startGateway(
 
   gw.on('event', (event: GwEvent) => {
     if (event.type === 'gateway.ready') { void checkCompatibility(); desktopNow() }
-    if (event.type === 'gateway.reconnecting') { dropped = true; openRequests.clear(); for (const id of [...held.keys()]) release(id); setStatus({ state: 'reconnecting' }) }
+    if (event.type === 'gateway.reconnecting') { dropped = true; openRequests.clear(); for (const id of [...held.keys()]) release(id); setLocalStatus({ state: 'reconnecting' }) }
     if (event.type === 'gateway.start_timeout') {
       dropped = true
       const reason = String(event.payload?.stderr_tail ?? '').trim().slice(-300)
       // Hermes fences the gateway while an update owns the install; the client retries by itself, so this is not a failure.
-      setStatus(/update_paused/.test(reason)
+      setLocalStatus(/update_paused/.test(reason)
         ? { state: 'reconnecting', detail: 'Hermes is updating. This window reconnects by itself.' }
         : { state: 'down', detail: reason || 'The Hermes gateway did not start. Check with: hermes gateway status' })
     }
@@ -106,35 +129,39 @@ export function startGateway(
       const clean = scrubSystemPrompt(event.payload)
       if (clean !== event.payload) event = { ...event, payload: clean }
     }
-    send('gw:event', event)
+    if (!remote) send('gw:event', event)
   })
 
   // Handle interactive human server requests natively (clarify batch, secret, sudo, vault prompts) so turns never stall waiting on native Desktop.
   gw.on('request', (request: IncomingRequest) => {
     if (request.id && request.respond && request.method === 'clarify') {
       openRequests.set(request.id, request)
-      send('gw:event', {
-        type: 'clarify_batch.request',
-        session_id: request.params?.session_id,
-        payload: {
-          request_id: request.id,
-          questions: Array.isArray(request.params?.questions) ? request.params.questions : [],
-          answers: request.params?.answers ?? null
-        }
-      })
+      if (!remote) {
+        send('gw:event', {
+          type: 'clarify_batch.request',
+          session_id: request.params?.session_id,
+          payload: {
+            request_id: request.id,
+            questions: Array.isArray(request.params?.questions) ? request.params.questions : [],
+            answers: request.params?.answers ?? null
+          }
+        })
+      }
       return
     }
     if (request.id && request.respond && INTERACTIVE_VALUE_PROMPTS.has(request.method)) {
       openRequests.set(request.id, request)
-      send('gw:event', {
-        type: 'server_prompt.request',
-        session_id: request.params?.session_id,
-        payload: {
-          request_id: request.id,
-          method: request.method,
-          ...(request.params ?? {})
-        }
-      })
+      if (!remote) {
+        send('gw:event', {
+          type: 'server_prompt.request',
+          session_id: request.params?.session_id,
+          payload: {
+            request_id: request.id,
+            method: request.method,
+            ...(request.params ?? {})
+          }
+        })
+      }
       return
     }
     declineAfterGrace(request)
@@ -143,10 +170,12 @@ export function startGateway(
   const respondRequest = (event: { sender: unknown }, requestId: unknown, result: unknown) => {
     fromWindow(event)
     if (typeof requestId !== 'string') return false
+    const clean = (result && typeof result === 'object' ? result : {}) as Record<string, unknown>
+    if (remote) return remote.respondRequest(requestId, clean)
     const req = openRequests.get(requestId)
     if (!req?.respond) return false
     // Settle only when a frame reached an open socket; on a dropped socket keep the entry (until retry or reconnect replay) and return false so the card stays up.
-    const sent = req.respond((result && typeof result === 'object' ? result : {}) as Record<string, unknown>) !== false
+    const sent = req.respond(clean) !== false
     if (sent) openRequests.delete(requestId)
     return sent
   }
@@ -163,9 +192,17 @@ export function startGateway(
   ipcMain.handle('gw:request', async (event, method: unknown, params: unknown) => {
     fromWindow(event)
     if (typeof method !== 'string' || !isAllowedMethod(method)) throw new Error(`method not allowed: ${String(method)}`)
-    if (status.state === 'incompatible') throw new Error(status.detail)
+    const base = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>
+    if (remote) {
+      try {
+        return scrubSystemPrompt(await remote.request(method, base))
+      } catch (error) {
+        const e = error as { message?: string; code?: number; data?: unknown }
+        throw new Error(JSON.stringify({ gw: { message: e.message ?? String(error), code: e.code, data: e.data } }))
+      }
+    }
+    if (localStatus.state === 'incompatible') throw new Error(localStatus.detail)
     try {
-      const base = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>
       const sendParams = method === 'prompt.submit' && gw.clarifyBatch ? { ...base, clarify_batch: true } : base
       // Long-running RPCs (compression, interactive plugin slash commands) outlast the 120 s default.
       // Scrub system_prompt from RPC responses (session.resume, compress, branch) just like events (PLAN D11).
@@ -176,9 +213,35 @@ export function startGateway(
       throw new Error(JSON.stringify({ gw: { message: e.message ?? String(error), code: e.code, data: e.data } }))
     }
   })
-  ipcMain.handle('gw:status', event => { fromWindow(event); return status })
+  ipcMain.handle('gw:status', event => { fromWindow(event); return remote ? remote.status() : localStatus })
 
   gw.start()
   gw.drain()
-  return gw
+
+  const host = gw as GatewayHost
+  host.setRemoteAdapter = (adapter: RemoteGatewayAdapter | null) => {
+    if (remote === adapter) return
+    const prev = remote
+    remote = adapter
+    if (prev) {
+      try { prev.dispose() } catch { /* ignore */ }
+    }
+    send('gw:status', remote ? remote.status() : localStatus)
+  }
+  host.getRemoteAdapter = () => remote
+  host.getActiveInstanceId = () => remote?.instanceId ?? 'local'
+  host.getLocalStatus = () => localStatus
+  host.emitRemoteEvent = (instanceId: string, event: GwEvent) => {
+    if (remote?.instanceId !== instanceId) return
+    if (event.payload && typeof event.payload === 'object') {
+      const clean = scrubSystemPrompt(event.payload)
+      if (clean !== event.payload) event = { ...event, payload: clean }
+    }
+    send('gw:event', event)
+  }
+  host.emitRemoteStatus = (instanceId: string, next: ConnStatus) => {
+    if (remote?.instanceId !== instanceId) return
+    send('gw:status', next)
+  }
+  return host
 }

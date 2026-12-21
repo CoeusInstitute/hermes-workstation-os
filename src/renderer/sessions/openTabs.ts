@@ -62,11 +62,13 @@ export function stepTab(order: Array<string | null>, current: string | null, dir
 
 const read = (): string[] => { try { return parseOpen(localStorage.getItem(OPEN_TABS_KEY)) } catch { return [] } }
 
-export const useOpenTabs = create<{ ids: string[]; set(ids: string[]): void }>(set => ({
+export const useOpenTabs = create<{ ids: string[]; set(ids: string[], persist?: boolean): void }>(set => ({
   ids: read(),
-  set: ids => set(state => {
+  set: (ids, persist = true) => set(state => {
     if (ids === state.ids) return state
-    try { localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(ids)) } catch { /* a blocked store only loses the preference */ }
+    if (persist) {
+      try { localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(ids)) } catch { /* a blocked store only loses the preference */ }
+    }
     return { ids }
   })
 }))

@@ -106,6 +106,10 @@ input[type='checkbox'] { accent-color: var(--ac); }
     color: var(--tx); font-weight: 500; background: var(--sf2);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, var(--ln)), var(--sh1);
   }
+  .canvas-tab-bot-active { will-change: opacity; animation: hw-bot-pulse 1.8s ease-in-out infinite; }
+  .canvas-agent-shield { cursor: not-allowed; box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--g-new) 60%, transparent); }
+  @keyframes hw-bot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .canvas-tab-bot-active { animation: none; } }
   html:not([data-mode='light']) .tab-icon-dark-invert { filter: invert(1) brightness(1.35) contrast(1.25); }
   html[data-mode='light'] .tab-icon-light-invert { filter: invert(1) contrast(1.2); }
   /* The graph tab starts the strip: no edge on its left, in either state. */
@@ -168,12 +172,20 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .voice-split[data-voice-state='working']::after { --ring: var(--ps); animation-duration: 2.2s; }
   .voice-split[data-voice-state='error']::after { --ring: var(--rk); animation-duration: 2.6s; }
   @media (prefers-reduced-motion: reduce) { .voice-split[data-voice-state]::after { animation: none; } }
-  /* What floats is glass (tokens.css): a modal over its scrim, and the nearly solid pane of a menu or popover. The hairline
-     edge and the top highlight give the pane its thickness; the blur keeps what is behind from competing with the text. */
-  .glass { background: radial-gradient(120% 100% at 0% 0%, var(--glass-sheen), transparent 58%), radial-gradient(90% 90% at 100% 100%, var(--glass-glow), transparent 62%), var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(var(--glass-dim)); backdrop-filter: blur(18px) saturate(1.8) brightness(var(--glass-dim)); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi), var(--sh3); }
-  .glass-menu, .menu-panel, .tip-body { background: radial-gradient(140% 120% at 0% 0%, var(--glass-sheen-menu), transparent 60%), var(--glass-menu); -webkit-backdrop-filter: blur(18px) saturate(1.4) brightness(var(--glass-menu-dim)); backdrop-filter: blur(18px) saturate(1.4) brightness(var(--glass-menu-dim)); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi), var(--sh2); }
-  .scrim { background: var(--ov); }
-  /* The window's one tooltip (ui/Tooltips.tsx): glass like a menu, above every other float, never in the pointer's way.
+  /* Elevated Solid Surface Language (rev 109): every floating window, modal, popover, and dropdown menu uses a crisp,
+     solid elevated surface with zero radial gradients or bleed-through, distinct chrome/body/well hierarchy, and clean edge contrast. */
+  .glass { background: var(--float-bg); box-shadow: inset 0 0 0 1px var(--float-border), inset 0 1px 0 var(--float-hi), var(--float-shadow); }
+  .glass-menu, .menu-panel, .tip-body { background: var(--menu-bg); box-shadow: inset 0 0 0 1px var(--float-border), inset 0 1px 0 var(--float-hi), var(--menu-shadow); }
+  /* Right-click menus over webviews and canvas selections stay nearly solid (98%) with the same crisp perimeter. */
+  .context-menu-panel { background: color-mix(in oklab, var(--glass-menu-base) 98%, transparent); box-shadow: inset 0 0 0 1px var(--float-border), inset 0 1px 0 var(--float-hi), var(--menu-shadow); }
+  .scrim { background: var(--scrim-bg); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+  .float-card { background: var(--float-card); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .float-card-ac { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ac), inset 0 0 0 1px var(--ln-soft); }
+  .float-card-ps { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ps), inset 0 0 0 1px var(--ln-soft); }
+  .float-card-ng { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ng), inset 0 0 0 1px var(--ln-soft); }
+  .float-card-rk { background: var(--float-card); box-shadow: inset 2px 0 0 var(--rk), inset 0 0 0 1px var(--ln-soft); }
+  .float-well { background: var(--float-well); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  /* The window's one tooltip (ui/Tooltips.tsx): crisp elevated surface above every other float, never in the pointer's way.
      One row for a short text, an even break for a longer one, the keys as caps after the words. */
   .tip-pop { position: fixed; z-index: 130; pointer-events: none; width: max-content; max-width: min(384px, calc(100vw - 16px)); padding: 6px 9px; border-radius: var(--r-control); font-size: 12px; line-height: 17px; color: var(--tx); opacity: 0; transition: opacity 120ms ease-out; }
   .tip-pop[data-shown='true'] { opacity: 1; }
@@ -189,42 +201,130 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .plate { background: var(--plate); }
   .menu-panel { border-radius: var(--r-card); padding: 6px; }
   .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border-radius: var(--r-control); color: var(--tx2); font-size: 13px; line-height: 18px; text-align: left; transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
-  .menu-item:hover, .menu-item[data-active='true'] { background: var(--plate2); color: var(--tx); }
-  /* Reached with the keyboard, an item is filled like a hovered one and also ringed: the fill alone is the same as a hover and about 1.2:1 against the pane. */
-  .menu-item:focus-visible { background: var(--plate2); color: var(--tx); outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
-  .menu-item[aria-current='true'] { color: var(--tx); }
+  .menu-item:hover, .menu-item[data-active='true'] { background: var(--sf3); color: var(--tx); }
+  /* Reached with the keyboard, an item is filled like a hovered one and also ringed for clear non-colour focus feedback. */
+  .menu-item:focus-visible { background: var(--sf3); color: var(--tx); outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
+  .menu-item[aria-current='true'] { background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); color: var(--tx); font-weight: 500; box-shadow: inset 2px 0 0 var(--ac); }
+  .menu-item[aria-current='true']:focus-visible { box-shadow: inset 2px 0 0 var(--ac), inset 0 0 0 1px var(--lnh); }
   .menu-item:disabled { color: var(--n1); background: transparent; }
 
-  /* Universal movable modal / dialog design language (rev 78). */
-  .modal-card { border-radius: var(--r-card); overflow: hidden; box-shadow: inset 0 0 0 1px var(--ln), inset 0 1px 0 var(--glass-hi), var(--shwin); }
-  .modal-card[data-modal-tone='danger'] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 38%, var(--ln)), inset 0 1px 0 var(--glass-hi), var(--shwin); }
-  .modal-head { display: flex; align-items: center; gap: 10px; padding: 13px 16px 12px 18px; border-bottom: 1px solid var(--ln-soft); user-select: none; }
+  /* Universal movable modal / floating-window chrome (rev 78, elevated solid pass rev 109).
+     Real 1px border (not inset shadow) ensures opaque header/tab/footer children never paint over the perimeter,
+     and border-radius uses --r-card so floating windows match every other popup in Workstation. */
+  .modal-card { border-radius: var(--r-card); overflow: hidden; background: var(--float-bg); border: 1px solid var(--float-border); box-shadow: inset 0 1px 0 var(--float-hi), var(--float-shadow); }
+  .modal-card[data-modal-tone='accent'] { border-color: color-mix(in oklab, var(--ac) 65%, var(--float-border)); }
+  .modal-card[data-modal-tone='danger'] { border-color: color-mix(in oklab, var(--rk) 58%, var(--float-border)); }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 16px; background: var(--float-chrome); border-bottom: 1px solid var(--ln); user-select: none; }
   .modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: var(--r-control); background: var(--acs); color: var(--ac); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 34%, transparent); }
   .modal-icon-danger { background: var(--rks); color: var(--rk); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 40%, transparent); }
-  .modal-grip { color: var(--tx3); opacity: 0.55; transition: opacity var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
-  .modal-head:hover .modal-grip { opacity: 1; color: var(--tx2); }
+  .modal-grip { color: var(--tx3); opacity: 0.65; transition: opacity var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .modal-head:hover .modal-grip { opacity: 1; color: var(--tx); }
   .modal-body { padding: 16px 18px; font-size: 13.5px; line-height: 20px; color: var(--tx2); }
-  .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px 14px; border-top: 1px solid var(--ln-soft); background: color-mix(in oklab, var(--sb) 45%, transparent); }
+  .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px 14px; border-top: 1px solid var(--ln); background: var(--float-chrome); }
   .modal-foot .btn { height: 32px; padding: 0 14px; font-size: 13px; }
 
-  /* Futuristic terminal telemetry loader (rev 78): equalizer bars + scanning sweep rail + blinking cursor. */
-  @keyframes hw-term-bar { 0%, 100% { transform: scaleY(0.28); opacity: 0.45; } 50% { transform: scaleY(1); opacity: 1; } }
-  @keyframes hw-term-scan { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-  .term-eq { --term-ink: var(--ac); display: inline-flex; align-items: center; gap: 2px; height: 12px; flex-shrink: 0; }
-  .term-eq[data-tone='danger'] { --term-ink: var(--rk); }
-  .term-eq[data-tone='info'] { --term-ink: var(--g-new); }
-  .term-eq span { width: 2px; height: 100%; border-radius: 1px; background: var(--term-ink); transform-origin: center; animation: hw-term-bar 0.85s ease-in-out infinite; }
-  .term-eq span:nth-child(2) { animation-delay: 0.14s; }
-  .term-eq span:nth-child(3) { animation-delay: 0.28s; }
-  .term-eq span:nth-child(4) { animation-delay: 0.42s; }
-  .term-loader { --term-ink: var(--ac); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-control); background: var(--sunk); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--term-ink) 32%, var(--ln-soft)); }
-  .term-loader[data-tone='danger'] { --term-ink: var(--rk); }
-  .term-loader[data-tone='info'] { --term-ink: var(--g-new); }
-  .term-prompt { color: var(--term-ink); }
-  .term-cursor { display: inline-block; width: 6px; height: 11px; margin-left: 4px; vertical-align: -1px; border-radius: 1px; background: var(--term-ink); animation: hw-caret 0.9s steps(1) infinite; }
-  .term-scan-track { position: relative; height: 2px; width: 100%; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--term-ink) 16%, transparent); }
-  .term-scan-rail { position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: 1px; background: linear-gradient(90deg, transparent 0%, var(--term-ink) 50%, transparent 100%); animation: hw-term-scan 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-  @media (prefers-reduced-motion: reduce) { .term-eq span, .term-cursor, .term-scan-rail { animation: none; } }
+  /* System-wide Workstation orbital loader: live Thinking Orb + rotating conic-gradient perimeter + dot-matrix harmonic constellation rail. */
+  @keyframes hw-strand-a { from { transform: translateX(0); } to { transform: translateX(120px); } }
+  @keyframes hw-strand-b { from { transform: translateX(0); } to { transform: translateX(-120px); } }
+  @keyframes hw-node-breathe {
+    0%, 100% { opacity: 0.38; transform: scale(0.76); }
+    45% { opacity: 1; transform: scale(1.22); }
+  }
+  .hw-orb-spin { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 0; }
+  .hw-loader {
+    --loader-ink: var(--ac);
+    --loader-ink2: var(--md-sub);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--r-card);
+    overflow: hidden;
+    background:
+      radial-gradient(148px 92px at 26px 26px, color-mix(in oklab, var(--loader-ink) 18%, transparent), transparent 72%),
+      radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--ln2) 32%, transparent) 1px, transparent 1.2px) 0 0 / 14px 14px,
+      color-mix(in oklab, var(--sf) 82%, var(--sunk));
+    box-shadow: inset 0 1px 0 var(--glass-hi), var(--sh1);
+  }
+  .hw-loader::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: conic-gradient(
+      from var(--ring-turn),
+      color-mix(in oklab, var(--loader-ink) 28%, var(--ln-soft)) 0 50%,
+      color-mix(in oklab, var(--loader-ink2) 82%, var(--loader-ink)) 68%,
+      var(--loader-ink) 84%,
+      color-mix(in oklab, var(--loader-ink) 78%, var(--tx)) 93%,
+      color-mix(in oklab, var(--loader-ink) 28%, var(--ln-soft))
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: hw-ring 4.4s linear infinite;
+  }
+  .hw-loader[data-tone='danger'] { --loader-ink: var(--rk); --loader-ink2: var(--ng); }
+  .hw-loader[data-tone='info'] { --loader-ink: var(--g-new); --loader-ink2: var(--nu); }
+  .hw-loader-orb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--sunk) 74%, var(--sf));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--loader-ink) 50%, var(--ln-soft)), 0 0 14px color-mix(in oklab, var(--loader-ink) 26%, transparent);
+  }
+  .hw-loader-detail {
+    padding: 2px 7px;
+    border-radius: var(--r-chip);
+    background: color-mix(in oklab, var(--bg) 76%, transparent);
+    box-shadow: inset 0 0 0 1px var(--ln-soft);
+  }
+  .hw-loader-rail {
+    position: relative;
+    height: 12px;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--r-chip);
+    background: color-mix(in oklab, var(--sunk) 62%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ln) 48%, transparent);
+  }
+  .hw-loader-wave { display: block; width: 100%; height: 100%; }
+  .hw-loader-axis { stroke: color-mix(in oklab, var(--ln2) 52%, transparent); stroke-width: 0.8; }
+  .hw-loader-strand path { fill: none; stroke-width: 1.3; stroke-linecap: round; }
+  .hw-loader-strand-a { will-change: transform; animation: hw-strand-a 5.4s linear infinite; }
+  .hw-loader-strand-a path { stroke: color-mix(in oklab, var(--loader-ink) 84%, transparent); }
+  .hw-loader-strand-b { will-change: transform; animation: hw-strand-b 7.8s linear infinite; }
+  .hw-loader-strand-b path { stroke: color-mix(in oklab, var(--loader-ink2) 72%, transparent); }
+  .hw-loader-nodes {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    pointer-events: none;
+  }
+  .hw-loader-nodes span {
+    width: 3.5px;
+    height: 3.5px;
+    border-radius: 9999px;
+    background: var(--loader-ink);
+    box-shadow: 0 0 6px color-mix(in oklab, var(--loader-ink) 68%, transparent);
+    will-change: transform, opacity;
+    animation: hw-node-breathe 2.6s ease-in-out infinite;
+  }
+  .hw-loader-nodes span:nth-child(odd) { background: color-mix(in oklab, var(--loader-ink2) 60%, var(--loader-ink)); }
+  @media (prefers-reduced-motion: reduce) {
+    .hw-loader::before, .hw-loader-strand-a, .hw-loader-strand-b, .hw-loader-nodes span { animation: none; }
+    .hw-loader-nodes span { opacity: 0.65; transform: none; }
+  }
 
   /* Browser zoom magnification HUD pill (rev 78). */
   .zoom-hud { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln), var(--sh2); }
@@ -255,7 +355,7 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .know-grid { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   @container (min-width: 840px) { .know-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); overflow: hidden; } }
   /* E1: looping CSS motion rests while the window is not focused (main.tsx sets data-focus); it runs again the moment focus returns. */
-  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] :is(.term-scan-rail, .term-cursor), :root[data-focus='false'] .term-eq span, :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
+  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] .hw-loader::before, :root[data-focus='false'] :is(.hw-loader-strand-a, .hw-loader-strand-b), :root[data-focus='false'] .hw-loader-nodes span, :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
   /* Session metrics: the right slot holds the 2x2 metrics grid and crossfades cleanly to the circular voice visualizer
      while voice is active, without shifting the center column. Below 547 px it wraps under the band as a full-width strip. */
   .status-block { container-type: inline-size; }
@@ -299,7 +399,7 @@ input[type='checkbox'] { accent-color: var(--ac); }
   /* A window inside the app (a sub-agent's process): moved by its title bar, resized by the corner grip, which is the
      browser's own and is drawn here as two quiet strokes. `overflow: hidden` is what gives an element that grip. */
   .float-window { resize: both; overflow: hidden; }
-  .float-window::-webkit-resizer { background: linear-gradient(135deg, transparent 0 46%, var(--ln2) 46% 54%, transparent 54% 68%, var(--ln2) 68% 76%, transparent 76%); background-size: 12px 12px; background-position: right 3px bottom 3px; background-repeat: no-repeat; }
+  .float-window::-webkit-resizer { background: linear-gradient(135deg, transparent 0 46%, var(--ln2) 46% 54%, transparent 54% 68%, var(--ln2) 68% 76%, transparent 76%); background-size: 10px 10px; background-position: right 4px bottom 4px; background-repeat: no-repeat; }
   /* What waits for the user (an approval, a question) wears the alert colour of the orb as a ring that turns. The ring is a
      pseudo-element of a wrapper, not of the card: the card scrolls, and a ring inside it would scroll away. */
   .alert-ring { position: relative; border-radius: var(--r-card); box-shadow: 0 0 26px color-mix(in oklab, var(--rk) 38%, transparent); }

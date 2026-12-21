@@ -1,12 +1,13 @@
 import { app, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
-import { exec, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { exec, execFile, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { promisify } from 'node:util'
-import { UPDATE_CHANNELS, type HermesUpdateInfo, type OpId, type UpdateChannel, type UpdateTarget } from '../shared/types'
+import upstream from '../../vendor/hermes-shared/UPSTREAM.json'
+import { UPDATE_CHANNELS, type HermesUpdateInfo, type OpId, type PostUpdateNotice, type UpdateChannel, type UpdateTarget } from '../shared/types'
 import { attach, cleanEnv, endpoint, hermesCheckout, hermesHome } from './attach'
-import { hermesFetchJson } from './hermesHttp'
+import * as hermesHttp from './hermesHttp'
 import { opsPulse } from './opsPulse'
 import { profileName } from './streamdeck'
 import { checkWorkstationUpdate } from './workstationUpdate'
@@ -23,7 +24,160 @@ import { checkWorkstationUpdate } from './workstationUpdate'
 export const OP_IDS: readonly OpId[] = ['doctor', 'audit', 'backup', 'update-check', 'update-plan', 'restart']
 
 const run = promisify(exec)
+const runFile = promisify(execFile)
+const hermesFetchJson = hermesHttp.hermesFetchJson
 const home = () => endpoint.home || hermesHome()
+const userDataDir = () => (typeof app.getPath === 'function' ? app.getPath('userData') : '')
+const postUpdateMarkerPath = () => {
+  const dir = userDataDir()
+  return dir ? join(dir, 'post-update-doctor.json') : ''
+}
+const POST_UPDATE_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+const WINDOWS_HANDOFF_LAUNCHER = Buffer.from(
+  `
+$handoff = ConvertFrom-Json -InputObject $env:HERMES_UPDATE_HANDOFF -ErrorAction Stop
+Remove-Item Env:HERMES_UPDATE_HANDOFF
+Set-Location -LiteralPath $handoff.cwd -ErrorAction Stop
+[Environment]::CurrentDirectory = $handoff.cwd
+$scriptArgs = @{}
+foreach ($entry in $handoff.parameters.PSObject.Properties) { $scriptArgs[$entry.Name] = $entry.Value }
+& $handoff.script @scriptArgs
+exit $LASTEXITCODE
+`,
+  'utf16le'
+).toString('base64')
+
+export interface PostUpdateMarker {
+  triggeredAt: number
+  fromSha: string | null
+  clientSha: string | null
+  target: string
+  rollback: boolean
+  runDoctor: boolean
+}
+
+export interface HandoffResultFile {
+  ok?: boolean
+  exit_code?: number
+  manual?: boolean
+  message?: string
+  warnings?: string[]
+  finished_at?: number
+}
+
+/** Parses `windows.ps1 -MarkerOp reclaim` single-line output. */
+export function parseMarkerVerdict(stdout: string): { status: 'absent' | 'reclaimed' | 'live' | 'busy' | 'unknown'; pid?: number } {
+  const line = stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
+  if (line === 'absent') return { status: 'absent' }
+  if (line === 'reclaimed') return { status: 'reclaimed' }
+  if (line === 'busy') return { status: 'busy' }
+  const live = /^live\s+(\d+)$/.exec(line)
+  if (live) return { status: 'live', pid: Number(live[1]) }
+  return { status: 'unknown' }
+}
+
+/** Resolves what Workstation should surface (and whether to trigger `/hermes-workstation-doctor`) on boot/reconnect. */
+export function resolvePostUpdateState(input: {
+  marker: PostUpdateMarker | null
+  result: HandoffResultFile | null
+  gatewaySha: string | null
+  clientSha: string | null
+  now?: number
+}): PostUpdateNotice | null {
+  const now = input.now ?? Date.now()
+  const { marker, result, gatewaySha, clientSha } = input
+  if (marker && Number.isFinite(marker.triggeredAt) && now - marker.triggeredAt <= POST_UPDATE_MAX_AGE_MS) {
+    const warnings = Array.isArray(result?.warnings) ? result.warnings.map(String).filter(Boolean) : []
+    if (result && result.ok === false) {
+      return {
+        kind: 'failed',
+        message: typeof result.message === 'string' && result.message.trim() ? result.message.trim() : 'Hermes update failed. Open logs/desktop-update-handoff.log for details.',
+        warnings,
+        fromSha: marker.fromSha,
+        toSha: gatewaySha,
+        clientSha,
+        target: marker.target,
+        runDoctor: false
+      }
+    }
+    const moved = Boolean(gatewaySha && marker.fromSha && gatewaySha !== marker.fromSha)
+    const drifted = Boolean(gatewaySha && clientSha && gatewaySha !== clientSha)
+    if (result?.manual) {
+      return {
+        kind: 'manual',
+        message: typeof result.message === 'string' && result.message.trim() ? result.message.trim() : 'Hermes updated with follow-up items to review.',
+        warnings,
+        fromSha: marker.fromSha,
+        toSha: gatewaySha,
+        clientSha,
+        target: marker.target,
+        runDoctor: marker.runDoctor !== false && (moved || drifted || result.ok === true)
+      }
+    }
+    if (result?.ok === true || moved || drifted) {
+      return {
+        kind: 'updated',
+        message: typeof result?.message === 'string' && result.message.trim() ? result.message.trim() : undefined,
+        warnings,
+        fromSha: marker.fromSha,
+        toSha: gatewaySha,
+        clientSha,
+        target: marker.target,
+        runDoctor: marker.runDoctor !== false
+      }
+    }
+    return null
+  }
+  if (gatewaySha && clientSha && gatewaySha !== clientSha) {
+    return {
+      kind: 'drift',
+      fromSha: clientSha,
+      toSha: gatewaySha,
+      clientSha,
+      runDoctor: false
+    }
+  }
+  return null
+}
+
+/** Builds native Desktop's safe System32 hidden-console wrapper for `windows.ps1` (no cmd.exe quoting hazards, no console flash, catches early exit codes before Workstation quits). */
+export function wrapUpdateHandoff(hermesHome: string, target: string | null, reopen: string | null, env: NodeJS.ProcessEnv): {
+  command: string
+  args: string[]
+  cwd: string
+  env: NodeJS.ProcessEnv
+  scriptPath: string
+} {
+  const root = join(hermesHome, 'hermes-agent')
+  const scriptPath = join(root, 'scripts', 'desktop-update', 'windows.ps1')
+  const parameters: Record<string, string> = { InstallRoot: root }
+  if (target) {
+    const [flag, val] = targetArgs(target, true)
+    parameters[flag.replace(/^-/, '')] = val
+  }
+  if (reopen && /\.exe$/i.test(reopen) && !/["&|<>^%\r\n]/.test(reopen)) {
+    parameters.RelaunchExe = reopen
+  }
+  const system32 = win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32')
+  const childEnv: NodeJS.ProcessEnv = { ...env }
+  for (const key of Object.keys(childEnv)) {
+    if (key.toUpperCase() === 'HERMES_UPDATE_HANDOFF') delete childEnv[key]
+  }
+  childEnv.HERMES_UPDATE_HANDOFF = JSON.stringify({ script: scriptPath, parameters, cwd: hermesHome })
+  return {
+    command: win32.join(system32, 'cmd.exe'),
+    cwd: system32,
+    env: childEnv,
+    scriptPath,
+    args: [
+      '/d', '/s', '/c',
+      String.raw`.\WindowsPowerShell\v1.0\powershell.exe`,
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-EncodedCommand', WINDOWS_HANDOFF_LAUNCHER
+    ]
+  }
+}
 
 /** The arguments of an operation. A backup goes where native Desktop puts it, `<home>\backups`, under a dated name; Hermes
  *  itself then keeps the newest three there. A restart interrupts live work (the window asks first) and starts the
@@ -351,6 +505,38 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     return true
   })
 
+  // Consume-once post-update check: surfaces failure/manual results from Workstation-started updates (never stealing
+  // native Desktop's result file when no Workstation marker exists) and reports upstream gateway drift for `/hermes-workstation-doctor`.
+  ipcMain.handle('ops:post-update', event => {
+    fromWindow(event)
+    let marker: PostUpdateMarker | null = null
+    const mPath = postUpdateMarkerPath()
+    if (mPath && existsSync(mPath)) {
+      try { marker = JSON.parse(readFileSync(mPath, 'utf8')) as PostUpdateMarker } catch { marker = null }
+      try { unlinkSync(mPath) } catch { /* ignore */ }
+    }
+    let result: HandoffResultFile | null = null
+    if (marker) {
+      const rPath = join(home(), '.hermes-update-result.json')
+      if (existsSync(rPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(rPath, 'utf8')) as HandoffResultFile
+          const finishedMs = typeof parsed?.finished_at === 'number' ? parsed.finished_at * 1000 : NaN
+          if (!Number.isFinite(finishedMs) || finishedMs >= marker.triggeredAt - 10_000) {
+            result = parsed
+            try { unlinkSync(rPath) } catch { /* ignore */ }
+          }
+        } catch { /* keep unparseable result untouched for inspection */ }
+      }
+    }
+    return resolvePostUpdateState({
+      marker,
+      result,
+      gatewaySha: endpoint.codeSha,
+      clientSha: typeof upstream?.sha === 'string' ? upstream.sha : null
+    })
+  })
+
   // Updating is Hermes's own Windows hand-off, the one native Desktop's Update button starts: it updates the checkout,
   // rebuilds native Desktop and restarts the gateway, showing its own progress window. Native Desktop must not be running
   // (the rebuild replaces its files), so it is closed first when the user agreed to that in the dialog. Then this app closes too.
@@ -362,7 +548,7 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   })
   const startUpdate = async (options: unknown) => {
     if (saving || current?.running) throw new Error('another operation is still running')
-    const { closeDesktop, target, rollback } = (options ?? {}) as { closeDesktop?: boolean; target?: unknown; rollback?: boolean }
+    const { closeDesktop, target, rollback, runDoctor } = (options ?? {}) as { closeDesktop?: boolean; target?: unknown; rollback?: boolean; runDoctor?: boolean }
     const selected = targetOf(target)
     const last = snapshot()
     if (last?.id === 'update-check' && last.target === selected) {
@@ -373,26 +559,56 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     }
     // Only the packaged app can be opened again by its path; the development copy is electron.exe with arguments.
     const reopen = app.isPackaged ? process.execPath : null
-    const args = updateHandoffArgs(home(), selected, reopen)
-    if (!existsSync(args[args.indexOf('-File') + 1])) throw new Error('Hermes does not ship its Windows update script in this install; update from native Desktop')
+    const env = cleanEnv(process.env)
+    const wrapped = wrapUpdateHandoff(home(), selected, reopen, env)
+    if (!existsSync(wrapped.scriptPath)) throw new Error('Hermes does not ship its Windows update script in this install; update from native Desktop')
+    // Pre-flight marker check: refuse cleanly before closing Desktop or quitting Workstation when another update owns the marker.
+    const psExe = win32.join(wrapped.cwd, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const preflight = await runFile(psExe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapped.scriptPath, '-MarkerOp', 'reclaim', '-InstallRoot', join(home(), 'hermes-agent')], {
+      windowsHide: true, timeout: 10_000, env
+    }).catch(() => null)
+    if (preflight?.stdout) {
+      const verdict = parseMarkerVerdict(preflight.stdout)
+      if (verdict.status === 'live') throw new Error(`Another Hermes update is already running (pid ${verdict.pid}). Wait for it to finish before starting another.`)
+      if (verdict.status === 'busy') throw new Error('Another Hermes update is acquiring the update lock right now. Wait a moment and try again.')
+    }
     if (await desktopRunning()) {
       if (closeDesktop !== true) throw new Error('Hermes Desktop is open. It has to be closed for the update.')
       await run('taskkill /IM Hermes.exe /T /F', { windowsHide: true, timeout: 20_000 }).catch(() => {}) // it closes to the tray, so a polite close would only hide it
       for (let waited = 0; waited < 10_000 && (await desktopRunning()); waited += 500) await new Promise(resolve => setTimeout(resolve, 500))
       if (await desktopRunning()) throw new Error('Hermes Desktop did not close; nothing was changed')
     }
+    // Release Workstation's own Python ticket sidecar before handing off to the updater.
+    if (typeof hermesHttp.stopTickets === 'function') hermesHttp.stopTickets()
     await new Promise<void>((resolve, reject) => {
-      const child = spawn('cmd.exe', args, { detached: true, windowsHide: true, stdio: 'ignore', cwd: home(), env: cleanEnv(process.env) })
+      const child = spawn(wrapped.command, wrapped.args, { detached: false, windowsHide: true, stdio: 'ignore', cwd: wrapped.cwd, env: wrapped.env })
       let settled = false
       child.once('error', err => { if (!settled) { settled = true; reject(err) } })
       child.once('exit', code => {
-        if (!settled && code && code !== 0) { settled = true; reject(new Error(`Windows updater exited immediately with code ${code}`)) }
+        if (!settled) {
+          settled = true
+          reject(new Error(code === 2
+            ? 'Another Hermes update is already running. Nothing was changed.'
+            : `Windows updater exited before starting (code ${code ?? 'unknown'})`))
+        }
       })
       child.once('spawn', () => {
         child.unref()
-        setTimeout(() => { if (!settled) { settled = true; resolve() } }, 500)
+        setTimeout(() => { if (!settled) { settled = true; resolve() } }, 1500)
       })
     })
+    const mPath = postUpdateMarkerPath()
+    if (mPath) {
+      const marker: PostUpdateMarker = {
+        triggeredAt: Date.now(),
+        fromSha: endpoint.codeSha,
+        clientSha: typeof upstream?.sha === 'string' ? upstream.sha : null,
+        target: selected,
+        rollback: Boolean(rollback),
+        runDoctor: runDoctor !== false
+      }
+      try { writeFileSync(mPath, JSON.stringify(marker), 'utf8') } catch { /* non-fatal */ }
+    }
     // As native Desktop does, this window closes for the update: the gateway it talks to is about to be replaced, and a
     // window left open would sit on a dead connection and an old client. The updater runs on without it (it is not tied to
     // this process), shows its own progress, and starts this app again at the end. Three seconds, so the note can be read.

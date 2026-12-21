@@ -14,6 +14,7 @@ import {
 import { parseGatewayError } from '../chat/useChat'
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { ipcMessage } from '../ui/ipcMessage'
+import { TerminalLoader } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import { useSlashCatalog } from '../chat/slashCatalog'
 import { openFile, openPlugin, openWeb } from '../viewport/useTabs'
@@ -1404,7 +1405,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                   </Shelf>
 
                   {pluginCatalogLoading ? (
-                    <p className="flex items-center justify-center gap-2 py-6 text-sm text-tx3"><RotateCw size={13} strokeWidth={1.5} className="animate-spin" />Loading the Hermes plugin catalog...</p>
+                    <div className="mx-auto max-w-md py-4"><TerminalLoader label="Loading the Hermes plugin catalog" detail="Hub" /></div>
                   ) : null}
 
                   {(['official', 'verified'] as const).map(t => {

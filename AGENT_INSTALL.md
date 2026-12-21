@@ -14,7 +14,7 @@ The user already has a working Hermes. Their skills, plugins, memory, sessions, 
 | App data: window state, bookmarks, encrypted logins, browser partitions | `%APPDATA%\hermes-workstation-os`, or the folder named in `HERMES_WORKSTATION_DATA_DIR` | created on first launch | delete that folder after the user has exported what they want |
 | `canvas` command | `%USERPROFILE%\.local\bin\canvas` and `canvas.cmd`, plus that folder on the user PATH if absent | `-InstallCli` | delete the two files. Remove the PATH entry only if this install added it |
 | Start Menu shortcut | `Hermes Workstation OS.lnk` | `-CreateShortcut` | delete the shortcut |
-| Three Workstation skills | `<HERMES_HOME>\skills\workstation\` | `-InstallSkills` | delete those three folders |
+| Four Workstation skills | `<HERMES_HOME>\skills\workstation\` | `-InstallSkills` | delete those four folders |
 | Up to five pinned plugins | Hermes's own plugin store, through `hermes plugins install` | `-InstallPlugins` installs each one **disabled**. The user enables it | `hermes plugins disable` or `remove`, per plugin |
 | Optional harness skills | `<HERMES_HOME>\skills\harness\` | **off**. `-InstallHarnessSkills` only on request | delete the folders this install created |
 | Optional companion plugin | `<HERMES_HOME>\plugins\workstation-companion` | **off and disabled**. `-InstallCompanion` only on request | disable, restart at a safe time, delete the folder |
@@ -27,17 +27,56 @@ The user already has a working Hermes. Their skills, plugins, memory, sessions, 
 
 ## Updating an Existing Install
 
-When the user asks to update an existing Hermes-Workstation installation (including via the built-in **Update Hermes-Workstation** button in **Settings -> About**, the **Backend** popover, **Maintenance**, or the `Ctrl+K` Command Palette), follow this safe upgrade flow instead of overwriting their checkout blindly:
+When the user asks to update an existing Hermes-Workstation installation (including via the built-in **Update Hermes-Workstation** button in **Settings -> About**, the **Backend** popover, **Maintenance**, or the `Ctrl+K` Command Palette), execute these exact steps in order. Do **not** skip verification gates, improvise destructive Git commands, or delete user profile folders.
 
-1. **Locate the existing checkout and inspect local state.** Find the local `hermes-workstation-os` clone behind their shortcut (`Hermes Workstation OS.lnk`) and inspect `git status --short`, `git diff`, and `git remote get-url origin`. Save open work first. Never delete `%APPDATA%\hermes-workstation-os` (browser sessions, saved logins, bookmarks, loadouts) and never touch native Hermes Desktop or the user's Hermes `config.yaml` / `.env` / sessions / memory.
-2. **Preserve local customizations and handle squashed upstream history safely.** Because public releases on `CoeusInstitute/hermes-workstation-os` may squash commit history into a single clean release commit, a plain `git pull` can fail with `unrelated histories` or non-fast-forward conflicts:
-   - First record any uncommitted edits or custom commits in a patch file outside Git (for example under `%LOCALAPPDATA%\hermes-workstation-os-install\backup-<timestamp>\`).
-   - Run `git fetch origin main` and inspect the incoming diff (`git diff HEAD..origin/main --stat` and review code changes for security before applying).
-   - If the clone has no local edits, align cleanly to `origin/main` in a separate staging clone or verified branch swap (never `git reset --hard` over unbacked local changes). If the user has intentional local edits (such as custom browser profile labels), re-apply their saved patch cleanly after inspecting conflicts.
-3. **Refresh dependencies and verify.** Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -InstallDeps` (if `package-lock.json` changed), check whether `vendor/` needs a sync against the user's local `hermes-agent` checkout (section 3), and run `npm run verify` until all 5 gates pass (`tsc`, Vitest, design check, ESLint, production build).
-4. **Rebuild and atomically swap the packaged app.** Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -Build` (`scripts/release.ps1 -Verify`) and require a `RELEASED` line. Keep `release/win-unpacked.prev` until the user confirms the updated build starts cleanly.
-5. **Refresh CLI shim and bundled Workstation skills without clobbering user edits.** Compare the installed `<HERMES_HOME>\skills\workstation\*` files against the updated `skills\*` folder (`node scripts/integrations.mjs "<HERMES_HOME>"`): update unmodified bundled skill files, preserve any user-edited skill files by merging only new rules/sections with consent, re-run `python -B skills/workstation-canvas/scripts/check-knowledge.py --self-test`, and confirm the packaged `canvas` CLI hash matches `cli/canvas.mjs`.
-6. **Verify live and report.** Run `node scripts/doctor.mjs --repo "$PWD" --json`, confirm the new version opens cleanly with `Backend ready` and intact profile data, and summarize what changed, what was verified, and where the rollback copy lives.
+1. **Locate the existing checkout and inspect local state.** Find the local `hermes-workstation-os` clone behind their Start Menu or Desktop shortcut (`Hermes Workstation OS.lnk` -> target folder is `<clone>\release\win-unpacked\Hermes Workstation.exe`), then run:
+   ```powershell
+   git remote get-url origin
+   git rev-parse HEAD
+   git status --short
+   git diff --stat
+   ```
+   Confirm `origin` points to `CoeusInstitute/hermes-workstation-os`. Save any open work first. **Never** delete `%APPDATA%\hermes-workstation-os` (bookmarks, saved logins, browser cookies, loadouts) and **never** touch native Hermes Desktop or the user's Hermes `config.yaml`, `.env`, sessions, or memory.
+2. **Back up local edits outside Git, then fetch and review upstream safely.** Because public releases on `CoeusInstitute/hermes-workstation-os` may squash commit history into clean release commits, a plain `git pull` can fail with `unrelated histories` or non-fast-forward conflicts:
+   - First save any uncommitted changes or local commits to a backup folder **outside** the Git clone:
+     ```powershell
+     $bak = Join-Path $env:LOCALAPPDATA ("hermes-workstation-os-install\backup-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+     New-Item -ItemType Directory -Force $bak | Out-Null
+     git diff > "$bak\local-uncommitted.patch"
+     git rev-parse HEAD > "$bak\previous-head.txt"
+     ```
+   - Fetch `origin/main` and inspect the incoming diff for security risks before applying:
+     ```powershell
+     git fetch origin main
+     git diff HEAD..origin/main --stat
+     ```
+   - If the checkout has no local edits, align cleanly onto `origin/main` on a fresh branch swap or clean staging clone (**never** run `git reset --hard` over unbacked edits or `git clean -fdx`). If the user has intentional local customizations (such as custom browser profile labels or starter loadouts), re-apply their saved patch cleanly after reviewing conflicts.
+3. **Refresh locked dependencies and check `vendor/` sync.**
+   - If `package-lock.json` changed, run:
+     ```powershell
+     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -InstallDeps
+     ```
+   - Confirm Electron's binary actually landed (`Test-Path node_modules\electron\dist\electron.exe`); if blocked by npm install-script policy, run `node node_modules/electron/install.js`.
+   - Compare `vendor/hermes-shared/UPSTREAM.json` with the user's local Hermes checkout (section 3). Keep the shipped snapshot unless the local Hermes checkout is newer and clean.
+4. **Run all 5 verification gates before building.**
+   ```powershell
+   npm run verify
+   ```
+   Require exit code `0` across all 5 gates (`tsc --noEmit`, Vitest, design check, ESLint `--max-warnings 0`, and production `electron-vite build`). If `npm run verify` fails twice, **STOP** and report the exact failure instead of bypassing checks.
+5. **Rebuild and atomically swap the packaged app.**
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -Build
+   ```
+   Require a `RELEASED` line (not `WAITING`, `FAILED`, or `ROLLED BACK`). Keep `release\win-unpacked.prev` until the user confirms the updated build starts cleanly.
+6. **Refresh the `canvas` CLI shim and all 4 bundled Workstation skills without clobbering user edits.**
+   - Inspect installed skill parity first:
+     ```powershell
+     $homeDir = Split-Path (hermes config path) -Parent
+     node scripts/integrations.mjs "$homeDir"
+     ```
+   - Install any newly added bundled skills (for example `rapid-response`) and update unmodified files under `<HERMES_HOME>\skills\workstation\*` (`workstation-canvas`, `hermes-workstation-doctor`, `hermes-workstation-shell`, `rapid-response`). If a user customized an existing skill file, merge only new rules/sections with consent rather than overwriting it.
+   - Re-run `python -B skills/workstation-canvas/scripts/check-knowledge.py --self-test` and confirm the packaged `canvas` CLI hash matches `cli\canvas.mjs`.
+7. **Verify live and report.** Run `node scripts/doctor.mjs --repo "$PWD" --json`, confirm the new version opens cleanly with `Backend ready` and intact browser/profile data, and summarize: (a) old vs new version, (b) what changed, (c) verification gate totals, (d) any skills added/merged, and (e) the exact rollback backup path (`$bak` and `release\win-unpacked.prev`).
 
 ## 0. Establish scope and a recovery point
 
@@ -160,7 +199,7 @@ If `python` is not on PATH, invoke a confirmed Python 3 executable by absolute p
 
 1. Require typecheck, Vitest, design lint, ESLint and Electron build to pass. Inspect warnings and skips. `-Build` calls `scripts/release.ps1 -Verify`; require `RELEASED`, not `WAITING`, `FAILED` or `ROLLED BACK`. It may close and reopen **this checkout's** packaged app. When initially closed it can close again after startup verification. A startup check is not a connected session.
 2. Inspect `release/win-unpacked/Hermes Workstation.exe`, `resources/app.asar`, `resources/app.asar.unpacked/node_modules/node-pty` and `resources/cli/canvas.mjs` under the same release. Compare source and packaged CLI with `Get-FileHash`. Verify the shortcut `Hermes Workstation OS.lnk` targets this executable. Confirm `%USERPROFILE%\.local\bin\canvas` and `canvas.cmd` select that CLI; test from a fresh terminal and the agent's shell, not just the installer.
-3. The `skills/workstation` category in the selected Hermes home must contain all **three complete trees**: `workstation-canvas`, `hermes-workstation-shell`, `hermes-workstation-doctor`. A hub alone is not enough. Setup adds missing files and refuses conflicting files or duplicate skill directories in the profile. Also check externally configured skill roots. If a name already exists, compare the effective skill source and its references. Preserve user additions, get approval to merge conflicting files, and avoid duplicate names. Confirm all three appear in the effective skill catalog in a fresh session.
+3. The `skills/workstation` category in the selected Hermes home must contain all **four complete trees**: `workstation-canvas`, `hermes-workstation-shell`, `hermes-workstation-doctor`, and `rapid-response`. A hub alone is not enough. Setup adds missing files and refuses conflicting files or duplicate skill directories in the profile. Also check externally configured skill roots. If a name already exists, compare the effective skill source and its references. Preserve user additions, get approval to merge conflicting files, and avoid duplicate names. Confirm all four appear in the effective skill catalog in a fresh session.
 4. Plugin pack entries are **references, not installed code**. For each missing entry the installer runs `hermes plugins install <catalog-name> --ref <full-sha> --no-enable`, so a new plugin lands **disabled**. It then reads the CLI status and Hermes's own install record (`plugins\.install-metadata.json`). A receipt file inside a plugin's folder is written by its publisher and proves nothing. Before approving, compare each `hermes plugins info <catalog-name>` source and subdirectory with the pack. Hermes may ask for a key a plugin needs at install, and for Python dependencies when the plugin is enabled. Those answers are the user's: use an interactive terminal and do not answer for them. Setup continues through the remaining entries after a failure and reports partial status with a nonzero exit. Verify the core separately.
 
    **Enabling is a separate step, and it is the user's.** `hermes plugins enable <name>` writes the plugin into `config.yaml` and makes a running gateway reload all of its plugins, which can disturb a turn in progress, yours included. The installer prints the exact command for each waiting plugin (`PLUGIN <name>: installed at its pin, NOT enabled`). Have the user run those commands from a normal terminal when no agent turn is running, or run them yourself as the last action of your turn with their yes. Check the tabs in a new session afterwards. Never force, mass-enable or replace an installed revision. A plugin the user disabled stays disabled until they say otherwise. A different ref may be intentional; keep it and document the exception. An unknown record or status is not proof that a plugin is broken or absent. `hermes plugins pack show` alone is **not** a test of installation.
@@ -286,4 +325,4 @@ The report must also contain: the footprint actually installed (which rows of th
 
 ## 9. Remove it completely
 
-Workstation leaves Hermes as it found it. To uninstall: close the app. Delete the Start Menu shortcut. Delete `canvas` and `canvas.cmd` from `%USERPROFILE%\.local\bin` if they point at this clone, and remove that folder from the user PATH only if the baseline shows this install added it. Delete the three folders `workstation-canvas`, `hermes-workstation-doctor` and `hermes-workstation-shell` under `<HERMES_HOME>\skills\workstation\`, and that category folder only if it is then empty, since the user may keep skills of their own there. Delete the `skills\harness\` folders this install created. Ask first about any the user has edited. Disable and remove the companion plugin if present. For each pinned plugin ask the user whether to keep it, since native Desktop can use it too. Delete the clone and the baseline folder `%LOCALAPPDATA%\hermes-workstation-os-install`. The app's data folder (`%APPDATA%\hermes-workstation-os`, or the folder `HERMES_WORKSTATION_DATA_DIR` named) holds bookmarks, saved logins and browser sessions: tell the user, let them export, and delete it only on their word. A snapshot made with `hermes backup` is theirs to keep. Sessions, memory, config and native Hermes Desktop are untouched throughout.
+Workstation leaves Hermes as it found it. To uninstall: close the app. Delete the Start Menu shortcut. Delete `canvas` and `canvas.cmd` from `%USERPROFILE%\.local\bin` if they point at this clone, and remove that folder from the user PATH only if the baseline shows this install added it. Delete the four folders `workstation-canvas`, `hermes-workstation-doctor`, `hermes-workstation-shell` and `rapid-response` under `<HERMES_HOME>\skills\workstation\`, and that category folder only if it is then empty, since the user may keep skills of their own there. Delete the `skills\harness\` folders this install created. Ask first about any the user has edited. Disable and remove the companion plugin if present. For each pinned plugin ask the user whether to keep it, since native Desktop can use it too. Delete the clone and the baseline folder `%LOCALAPPDATA%\hermes-workstation-os-install`. The app's data folder (`%APPDATA%\hermes-workstation-os`, or the folder `HERMES_WORKSTATION_DATA_DIR` named) holds bookmarks, saved logins and browser sessions: tell the user, let them export, and delete it only on their word. A snapshot made with `hermes backup` is theirs to keep. Sessions, memory, config and native Hermes Desktop are untouched throughout.

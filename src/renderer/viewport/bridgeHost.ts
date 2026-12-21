@@ -41,10 +41,153 @@ type Args = Record<string, unknown>
 /** Who last changed a tab, and when: the tab is theirs for a minute. */
 const pilots = new Map<string, { session: string; at: number }>()
 const PILOT_HOLD_MS = 60_000
-/** True while a Hermes session holds an active pilot claim on this tab (so Tab Sleeping never unloads it mid-command). */
+
+/** Reactive active-use state for any tab currently read or driven by any Hermes session (foreground, background, subagent, or popout).
+ *  `mode: 'drive'` means an agent is actively controlling/mutating the page (shows click-intercepting Take Over shield in BrowserTab);
+ *  `mode: 'read'` lights the robot tab badge and guards against Tab Sleeping without blocking user clicks (also used after `canvas show` for computer-use handoff).
+ *  Kept in memory only; arms one single-shot expiry timer strictly while active entries exist (zero idle polling). */
+export type AgentUseMode = 'read' | 'drive'
+export interface AgentTabUse { session: string; mode: AgentUseMode; inFlight: number; until: number }
+export const TAKEOVER_REFUSAL = 'The user took over this tab. Stop using this tab and wait for their next instruction.'
+const TAKEOVER_HOLD_MS = 10 * 60_000
+const agentUse = new Map<string, AgentTabUse>()
+const takeovers = new Map<string, { session: string; at: number }>()
+const agentUseListeners = new Set<() => void>()
+let agentUseSnap: Readonly<Record<string, AgentTabUse>> = {}
+let agentPruneTimer: ReturnType<typeof setTimeout> | null = null
+
+function syncAgentUseSnapshot(now = Date.now()): void {
+  if (agentPruneTimer) { clearTimeout(agentPruneTimer); agentPruneTimer = null }
+  const next: Record<string, AgentTabUse> = {}
+  let earliest = Infinity
+  for (const [id, entry] of [...agentUse]) {
+    if (entry.inFlight <= 0 && entry.until <= now) {
+      agentUse.delete(id)
+      continue
+    }
+    next[id] = { ...entry }
+    if (entry.inFlight <= 0 && entry.until < earliest) earliest = entry.until
+  }
+  agentUseSnap = next
+  if (earliest < Infinity) {
+    agentPruneTimer = setTimeout(() => syncAgentUseSnapshot(), Math.max(25, earliest - now + 10))
+  }
+  for (const fn of agentUseListeners) fn()
+}
+
+function beginAgentUse(id: string, session: string, mode: AgentUseMode): void {
+  const now = Date.now()
+  const prev = agentUse.get(id)
+  const keepDrive = prev && prev.session === session && prev.mode === 'drive' && (prev.inFlight > 0 || prev.until > now)
+  agentUse.set(id, { session, mode: mode === 'drive' || keepDrive ? 'drive' : 'read', inFlight: (prev?.inFlight ?? 0) + 1, until: now + PILOT_HOLD_MS })
+  syncAgentUseSnapshot(now)
+}
+
+function endAgentUse(id: string, session: string): void {
+  const now = Date.now()
+  const prev = agentUse.get(id)
+  if (!prev) return
+  agentUse.set(id, { session: prev.session || session, mode: prev.mode, inFlight: Math.max(0, prev.inFlight - 1), until: now + PILOT_HOLD_MS })
+  syncAgentUseSnapshot(now)
+}
+
+function touchAgentUse(id: string, session: string, mode: AgentUseMode = 'read', resetMode = false): void {
+  const now = Date.now()
+  const prev = agentUse.get(id)
+  const keepDrive = !resetMode && prev && prev.session === session && prev.mode === 'drive' && (prev.inFlight > 0 || prev.until > now)
+  agentUse.set(id, { session, mode: mode === 'drive' || keepDrive ? 'drive' : mode, inFlight: prev?.inFlight ?? 0, until: now + PILOT_HOLD_MS })
+  syncAgentUseSnapshot(now)
+}
+
+function clearAgentUse(id: string): void {
+  takeovers.delete(id)
+  if (!agentUse.delete(id)) return
+  syncAgentUseSnapshot()
+}
+
+async function withAgentUse<T>(id: string, session: string, track: boolean, mode: AgentUseMode, fn: () => Promise<T>): Promise<T> {
+  if (!track) return fn()
+  beginAgentUse(id, session, mode)
+  try { return await fn() } finally { endAgentUse(id, session) }
+}
+
+function takeoverRefusal(id: string, key: string, now = Date.now()): string | null {
+  const entry = takeovers.get(id)
+  if (!entry) return null
+  if (now - entry.at >= TAKEOVER_HOLD_MS) { takeovers.delete(id); return null }
+  return entry.session === '*' || entry.session === key ? TAKEOVER_REFUSAL : null
+}
+
+/** Called when the user clicks "Take over" on an agent-controlled tab: drops the shield/badge immediately and refuses that session's remaining bridge calls on this tab until its turn finishes or the user sends a new message. */
+export function takeOverTab(id: string): void {
+  const session = agentUse.get(id)?.session || pilots.get(id)?.session || '*'
+  takeovers.set(id, { session, at: Date.now() })
+  pilots.delete(id)
+  agentUse.delete(id)
+  syncAgentUseSnapshot()
+}
+
+/** Releases active-use robot badges and per-turn takeover locks for a session whose turn just completed. */
+export function releaseSessionAgentUse(sessionId: string): void {
+  if (!sessionId) return
+  for (const [id, entry] of [...takeovers]) {
+    if (entry.session === sessionId) takeovers.delete(id)
+  }
+  let changed = false
+  for (const [id, entry] of [...agentUse]) {
+    if (entry.session === sessionId && entry.inFlight <= 0) {
+      agentUse.delete(id)
+      changed = true
+    }
+  }
+  if (changed) syncAgentUseSnapshot()
+}
+
+/** Clears takeover locks for a session when the user starts a brand-new turn (e.g. after resolving MFA/CAPTCHA themselves). */
+export function clearSessionTakeovers(sessionId: string): void {
+  if (!sessionId) return
+  const isOpen = sessionId === useChat.getState().sessionId
+  for (const [id, entry] of [...takeovers]) {
+    if (entry.session === sessionId || (isOpen && (entry.session === 'foreground' || entry.session === '*'))) {
+      takeovers.delete(id)
+    }
+  }
+}
+
+/** Resets in-memory active agent tab badges, pilot claims, and takeover locks (for clean unit tests). */
+export function resetAgentUse(): void {
+  if (agentPruneTimer) { clearTimeout(agentPruneTimer); agentPruneTimer = null }
+  pilots.clear()
+  agentUse.clear()
+  takeovers.clear()
+  agentUseSnap = {}
+  for (const fn of agentUseListeners) fn()
+}
+
+export const subscribeAgentUse = (listener: () => void): (() => void) => {
+  agentUseListeners.add(listener)
+  return () => { agentUseListeners.delete(listener) }
+}
+export const getAgentUseSnapshot = (): Readonly<Record<string, AgentTabUse>> => agentUseSnap
+
+// Drop active-use badges immediately when a tab is closed from the UI strip.
+useTabs.subscribe(state => {
+  if (agentUse.size === 0) return
+  const live = new Set(state.tabs.map(t => t.id))
+  for (const far of farTabs()) live.add(far.id)
+  let changed = false
+  for (const id of [...agentUse.keys()]) {
+    if (!live.has(id)) { agentUse.delete(id); changed = true }
+  }
+  if (changed) syncAgentUseSnapshot()
+})
+
+/** True while a Hermes session holds an active pilot claim or active read/drive badge on this tab (so Tab Sleeping never unloads it mid-command). */
 export function isTabPiloted(id: string, now = Date.now()): boolean {
   const claim = pilots.get(id)
-  return Boolean(claim && now - claim.at < PILOT_HOLD_MS)
+  if (claim && now - claim.at < PILOT_HOLD_MS) return true
+  const active = agentUse.get(id)
+  return Boolean(active && (active.inFlight > 0 || now < active.until))
 }
 /** The tab each session last opened or worked in: what a command without a tab means for a session in the background. */
 const lastTab = new Map<string, string>()
@@ -160,11 +303,15 @@ const info = (tab: Tab, caller: Caller) => {
 }
 
 /** The tab a command means, and for a change the check that this caller may make it. A change claims the tab for a minute. */
-function target(args: Args, caller: Caller, change: boolean): Tab {
+function target(args: Args, caller: Caller, change: boolean, track = true): Tab {
   const state = useTabs.getState()
   const key = callerKey(caller)
   const tab = ownTab(args.id ?? args.tab, caller.foreground ? state.active : lastTab.get(key))
-  if (change) {
+  if (track) {
+    const took = takeoverRefusal(tab.id, key)
+    if (took) throw new Error(took)
+  }
+  if (change && track) {
     const why = refusal({ kind: tab.kind, owner: state.owner[tab.id] }, caller, pilots.get(tab.id), Date.now())
     if (why) throw new Error(why)
     pilots.set(tab.id, { session: key, at: Date.now() })
@@ -213,89 +360,91 @@ function slice(value: string, args: Args) {
   return { text: value.slice(from, from + max), truncated: value.length > from + max, ...(value.length > from + max ? { next: from + max } : {}), length: value.length }
 }
 
-async function read(args: Args, caller: Caller): Promise<unknown> {
-  const tab = target(args, caller, false)
-  const base = { tab: tab.id, n: numberOf(tab.id), kind: tab.kind }
-  if (tab.kind === 'file') {
-    const viewer = viewerFor(tab.path)
-    const active = () => tab.id === useTabs.getState().active
-    // `shown` is the viewer's own word on what is on screen. A file opened a moment ago is still loading: give it three seconds.
-    for (let waited = 0; waited < 3000 && !shownStatus(tab.id) && active(); waited += 100) await sleep(100)
-    const isDirty = Boolean(useTabs.getState().dirty[tab.id])
-    const checkCred = CREDENTIAL_FILE.test(tab.path.split(/[\\/]/).pop() ?? '') && !useTabs.getState().dirty[tab.id]
-    const view = viewStateFor(tab.id)
-    let body = ''
-    let rawBuffer = viewer === 'text'
-    let extra: Record<string, unknown> = {}
+async function read(args: Args, caller: Caller, track = true): Promise<unknown> {
+  const tab = target(args, caller, false, track)
+  return withAgentUse(tab.id, callerKey(caller), track && tab.kind !== 'graph' && tab.kind !== 'settings', 'read', async () => {
+    const base = { tab: tab.id, n: numberOf(tab.id), kind: tab.kind }
+    if (tab.kind === 'file') {
+      const viewer = viewerFor(tab.path)
+      const active = () => tab.id === useTabs.getState().active
+      // `shown` is the viewer's own word on what is on screen. A file opened a moment ago is still loading: give it three seconds.
+      for (let waited = 0; waited < 3000 && !shownStatus(tab.id) && active(); waited += 100) await sleep(100)
+      const isDirty = Boolean(useTabs.getState().dirty[tab.id])
+      const checkCred = CREDENTIAL_FILE.test(tab.path.split(/[\\/]/).pop() ?? '') && !useTabs.getState().dirty[tab.id]
+      const view = viewStateFor(tab.id)
+      let body = ''
+      let rawBuffer = viewer === 'text'
+      let extra: Record<string, unknown> = {}
 
-    if (viewer === 'text') {
-      // A credentials file inside Hermes's folders opens read-only in the tab and is never dirty; main says it is inside (readOnly, no `why`).
-      if (checkCred) {
-        const inside = hermesOwned.get(tab.id) ?? await window.files.read(tab.path).then(r => Boolean(r.readOnly && !r.why))
+      if (viewer === 'text') {
+        // A credentials file inside Hermes's folders opens read-only in the tab and is never dirty; main says it is inside (readOnly, no `why`).
+        if (checkCred) {
+          const inside = hermesOwned.get(tab.id) ?? await window.files.read(tab.path).then(r => Boolean(r.readOnly && !r.why))
+          if (inside) throw new Error('this file holds credentials and is not shown over the bridge')
+        }
+        body = buffers.get(tab.id)?.() ?? String((await window.files.read(tab.path)).text ?? '')
+      } else if (isPageFile(tab)) {
+        if (checkCred) {
+          const inside = hermesOwned.get(tab.id) ?? await window.files.preview?.(tab.path, 'preview').then(p => Boolean(p.hermesOwned)).catch(() => false)
+          if (inside) throw new Error('this file holds credentials and is not shown over the bridge')
+        }
+        body = String(await (await pageOf(tab)).executeJavaScript(TEXT_SCRIPT).catch(() => ''))
+      } else if ((viewer === 'sheet' || viewer === 'docx') && isDirty && buffers.get(tab.id)) {
+        rawBuffer = true
+        body = buffers.get(tab.id)?.() ?? ''
+      } else if (window.files?.preview) {
+        const mode = viewer === 'slides' || viewer === 'sheet' || viewer === 'docx' || viewer === 'archive' ? 'full' : 'preview'
+        const preview = await window.files.preview(tab.path, mode).catch(() => null)
+        if (checkCred && (hermesOwned.get(tab.id) || preview?.hermesOwned)) {
+          throw new Error('this file holds credentials and is not shown over the bridge')
+        }
+        body = formatFileForAgent(tab.path, viewer, preview, view)
+        if (preview?.kind === 'pptx') {
+          extra = {
+            ...(view?.activeSlide ? { activeSlide: view.activeSlide } : {}),
+            totalSlides: preview.totalSlides ?? preview.slides?.length ?? 0
+          }
+        } else if (preview?.kind === 'xlsx') {
+          extra = {
+            ...(view?.activeSheet ? { activeSheet: view.activeSheet } : preview.sheetName ? { activeSheet: preview.sheetName } : {}),
+            ...(preview.sheetNames?.length ? { sheetNames: preview.sheetNames } : {})
+          }
+        }
+      } else if (checkCred) {
+        const inside = hermesOwned.get(tab.id) ?? await window.files.read(tab.path).then(r => Boolean(r.readOnly && !r.why)).catch(() => false)
         if (inside) throw new Error('this file holds credentials and is not shown over the bridge')
       }
-      body = buffers.get(tab.id)?.() ?? String((await window.files.read(tab.path)).text ?? '')
-    } else if (isPageFile(tab)) {
-      if (checkCred) {
-        const inside = hermesOwned.get(tab.id) ?? await window.files.preview?.(tab.path, 'preview').then(p => Boolean(p.hermesOwned)).catch(() => false)
-        if (inside) throw new Error('this file holds credentials and is not shown over the bridge')
+      return {
+        ...base,
+        path: tab.path,
+        viewer,
+        ...extra,
+        shown: shownStatus(tab.id) ?? (active() ? 'not shown yet' : 'open behind the tab in view; not on screen'),
+        ...(isDirty ? { dirty: true } : {}),
+        ...slice(rawBuffer ? body : squeeze(body), args)
       }
-      body = String(await (await pageOf(tab)).executeJavaScript(TEXT_SCRIPT).catch(() => ''))
-    } else if ((viewer === 'sheet' || viewer === 'docx') && isDirty && buffers.get(tab.id)) {
-      rawBuffer = true
-      body = buffers.get(tab.id)?.() ?? ''
-    } else if (window.files?.preview) {
-      const mode = viewer === 'slides' || viewer === 'sheet' || viewer === 'docx' || viewer === 'archive' ? 'full' : 'preview'
-      const preview = await window.files.preview(tab.path, mode).catch(() => null)
-      if (checkCred && (hermesOwned.get(tab.id) || preview?.hermesOwned)) {
-        throw new Error('this file holds credentials and is not shown over the bridge')
-      }
-      body = formatFileForAgent(tab.path, viewer, preview, view)
-      if (preview?.kind === 'pptx') {
-        extra = {
-          ...(view?.activeSlide ? { activeSlide: view.activeSlide } : {}),
-          totalSlides: preview.totalSlides ?? preview.slides?.length ?? 0
-        }
-      } else if (preview?.kind === 'xlsx') {
-        extra = {
-          ...(view?.activeSheet ? { activeSheet: view.activeSheet } : preview.sheetName ? { activeSheet: preview.sheetName } : {}),
-          ...(preview.sheetNames?.length ? { sheetNames: preview.sheetNames } : {})
-        }
-      }
-    } else if (checkCred) {
-      const inside = hermesOwned.get(tab.id) ?? await window.files.read(tab.path).then(r => Boolean(r.readOnly && !r.why)).catch(() => false)
-      if (inside) throw new Error('this file holds credentials and is not shown over the bridge')
     }
+    if (tab.kind === 'web' || tab.kind === 'mail') {
+      const view = await pageOf(tab)
+      const body = String(await view.executeJavaScript(TEXT_SCRIPT).catch(() => ''))
+      return { ...base, url: view.getURL().split(/[?#]/)[0], title: view.getTitle(), ...slice(squeeze(body), args) }
+    }
+    if (tab.kind === 'terminal') {
+      // The end of the screen and scrollback, not the start: the newest lines are what a reader of a terminal wants.
+      const tail = tailText((await terminalReady(tab.id)).text())
+      return { ...base, text: tail.text, truncated: tail.truncated }
+    }
+    // Deliberately closed to the bridge: no text out of the settings tab, and nothing in it can be driven.
     return {
       ...base,
-      path: tab.path,
-      viewer,
-      ...extra,
-      shown: shownStatus(tab.id) ?? (active() ? 'not shown yet' : 'open behind the tab in view; not on screen'),
-      ...(isDirty ? { dirty: true } : {}),
-      ...slice(rawBuffer ? body : squeeze(body), args)
+      text: tab.kind === 'settings'
+        ? 'The settings tab is not readable or operable over the tab bridge. Settings are changed by the user in the window.'
+        : tab.kind === 'artifacts' || tab.kind === 'project' || tab.kind === 'chat' || tab.kind === 'capabilities' || tab.kind === 'plugin'
+          ? `The ${tabTitle(tab)} tab is open in the canvas.`
+          : 'The graph tab has no text.',
+      truncated: false
     }
-  }
-  if (tab.kind === 'web' || tab.kind === 'mail') {
-    const view = await pageOf(tab)
-    const body = String(await view.executeJavaScript(TEXT_SCRIPT).catch(() => ''))
-    return { ...base, url: view.getURL().split(/[?#]/)[0], title: view.getTitle(), ...slice(squeeze(body), args) }
-  }
-  if (tab.kind === 'terminal') {
-    // The end of the screen and scrollback, not the start: the newest lines are what a reader of a terminal wants.
-    const tail = tailText((await terminalReady(tab.id)).text())
-    return { ...base, text: tail.text, truncated: tail.truncated }
-  }
-  // Deliberately closed to the bridge: no text out of the settings tab, and nothing in it can be driven.
-  return {
-    ...base,
-    text: tab.kind === 'settings'
-      ? 'The settings tab is not readable or operable over the tab bridge. Settings are changed by the user in the window.'
-      : tab.kind === 'artifacts' || tab.kind === 'project' || tab.kind === 'chat' || tab.kind === 'capabilities' || tab.kind === 'plugin'
-        ? `The ${tabTitle(tab)} tab is open in the canvas.`
-        : 'The graph tab has no text.',
-    truncated: false
-  }
+  })
 }
 
 /** A terminal takes what a keyboard gives it: a command line followed by Enter (`run`), or raw keys (`type`). Both go
@@ -319,101 +468,104 @@ async function actInTerminal(id: string, action: string, args: Args): Promise<un
 
 const where = (args: Args) => ({ ...(text(args.ref) ? { ref: text(args.ref) } : {}), ...(text(args.selector) ? { selector: text(args.selector) } : {}), ...(text(args.text) ? { text: text(args.text) } : {}) })
 
-async function act(args: Args, caller: Caller): Promise<unknown> {
+async function act(args: Args, caller: Caller, track = true): Promise<unknown> {
   const action = text(args.action)
   // Looking, snapping and waiting change nothing: they need no claim on the tab.
-  const tab = target(args, caller, !['look', 'snap', 'wait', 'shot'].includes(action))
-  if (tab.kind === 'terminal') return actInTerminal(tab.id, action, args)
-  if (action === 'save') {
-    const canSave = tab.kind === 'file' && (isEditableTextFile(tab.path) || viewerFor(tab.path) === 'sheet' || viewerFor(tab.path) === 'docx')
-    if (!canSave) throw new Error('only an editable file tab (text, CSV/TSV, XLSX, or DOCX) can be saved')
-    if (!useTabs.getState().dirty[tab.id]) return { saved: true, note: 'nothing to save' }
-    const saved = await savers.get(tab.id)?.()
-    if (!saved) throw new Error('the file was not saved: it changed on disk since it was opened, or it could not be written. The user decides in the tab.')
-    return { saved: true }
-  }
-  if (!isPage(tab)) throw new Error('this tab takes no page actions; a text file is edited on disk with your own file tools and read back here')
-  const view = await pageOf(tab)
-  if (action === 'js' || action === 'insert' || action === 'annotate') {
-    const marks = marksOf(tab, view)
-    const why = scriptRefusal(action, marks)
-    if (why) throw new Error(why)
-    marks.scripted = true
-  }
-  // As a user gesture: without one Chromium treats what a click starts as the page acting by itself, which blocks popups
-  // and leaves the new page out of the back and forward history.
-  const run = (script: string) => view.executeJavaScript(script, true)
-  const after = async (result: Record<string, unknown>) => (result.done === false ? result : { ...result, ...(await settle(view, tab)) })
-  switch (action) {
-    case 'look': return run(lookScript(Math.min(300, Math.max(10, Number(args.max) || 120)), { ...(text(args.filter) ? { filter: text(args.filter) } : {}), ...(args.inViewOnly === true ? { inViewOnly: true } : {}) }))
-    case 'snap': {
-      const snap = await run(snapScript(Math.min(120, Math.max(5, Number(args.max) || 35)), Math.min(8000, Math.max(200, Number(args.textLimit) || 2000))))
-      const prof = tab.kind === 'web' || tab.kind === 'mail' ? tabProfile(tab) : undefined
-      return { ...snap, ...(prof ? { profile: prof } : {}) }
+  const quiet = quietAct(action)
+  const tab = target(args, caller, !quiet, track)
+  return withAgentUse(tab.id, callerKey(caller), track, quiet ? 'read' : 'drive', async () => {
+    if (tab.kind === 'terminal') return actInTerminal(tab.id, action, args)
+    if (action === 'save') {
+      const canSave = tab.kind === 'file' && (isEditableTextFile(tab.path) || viewerFor(tab.path) === 'sheet' || viewerFor(tab.path) === 'docx')
+      if (!canSave) throw new Error('only an editable file tab (text, CSV/TSV, XLSX, or DOCX) can be saved')
+      if (!useTabs.getState().dirty[tab.id]) return { saved: true, note: 'nothing to save' }
+      const saved = await savers.get(tab.id)?.()
+      if (!saved) throw new Error('the file was not saved: it changed on disk since it was opened, or it could not be written. The user decides in the tab.')
+      return { saved: true }
     }
-    case 'click': return after(await run(clickScript(where(args))))
-    case 'fill': return after(await run(fillScript({ ...(text(args.ref) ? { ref: text(args.ref) } : {}), ...(text(args.selector) ? { selector: text(args.selector) } : {}), ...(text(args.field) ? { text: text(args.field) } : {}) }, text(args.text), args.enter === true)))
-    case 'scroll': return run(scrollScript(text(args.to) || String(args.pixels ?? '')))
-    case 'numbers-show': {
-      await run(lookScript(80, { inViewOnly: true }))
-      return run(showNumbersScript(48))
+    if (!isPage(tab)) throw new Error('this tab takes no page actions; a text file is edited on disk with your own file tools and read back here')
+    const view = await pageOf(tab)
+    if (action === 'js' || action === 'insert' || action === 'annotate') {
+      const marks = marksOf(tab, view)
+      const why = scriptRefusal(action, marks)
+      if (why) throw new Error(why)
+      marks.scripted = true
     }
-    case 'numbers-hide': return run(hideNumbersScript())
-    case 'type-focused': return run(typeFocusedScript(text(args.text)))
-    case 'key': {
-      // The key is made in the page, never sent through the keyboard: real key events reach a page only while it holds the
-      // keyboard, and the keyboard belongs to the user (the user may be typing the next message, or be in another program).
-      // shortcut: a page that accepts only trusted key events does not hear these; use `js`, or computer use, for such a page.
-      const { keyCode, modifiers } = parseKey(text(args.key))
-      await run(keyScript(keyCode, modifiers))
-      return after({ done: true, pressed: text(args.key) })
-    }
-    case 'insert': {
-      if (!text(args.text)) throw new Error('insert needs text')
-      // Put in at the caret by the page itself, for the same reason a key is.
-      const typed = await run(insertScript(text(args.text)))
-      return typed.done === false ? typed : { done: true, inserted: text(args.text).length }
-    }
-    case 'go': {
-      const url = text(args.url)
-      if (tab.kind === 'file') throw new Error('a file tab stays on its file; open the address in a tab (canvas open <address>)')
-      if (!/^https?:\/\//i.test(url)) throw new Error('go needs an http or https address')
-      view.loadURL(url).catch(() => {}) // a redirect or a stop rejects; where the page ended up is reported below
-      return after({ done: true })
-    }
-    case 'back': if (!view.canGoBack()) return { done: false, why: 'there is no page to go back to' }; view.goBack(); return after({ done: true })
-    case 'forward': if (!view.canGoForward()) return { done: false, why: 'there is no page to go forward to' }; view.goForward(); return after({ done: true })
-    case 'reload': view.reload(); return after({ done: true })
-    case 'wait': {
-      const wanted = text(args.text)
-      const limit = Math.min(15_000, Math.max(500, Number(args.ms) || 8_000))
-      for (let waited = 0; waited < limit; waited += 250) {
-        if (wanted ? await run(hasTextScript(wanted)).catch(() => false) : !view.isLoading()) return { done: true, waited, ...(await settle(view, tab)) }
-        await sleep(250)
+    // As a user gesture: without one Chromium treats what a click starts as the page acting by itself, which blocks popups
+    // and leaves the new page out of the back and forward history.
+    const run = (script: string) => view.executeJavaScript(script, true)
+    const after = async (result: Record<string, unknown>) => (result.done === false ? result : { ...result, ...(await settle(view, tab)) })
+    switch (action) {
+      case 'look': return run(lookScript(Math.min(300, Math.max(10, Number(args.max) || 120)), { ...(text(args.filter) ? { filter: text(args.filter) } : {}), ...(args.inViewOnly === true ? { inViewOnly: true } : {}) }))
+      case 'snap': {
+        const snap = await run(snapScript(Math.min(120, Math.max(5, Number(args.max) || 35)), Math.min(8000, Math.max(200, Number(args.textLimit) || 2000))))
+        const prof = tab.kind === 'web' || tab.kind === 'mail' ? tabProfile(tab) : undefined
+        return { ...snap, ...(prof ? { profile: prof } : {}) }
       }
-      return { done: false, why: wanted ? `"${wanted}" did not appear in ${limit} ms` : `the page was still loading after ${limit} ms` }
-    }
-    case 'js': return after(await runPageCode(run, text(args.code)))
-    case 'annotate': {
-      const op = text(args.op) || 'add'
-      if (op !== 'add' && op !== 'hold' && op !== 'remove' && op !== 'clear') {
-        throw new Error('annotate takes add, hold, remove or clear')
+      case 'click': return after(await run(clickScript(where(args))))
+      case 'fill': return after(await run(fillScript({ ...(text(args.ref) ? { ref: text(args.ref) } : {}), ...(text(args.selector) ? { selector: text(args.selector) } : {}), ...(text(args.field) ? { text: text(args.field) } : {}) }, text(args.text), args.enter === true)))
+      case 'scroll': return run(scrollScript(text(args.to) || String(args.pixels ?? '')))
+      case 'numbers-show': {
+        await run(lookScript(80, { inViewOnly: true }))
+        return run(showNumbersScript(48))
       }
-      return run(agentAnnotateScript(op, where(args), text(args.label)))
+      case 'numbers-hide': return run(hideNumbersScript())
+      case 'type-focused': return run(typeFocusedScript(text(args.text)))
+      case 'key': {
+        // The key is made in the page, never sent through the keyboard: real key events reach a page only while it holds the
+        // keyboard, and the keyboard belongs to the user (they may be typing the next message, or be in another program).
+        // shortcut: a page that accepts only trusted key events does not hear these; use `js`, or computer use, for such a page.
+        const { keyCode, modifiers } = parseKey(text(args.key))
+        await run(keyScript(keyCode, modifiers))
+        return after({ done: true, pressed: text(args.key) })
+      }
+      case 'insert': {
+        if (!text(args.text)) throw new Error('insert needs text')
+        // Put in at the caret by the page itself, for the same reason a key is.
+        const typed = await run(insertScript(text(args.text)))
+        return typed.done === false ? typed : { done: true, inserted: text(args.text).length }
+      }
+      case 'go': {
+        const url = text(args.url)
+        if (tab.kind === 'file') throw new Error('a file tab stays on its file; open the address in a tab (canvas open <address>)')
+        if (!/^https?:\/\//i.test(url)) throw new Error('go needs an http or https address')
+        view.loadURL(url).catch(() => {}) // a redirect or a stop rejects; where the page ended up is reported below
+        return after({ done: true })
+      }
+      case 'back': if (!view.canGoBack()) return { done: false, why: 'there is no page to go back to' }; view.goBack(); return after({ done: true })
+      case 'forward': if (!view.canGoForward()) return { done: false, why: 'there is no page to go forward to' }; view.goForward(); return after({ done: true })
+      case 'reload': view.reload(); return after({ done: true })
+      case 'wait': {
+        const wanted = text(args.text)
+        const limit = Math.min(15_000, Math.max(500, Number(args.ms) || 8_000))
+        for (let waited = 0; waited < limit; waited += 250) {
+          if (wanted ? await run(hasTextScript(wanted)).catch(() => false) : !view.isLoading()) return { done: true, waited, ...(await settle(view, tab)) }
+          await sleep(250)
+        }
+        return { done: false, why: wanted ? `"${wanted}" did not appear in ${limit} ms` : `the page was still loading after ${limit} ms` }
+      }
+      case 'js': return after(await runPageCode(run, text(args.code)))
+      case 'annotate': {
+        const op = text(args.op) || 'add'
+        if (op !== 'add' && op !== 'hold' && op !== 'remove' && op !== 'clear') {
+          throw new Error('annotate takes add, hold, remove or clear')
+        }
+        return run(agentAnnotateScript(op, where(args), text(args.label)))
+      }
+      case 'shot': {
+        // A picture needs pixels: a tab behind the one in view is not painted.
+        if (tab.id !== useTabs.getState().active) throw new Error('only the tab in view can be pictured; read it as text (canvas read), or bring it to the front first (canvas show)')
+        const image = await view.capturePage()
+        const size = image.getSize()
+        if (!size.width || !size.height) throw new Error('the page gave no picture (it is not painted yet)')
+        return { png: image.toDataURL(), width: size.width, height: size.height }
+      }
+      default: throw new Error('unknown action; a page takes look, click, fill, key, insert, scroll, go, back, forward, reload, wait, js, annotate and shot')
     }
-    case 'shot': {
-      // A picture needs pixels: a tab behind the one in view is not painted.
-      if (tab.id !== useTabs.getState().active) throw new Error('only the tab in view can be pictured; read it as text (canvas read), or bring it to the front first (canvas show)')
-      const image = await view.capturePage()
-      const size = image.getSize()
-      if (!size.width || !size.height) throw new Error('the page gave no picture (it is not painted yet)')
-      return { png: image.toDataURL(), width: size.width, height: size.height }
-    }
-    default: throw new Error('unknown action; a page takes look, click, fill, key, insert, scroll, go, back, forward, reload, wait, js, annotate and shot')
-  }
+  })
 }
 
-function open(args: Args, caller: Caller): unknown {
+function open(args: Args, caller: Caller, track = true): unknown {
   const kind = text(args.kind)
   const state = useTabs.getState()
   // Behind the tab in view when asked, and always for a session that is not the open conversation.
@@ -465,23 +617,26 @@ function open(args: Args, caller: Caller): unknown {
   } else throw new Error('open needs kind mail with account, web with url, file with path, terminal, artifacts, project, capabilities, model-lab, plugin or graph')
   const made = useTabs.getState().tabs.length > before
   if (made && caller.session) useTabs.getState().own(id, caller.session)
+  if (track && id !== 'graph') touchAgentUse(id, callerKey(caller))
   lastTab.set(callerKey(caller), id)
   const tab = useTabs.getState().tabs.find(t => t.id === id)!
   return { ...info(tab, caller), opened: made, ...(quiet ? { behind: true } : {}) }
 }
 
-async function loginFill(args: Args, caller: Caller): Promise<unknown> {
-  const tab = target(args, caller, true)
+async function loginFill(args: Args, caller: Caller, track = true): Promise<unknown> {
+  const tab = target(args, caller, true, track)
   if (tab.kind !== 'web' && tab.kind !== 'mail') throw new Error('only web and mail tabs take a login')
-  // Main decrypts, checks the page's own host and fills; neither this window nor the agent ever holds the password.
-  const view = await pageOf(tab)
-  const marks = marksOf(tab, view)
-  const why = scriptRefusal('loginFill', marks)
-  if (why) throw new Error(why)
-  // Marked before main fills, not after: a `js` served meanwhile must already be refused. Taken back only if the fill threw.
-  const had = marks.filled
-  marks.filled = true
-  try { return await window.shell.logins.fill(text(args.login), view.getWebContentsId()) } catch (e) { marks.filled = had; throw e }
+  return withAgentUse(tab.id, callerKey(caller), track, 'drive', async () => {
+    // Main decrypts, checks the page's own host and fills; neither this window nor the agent ever holds the password.
+    const view = await pageOf(tab)
+    const marks = marksOf(tab, view)
+    const why = scriptRefusal('loginFill', marks)
+    if (why) throw new Error(why)
+    // Marked before main fills, not after: a `js` served meanwhile must already be refused. Taken back only if the fill threw.
+    const had = marks.filled
+    marks.filled = true
+    try { return await window.shell.logins.fill(text(args.login), view.getWebContentsId()) } catch (e) { marks.filled = had; throw e }
+  })
 }
 
 const FAR = ['read', 'act', 'loginFill', 'close', 'activate']
@@ -490,38 +645,59 @@ const quietAct = (action: string) => ['look', 'snap', 'wait', 'shot'].includes(a
 
 /** A tab in a browser window of its own: who may do what is decided here, exactly as for a tab of this window; the window
  *  that holds the page then does it, and its answer comes back with the tab's number as Hermes knows it. */
-async function askFar(picked: { n: number; far: FarTab }, action: string, args: Args, caller: Caller): Promise<unknown> {
+async function askFar(picked: { n: number; far: FarTab }, action: string, args: Args, caller: Caller, track = true): Promise<unknown> {
   const { far } = picked
   const key = callerKey(caller)
+  if (track) {
+    const took = takeoverRefusal(far.id, key)
+    if (took) throw new Error(took)
+  }
   const tab = { kind: far.kind, owner: far.owner }
   if (action === 'activate' && !caller.foreground) throw new Error('only the conversation open in the window brings a tab to the front; yours is marked for the user in the tab strip')
   const why = action === 'close' ? closeRefusal(tab, caller, pilots.get(far.id), Date.now())
     : action === 'loginFill' || (action === 'act' && !quietAct(text(args.action))) ? refusal(tab, caller, pilots.get(far.id), Date.now())
     : null
   if (why) throw new Error(why)
-  if (action === 'loginFill' || (action === 'act' && !quietAct(text(args.action)))) pilots.set(far.id, { session: key, at: Date.now() })
+  const isDrive = action === 'loginFill' || (action === 'act' && !quietAct(text(args.action)))
+  if (isDrive) pilots.set(far.id, { session: key, at: Date.now() })
   lastTab.set(key, far.id)
   const { session: _session, tab: _tab, ...rest } = args
   let result: unknown
-  try { result = await window.shell.popout.ask(far.slot, { action: action as FarAction, args: { ...rest, id: far.id } }) } catch (error) {
-    // That window's own words, without Electron's prefix. A window whose last tab was closed closes with it, and may be gone before it answers: the tab is closed all the same.
-    const why = ipcMessage(error)
-    if (!(action === 'close' && /closed before it answered|is not open|no longer open/.test(why))) throw new Error(why)
+  const runFar = async () => {
+    try { result = await window.shell.popout.ask(far.slot, { action: action as FarAction, args: { ...rest, id: far.id } }) } catch (error) {
+      // That window's own words, without Electron's prefix. A window whose last tab was closed closes with it, and may be gone before it answers: the tab is closed all the same.
+      const why = ipcMessage(error)
+      if (why === TAKEOVER_REFUSAL) {
+        takeovers.set(far.id, { session: key, at: Date.now() })
+        pilots.delete(far.id)
+        agentUse.delete(far.id)
+        syncAgentUseSnapshot()
+        throw new Error(why)
+      }
+      if (!(action === 'close' && /closed before it answered|is not open|no longer open/.test(why))) throw new Error(why)
+    }
   }
-  if (action === 'close') { pilots.delete(far.id); return { closed: far.id } }
-  if (action === 'activate') { const pilot = { ...farPilot(far), front: true }; return { ...pilot, line: tabLine(pilot) } } // it is the tab that window shows now; the window's own report follows
+  await withAgentUse(far.id, key, track && action !== 'close', isDrive ? 'drive' : 'read', runFar)
+  if (action === 'close') { pilots.delete(far.id); clearAgentUse(far.id); return { closed: far.id } }
+  if (action === 'activate') {
+    if (track) touchAgentUse(far.id, key, 'read', true)
+    const pilot = { ...farPilot(far), front: true }
+    return { ...pilot, line: tabLine(pilot) }
+  } // it is the tab that window shows now; the window's own report follows
   return result && typeof result === 'object' && !Array.isArray(result) ? { ...result, n: picked.n, window: far.slot } : result
 }
 
 export async function handleBridgeRequest(request: Request): Promise<unknown> {
   const args = request.args ?? {}
   const caller = callerOf(args)
+  // Direct Left Alt user voice reflexes (`runDirectCanvas`) are the user's own clicks, not an agent session piloting a tab.
+  const track = !request.id.startsWith('direct-')
   const state = useTabs.getState()
   if (FAR.includes(request.action)) {
     // Close and show need a tab named; the rest fall back to the tab in view (or the one this session last used).
     const named = request.action === 'close' || request.action === 'activate'
     const picked = pickTab(numbered(), args.id ?? args.tab, named ? undefined : caller.foreground ? state.active : lastTab.get(callerKey(caller)))
-    if (picked.far) return askFar(picked, request.action, args, caller)
+    if (picked.far) return askFar(picked, request.action, args, caller, track)
   }
   switch (request.action) {
     case 'state': {
@@ -530,9 +706,13 @@ export async function handleBridgeRequest(request: Request): Promise<unknown> {
       const far = farTabs().map(farPilot).map(pilot => ({ ...pilot, ...(pilot.owner ? { mine: pilot.owner === caller.session } : {}), line: tabLine(pilot) }))
       return { protocol: PROTOCOL, active: activeSafe, foreground: caller.foreground, tabs: [...visible.map(t => info(t, caller)), ...far], current: caller.foreground ? activeSafe : lastTab.get(callerKey(caller)) ?? null }
     }
-    case 'open': return open(args, caller)
+    case 'open': return open(args, caller, track)
     case 'close': {
       const tab = ownTab(args.id ?? args.tab, undefined)
+      if (track) {
+        const took = takeoverRefusal(tab.id, callerKey(caller))
+        if (took) throw new Error(took)
+      }
       // Who may close what is one rule (`closeRefusal`): never a conversation tab, never a tab another session is working in right now.
       const why = closeRefusal({ kind: tab.kind, owner: state.owner[tab.id] }, caller, pilots.get(tab.id), Date.now())
       if (why) throw new Error(why)
@@ -540,21 +720,27 @@ export async function handleBridgeRequest(request: Request): Promise<unknown> {
       if (tab.kind === 'terminal' && terminalFor(tab.id)?.busy()) throw new Error('a command is still running in this terminal; stop it first or leave the tab open')
       state.close(tab.id)
       pilots.delete(tab.id)
+      clearAgentUse(tab.id)
       return { closed: tab.id }
     }
     case 'activate': {
       const tab = ownTab(args.id ?? args.tab, undefined)
+      if (track) {
+        const took = takeoverRefusal(tab.id, callerKey(caller))
+        if (took) throw new Error(took)
+      }
       // What the user is looking at is changed only for the conversation the user has open.
       if (!caller.foreground) throw new Error('only the conversation open in the window brings a tab to the front; yours is marked for the user in the tab strip')
       state.activate(tab.id)
+      if (track && tab.kind !== 'graph') touchAgentUse(tab.id, callerKey(caller), 'read', true)
       lastTab.set(callerKey(caller), tab.id)
       return info(tab, caller)
     }
-    case 'read': return read(args, caller)
+    case 'read': return read(args, caller, track)
     case 'sites': return { sites: knownSites().slice(0, 80), logins: await window.shell.logins.list() }
     case 'logins': return window.shell.logins.list()
-    case 'loginFill': return loginFill(args, caller)
-    case 'act': return act(args, caller)
+    case 'loginFill': return loginFill(args, caller, track)
+    case 'act': return act(args, caller, track)
     case 'batch': {
       const rawSteps = Array.isArray(args.steps) ? args.steps : []
       const steps = rawSteps.slice(0, 8)
@@ -568,7 +754,7 @@ export async function handleBridgeRequest(request: Request): Promise<unknown> {
           ...(args.id !== undefined && step.id === undefined ? { id: args.id } : {})
         }
         const farPicked = pickTab(numbered(), stepArgs.id ?? stepArgs.tab, caller.foreground ? state.active : lastTab.get(callerKey(caller)))
-        const out = farPicked.far ? await askFar(farPicked, 'act', stepArgs, caller) : await act(stepArgs, caller)
+        const out = farPicked.far ? await askFar(farPicked, 'act', stepArgs, caller, track) : await act(stepArgs, caller, track)
         results.push(out)
         if (out && typeof out === 'object' && (out as { done?: unknown }).done === false) {
           allOk = false
@@ -655,16 +841,23 @@ export async function handleFarRequest(request: Request): Promise<unknown> {
   const state = useTabs.getState()
   const tab = state.tabs.find(t => t.id === args.id && (t.kind === 'web' || t.kind === 'mail' || t.kind === 'file'))
   if (!tab) throw new Error('that tab is no longer open in its browser window')
+  const took = takeoverRefusal(tab.id, 'open')
+  if (took) {
+    // Hand enforcement back to the Workstation main window (which owns session turn lifecycle) once notified.
+    takeovers.delete(tab.id)
+    throw new Error(took)
+  }
   const caller: Caller = { session: null, foreground: true }
   switch (request.action) {
-    case 'read': return read(args, caller)
-    case 'act': return act(args, caller)
-    case 'loginFill': return loginFill(args, caller)
+    case 'read': return read(args, caller, true)
+    case 'act': return act(args, caller, true)
+    case 'loginFill': return loginFill(args, caller, true)
     case 'close':
       if (state.dirty[tab.id]) throw new Error('this file has edits that are not saved; save it first (canvas save) or leave it open')
       state.close(tab.id)
+      clearAgentUse(tab.id)
       return { closed: tab.id }
-    case 'activate': state.activate(tab.id); return { shown: tab.id }
+    case 'activate': state.activate(tab.id); touchAgentUse(tab.id, callerKey(caller), 'read', true); return { shown: tab.id }
     default: throw new Error(`a browser window does not take ${request.action}`)
   }
 }

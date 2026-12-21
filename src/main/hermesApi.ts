@@ -12,6 +12,7 @@ import { hermesFetchJson } from './hermesHttp'
 import { opsPulse } from './opsPulse'
 import { catalogArt, trimCatalog } from '../shared/pluginOutcome'
 import { safeSegment } from '../shared/settings'
+import type { SessionHit } from '../shared/types'
 import { serialQueue } from '../shared/serial'
 
 /** The same published snapshot native Desktop reads; used here for star counts only. */
@@ -229,7 +230,12 @@ export const mcpCommandLine = (body: Record<string, unknown>): string =>
   typeof body.command === 'string' && body.command.trim() ? [body.command, ...(Array.isArray(body.args) ? body.args : [])].join(' ') : ''
 
 /** `confirmCommand` shows a command line in a dialog of main's own and answers whether the user accepted it. */
-export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow | null, confirmCommand: (line: string) => Promise<boolean> = async () => false): void {
+export function registerHermesApiIpc(
+  ipcMain: IpcMain,
+  getWindow: () => BrowserWindow | null,
+  confirmCommand: (line: string) => Promise<boolean> = async () => false,
+  getRemoteSearch?: () => ((query: string) => Promise<SessionHit[]>) | null
+): void {
   const fromWindow = (event: IpcMainInvokeEvent) => {
     const win = getWindow()
     if (!win || win.isDestroyed() || event.sender !== win.webContents) throw new Error('this channel is for the workstation window only')
@@ -244,6 +250,8 @@ export function registerHermesApiIpc(ipcMain: IpcMain, getWindow: () => BrowserW
     fromWindow(event)
     const text = String(q ?? '').trim().slice(0, 200)
     if (!text) return []
+    const remoteSearch = getRemoteSearch?.()
+    if (remoteSearch) return remoteSearch(text)
     const out = await hermesFetchJson<{ results?: Array<Record<string, any>> }>(`/api/sessions/search?q=${encodeURIComponent(text)}&limit=30`)
     // A match inside a tool call comes back as a slice of its JSON: that is noise in a list, so the row shows its title alone.
     const snippet = (raw: unknown) => { const s = String(raw ?? '').replaceAll('>>>', '').replaceAll('<<<', '').replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' ').trim(); return /^[[{]|"(call_id|tool_call_id|arguments)"/.test(s) ? '' : s.slice(0, 200) }

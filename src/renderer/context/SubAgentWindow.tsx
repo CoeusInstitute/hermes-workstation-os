@@ -77,14 +77,14 @@ function SubToolRow({ entry, active, offset }: { entry: SubEntry; active: boolea
   return (
     <div
       data-step={active ? 'now' : undefined}
-      className={`proc tool-line flex items-start gap-2 rounded-sm px-2 py-1.5 transition-colors ${active ? 'bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'hover:bg-tx/[0.04]'}`}
+      className={`proc tool-line flex items-start gap-2 rounded-sm px-2.5 py-1.5 transition-colors ${active ? 'bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'hover:bg-sf'}`}
     >
       <StepIcon name={tool} className={`mt-[2px] ${active ? 'animate-pulse text-ac' : 'text-tx2'}`} />
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-[16px]">
-        <span className={`inline-block rounded-sm px-1.5 py-px font-medium ${active ? 'bg-ac/20 text-ac' : 'bg-tx/[0.08] text-tx'}`}>{tool}</span>
+        <span className={`inline-block rounded-sm px-1.5 py-px font-medium ${active ? 'bg-ac/20 text-ac' : 'bg-sf2 text-tx'}`}>{tool}</span>
         {detail ? <span className="ml-1.5 text-tx2">{detail}</span> : null}
       </span>
-      {offset ? <span className="num shrink-0 text-tx3">{offset}</span> : null}
+      {offset ? <span className="num shrink-0 text-tx2">{offset}</span> : null}
     </div>
   )
 }
@@ -93,11 +93,11 @@ function SubThoughtRow({ entry, active, offset }: { entry: SubEntry; active: boo
   return (
     <div
       data-step={active ? 'now' : undefined}
-      className={`proc flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs leading-[18px] ${active ? 'border-ac/40 bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'border-ln-soft plate text-tx'}`}
+      className={`proc flex items-start gap-2 rounded-md px-2.5 py-2 text-xs leading-[18px] ${active ? 'border border-ac/50 bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'float-card-ac text-tx'}`}
     >
-      <StepIcon thought className={`mt-[3px] ${active ? 'animate-pulse text-ac' : 'text-tx2'}`} />
+      <StepIcon thought className={`mt-[3px] ${active ? 'animate-pulse text-ac' : 'text-ac'}`} />
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{entry.text}</span>
-      {offset ? <span className="num shrink-0 text-tx3">{offset}</span> : null}
+      {offset ? <span className="num shrink-0 text-tx2">{offset}</span> : null}
     </div>
   )
 }
@@ -261,7 +261,7 @@ export function SubAgentWindow() {
       role="dialog"
       aria-label={`Sub-agent S${sub.index + 1}`}
       data-sub-window
-      className="float-window no-drag glass modal-card fixed z-[90] flex flex-col border-ln2 outline-none"
+      className="float-window no-drag modal-card fixed z-[90] flex flex-col outline-none"
       style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h, minWidth: SUB_MIN_W, minHeight: SUB_MIN_H, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 24px)' }}
       onPointerUp={onSized}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}
@@ -316,7 +316,7 @@ export function SubAgentWindow() {
       </div>
 
       {showMetaStrip ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ln-soft px-4 py-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ln bg-bg px-4 py-2">
           {subs.length > 1 ? (
             <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Sub-agents of this turn">
               {subs.map(s => {
@@ -331,7 +331,7 @@ export function SubAgentWindow() {
                     aria-selected={selected}
                     title={`Switch to sub-agent S${s.index + 1} (${subWord(s)}). Asked to: ${s.goal}`}
                     onClick={() => open(s.id)}
-                    className={`num flex h-6 max-w-[180px] items-center gap-1.5 rounded border px-2 text-xs transition-colors ${selected ? 'border-ac bg-ac/15 text-tx' : 'border-ln-soft plate text-tx2 hover:text-tx'}`}
+                    className={`num flex h-6 max-w-[180px] items-center gap-1.5 rounded border px-2 text-xs transition-colors ${selected ? 'border-ac bg-ac/15 font-medium text-tx' : 'border-ln-soft bg-sf text-tx2 hover:text-tx'}`}
                   >
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isLive ? 'animate-pulse bg-ac' : isFail ? 'bg-rk' : 'bg-ps'}`} />
                     <span className="shrink-0 font-medium">S{s.index + 1}</span>
@@ -340,53 +340,55 @@ export function SubAgentWindow() {
                 )
               })}
             </div>
-          ) : <span className="label">Model</span>}
+          ) : <span className="label !text-tx2">Model</span>}
           {sub.model ? (
-            <span data-sub-model className="num plate max-w-[280px] truncate rounded border border-ln-soft px-2 py-0.5 text-xs text-tx" title={`Model: ${sub.model}`}>
+            <span data-sub-model className="num max-w-[280px] truncate rounded border border-ln-soft bg-sf px-2 py-0.5 text-xs text-tx" title={`Model: ${sub.model}`}>
               {shortModel(sub.model) || sub.model}
             </span>
           ) : null}
         </div>
       ) : null}
 
-      <div className="shrink-0 border-b border-ln-soft px-4 py-2.5">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="label">Asked to</span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              className="btn btn-quiet !h-6 !px-1.5 text-xs"
-              title="Copy the sub-agent's task prompt to the clipboard"
-              onClick={() => copyText('goal', goalText)}
-            >
-              {copiedKey === 'goal' ? <Check size={12} strokeWidth={1.6} className="text-ps" /> : <Copy size={12} strokeWidth={1.5} />}
-              <span>{copiedKey === 'goal' ? 'Copied' : 'Copy'}</span>
-            </button>
-            {goalLong ? (
+      <div className="shrink-0 border-b border-ln-soft px-4 py-3">
+        <div className="float-card rounded-lg px-3.5 py-2.5">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="label !text-tx2">Asked to</span>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                data-sub-goal-toggle
-                className="btn btn-quiet !h-6 !px-1.5 text-xs"
-                aria-expanded={goalExpanded}
-                title={goalExpanded ? 'Collapse the task prompt to save room for the process log' : 'Expand the full task prompt'}
-                onClick={() => setGoalExpanded(v => !v)}
+                className="btn btn-quiet !h-6 !px-2 text-xs text-tx2 hover:text-tx"
+                title="Copy the sub-agent's task prompt to the clipboard"
+                onClick={() => copyText('goal', goalText)}
               >
-                {goalExpanded ? <ChevronUp size={12} strokeWidth={1.5} /> : <ChevronDown size={12} strokeWidth={1.5} />}
-                <span>{goalExpanded ? 'Collapse' : 'Show full'}</span>
+                {copiedKey === 'goal' ? <Check size={12} strokeWidth={1.6} className="text-ps" /> : <Copy size={12} strokeWidth={1.5} />}
+                <span>{copiedKey === 'goal' ? 'Copied' : 'Copy'}</span>
               </button>
-            ) : null}
+              {goalLong ? (
+                <button
+                  type="button"
+                  data-sub-goal-toggle
+                  className="btn btn-quiet !h-6 !px-2 text-xs text-tx2 hover:text-tx"
+                  aria-expanded={goalExpanded}
+                  title={goalExpanded ? 'Collapse the task prompt to save room for the process log' : 'Expand the full task prompt'}
+                  onClick={() => setGoalExpanded(v => !v)}
+                >
+                  {goalExpanded ? <ChevronUp size={12} strokeWidth={1.5} /> : <ChevronDown size={12} strokeWidth={1.5} />}
+                  <span>{goalExpanded ? 'Collapse' : 'Show full'}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
-        </div>
-        <div className={`whitespace-pre-wrap break-words text-sm leading-[20px] text-tx ${goalExpanded ? 'max-h-[30vh] overflow-y-auto pr-1' : goalLong ? 'line-clamp-3' : ''}`}>
-          {goalText}
+          <div className={`whitespace-pre-wrap break-words text-sm leading-[20px] text-tx ${goalExpanded ? 'max-h-[30vh] overflow-y-auto pr-1' : goalLong ? 'line-clamp-3' : ''}`}>
+            {goalText}
+          </div>
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="relative flex min-h-[110px] flex-1 flex-col px-4 py-2.5">
+        <div className="relative flex min-h-[110px] flex-1 flex-col px-4 py-3">
           <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="label">Process</span>
+              <span className="label !text-tx2">Process</span>
               <span className="num text-xs text-tx2">
                 {toolEntriesCount} {toolEntriesCount === 1 ? 'tool' : 'tools'}
                 {thoughtEntriesCount > 0 ? ` · ${thoughtEntriesCount} ${thoughtEntriesCount === 1 ? 'thought' : 'thoughts'}` : ''}
@@ -417,7 +419,7 @@ export function SubAgentWindow() {
           <div
             ref={log}
             data-sub-log
-            className="flow-tight min-h-0 flex-1 overflow-y-auto rounded-lg border border-ln-soft plate px-2 py-2 pb-5"
+            className="flow-tight min-h-0 flex-1 overflow-y-auto rounded-lg border border-ln-soft bg-bg px-2.5 py-2 pb-4"
             onScroll={e => {
               const el = e.currentTarget
               const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28
@@ -446,7 +448,7 @@ export function SubAgentWindow() {
             <button
               type="button"
               data-sub-jump
-              className="glass-menu num absolute bottom-5 right-7 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-tx hover:text-ac"
+              className="btn btn-secondary num absolute bottom-5 right-7 inline-flex !h-7 items-center gap-1 rounded-full !px-3 text-xs"
               title="Scroll back to the newest process step and follow live output"
               onClick={jumpLatest}
             >
@@ -457,92 +459,94 @@ export function SubAgentWindow() {
         </div>
 
         {!running ? (
-          <div className={`flex shrink-0 flex-col border-t border-ln-soft px-4 py-2.5 ${summaryExpanded ? 'max-h-[58%]' : 'max-h-[42%]'}`}>
-            <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={`label ${failed ? '!text-rk' : ''}`}>{failed ? 'Ended' : 'Handed back'}</span>
-                {totalFiles > 0 ? (
-                  <button
-                    type="button"
-                    className="num plate inline-flex items-center gap-1 rounded border border-ln-soft px-1.5 py-0.5 text-xs text-tx2 hover:text-tx"
-                    aria-expanded={filesExpanded}
-                    title="Show or hide the files this sub-agent read or edited"
-                    onClick={() => setFilesExpanded(v => !v)}
-                  >
-                    {filesExpanded ? <ChevronDown size={11} strokeWidth={1.5} /> : <ChevronUp size={11} strokeWidth={1.5} />}
-                    <span>
-                      {filesWritten.length ? `${filesWritten.length} written` : ''}
-                      {filesWritten.length && filesRead.length ? ' · ' : ''}
-                      {filesRead.length ? `${filesRead.length} read` : ''}
-                    </span>
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-1">
-                {sub.summary ? (
-                  <>
+          <div className={`flex shrink-0 flex-col border-t border-ln px-4 py-3 ${summaryExpanded ? 'max-h-[58%]' : 'max-h-[44%]'}`}>
+            <div className={`flex min-h-0 flex-1 flex-col rounded-lg px-3.5 py-2.5 ${failed ? 'float-card-rk' : 'float-card-ps'}`}>
+              <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`label ${failed ? '!text-rk' : '!text-ps'}`}>{failed ? 'Ended' : 'Handed back'}</span>
+                  {totalFiles > 0 ? (
                     <button
                       type="button"
-                      className="btn btn-quiet !h-6 !px-1.5 text-xs"
-                      title="Copy the sub-agent's final summary to the clipboard"
-                      onClick={() => copyText('summary', sub.summary!)}
+                      className="num inline-flex items-center gap-1 rounded border border-ln-soft bg-bg2 px-1.5 py-0.5 text-xs text-tx2 hover:text-tx"
+                      aria-expanded={filesExpanded}
+                      title="Show or hide the files this sub-agent read or edited"
+                      onClick={() => setFilesExpanded(v => !v)}
                     >
-                      {copiedKey === 'summary' ? <Check size={12} strokeWidth={1.6} className="text-ps" /> : <Copy size={12} strokeWidth={1.5} />}
-                      <span>{copiedKey === 'summary' ? 'Copied' : 'Copy'}</span>
+                      {filesExpanded ? <ChevronDown size={11} strokeWidth={1.5} /> : <ChevronUp size={11} strokeWidth={1.5} />}
+                      <span>
+                        {filesWritten.length ? `${filesWritten.length} written` : ''}
+                        {filesWritten.length && filesRead.length ? ' · ' : ''}
+                        {filesRead.length ? `${filesRead.length} read` : ''}
+                      </span>
                     </button>
-                    {sub.summary.length > 220 ? (
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1">
+                  {sub.summary ? (
+                    <>
                       <button
                         type="button"
-                        className="btn btn-quiet !h-6 !px-1.5 text-xs"
-                        aria-expanded={summaryExpanded}
-                        title={summaryExpanded ? 'Compact the outcome view' : 'Expand the outcome view'}
-                        onClick={() => setSummaryExpanded(v => !v)}
+                        className="btn btn-quiet !h-6 !px-2 text-xs text-tx2 hover:text-tx"
+                        title="Copy the sub-agent's final summary to the clipboard"
+                        onClick={() => copyText('summary', sub.summary!)}
                       >
-                        {summaryExpanded ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronUp size={12} strokeWidth={1.5} />}
-                        <span>{summaryExpanded ? 'Compact' : 'Expand'}</span>
+                        {copiedKey === 'summary' ? <Check size={12} strokeWidth={1.6} className="text-ps" /> : <Copy size={12} strokeWidth={1.5} />}
+                        <span>{copiedKey === 'summary' ? 'Copied' : 'Copy'}</span>
                       </button>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
-            </div>
-
-            {filesExpanded && totalFiles > 0 ? (
-              <div className="mb-2 flex max-h-20 shrink-0 flex-wrap gap-1 overflow-y-auto pb-0.5">
-                {filesWritten.map(path => (
-                  <button key={`w:${path}`} type="button" className="num inline-flex max-w-full items-center gap-1 rounded bg-ps/15 px-1.5 py-0.5 text-xs text-ps hover:bg-ps/25"
-                    title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
-                    <FilePen size={11} strokeWidth={1.5} className="shrink-0" /><span className="truncate">{path}</span>
-                  </button>
-                ))}
-                {filesRead.map(path => (
-                  <button key={`r:${path}`} type="button" className="num plate inline-flex max-w-full items-center gap-1 rounded border border-ln-soft px-1.5 py-0.5 text-xs text-tx2 hover:text-tx"
-                    title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
-                    <FileText size={11} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="truncate">{path}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-              {sub.summary ? (
-                <div className="prose-hw text-sm">
-                  <Markdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl} components={SUB_MD_COMPONENTS}>
-                    {sub.summary}
-                  </Markdown>
+                      {sub.summary.length > 220 ? (
+                        <button
+                          type="button"
+                          className="btn btn-quiet !h-6 !px-2 text-xs text-tx2 hover:text-tx"
+                          aria-expanded={summaryExpanded}
+                          title={summaryExpanded ? 'Compact the outcome view' : 'Expand the outcome view'}
+                          onClick={() => setSummaryExpanded(v => !v)}
+                        >
+                          {summaryExpanded ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronUp size={12} strokeWidth={1.5} />}
+                          <span>{summaryExpanded ? 'Compact' : 'Expand'}</span>
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
                 </div>
-              ) : (
-                <p className="text-sm text-tx2">Nothing was handed back.</p>
-              )}
+              </div>
+
+              {filesExpanded && totalFiles > 0 ? (
+                <div className="mb-2 flex max-h-20 shrink-0 flex-wrap gap-1 overflow-y-auto pb-0.5">
+                  {filesWritten.map(path => (
+                    <button key={`w:${path}`} type="button" className="num inline-flex max-w-full items-center gap-1 rounded bg-ps/15 px-1.5 py-0.5 text-xs text-ps hover:bg-ps/25"
+                      title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
+                      <FilePen size={11} strokeWidth={1.5} className="shrink-0" /><span className="truncate">{path}</span>
+                    </button>
+                  ))}
+                  {filesRead.map(path => (
+                    <button key={`r:${path}`} type="button" className="num inline-flex max-w-full items-center gap-1 rounded border border-ln-soft bg-bg2 px-1.5 py-0.5 text-xs text-tx2 hover:text-tx"
+                      title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
+                      <FileText size={11} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="truncate">{path}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                {sub.summary ? (
+                  <div className="prose-hw text-sm">
+                    <Markdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl} components={SUB_MD_COMPONENTS}>
+                      {sub.summary}
+                    </Markdown>
+                  </div>
+                ) : (
+                  <p className="text-sm text-tx2">Nothing was handed back.</p>
+                )}
+              </div>
             </div>
           </div>
         ) : null}
       </div>
 
       {!running && metrics.length > 0 ? (
-        <div data-sub-metrics className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-ln-soft px-4 py-2">
+        <div data-sub-metrics className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-ln bg-bg px-4 py-2.5 pr-6">
           {metrics.map(m => (
-            <span key={m.label} className="num plate inline-flex items-baseline gap-1.5 rounded border border-ln-soft px-2 py-0.5 text-xs">
+            <span key={m.label} className="num inline-flex items-baseline gap-1.5 rounded border border-ln-soft bg-sf px-2 py-0.5 text-xs">
               <span className="text-tx2">{m.label}</span>
               <span className="font-medium text-tx">{m.value}</span>
             </span>

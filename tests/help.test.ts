@@ -87,7 +87,7 @@ describe('help: the API keys page', () => {
     const writable = keyNames(catalog)
     expect(writable.has('OPENROUTER_API_KEY')).toBe(true)
     expect(writable.has('PATH')).toBe(false)
-    expect(writable.has('HERMES_PEER_VMUBUNTU_KEY')).toBe(false)
+    expect(writable.has('HERMES_PEER_LANBOX_KEY')).toBe(false)
   })
 
   it('never shows two keys of one card under the same label', () => {

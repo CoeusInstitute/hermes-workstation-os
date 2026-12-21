@@ -3,7 +3,7 @@ import ThinkingOrbsPill from '../vendor/ThinkingOrbsPill'
 import { tokenHex, useAppearance } from '../ui/appearance'
 
 /** One thinking orb at an exact pixel size, drawn in the current appearance's ink. */
-export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { loop: string; size: number; speed?: number; opacity?: number; tone?: 'normal' | 'alert' }) {
+export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { loop: string; size: number; speed?: number; opacity?: number; tone?: 'normal' | 'alert' | 'info' }) {
   const appearance = useAppearance()
   const [ink, setInk] = useState({ dot: '', accent: '' })
   // Rev 85: Canvas 2D orbs run at a steady 30 fps with cached layout bounds (~288 KB) while visible on screen.
@@ -22,7 +22,10 @@ export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { l
     return () => mq.removeEventListener?.('change', onChange)
   }, [])
   // The component takes hex colours only, so the tokens are resolved here and again whenever the appearance changes.
-  useEffect(() => { setInk({ dot: tokenHex(tone === 'alert' ? '--rk' : '--tx2'), accent: tokenHex('--ac') }) }, [appearance.mode, appearance.tone, tone])
+  useEffect(() => {
+    const dotToken = tone === 'alert' ? '--rk' : tone === 'info' ? '--g-new' : '--tx2'
+    setInk({ dot: tokenHex(dotToken), accent: tokenHex(tone === 'alert' ? '--rk' : tone === 'info' ? '--g-new' : '--ac') })
+  }, [appearance.mode, appearance.tone, tone])
   useEffect(() => {
     if (typeof document === 'undefined') return
     const onVis = () => setPageVisible(!document.hidden)
@@ -37,7 +40,7 @@ export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { l
     return () => io.disconnect()
   }, [box])
   // When minimized/hidden, off-screen, reduced-motion, or Canvas 2D fails, render a resting disc with no rAF loop.
-  if (!ink.dot || !pageVisible || !visible || reduced || failed) return <span ref={setBox} className="orb orb-still" aria-hidden="true" style={{ width: size, height: size, opacity, ['--orb-ink' as string]: tone === 'alert' ? 'var(--rk)' : 'var(--tx2)' }} />
+  if (!ink.dot || !pageVisible || !visible || reduced || failed) return <span ref={setBox} className="orb orb-still" aria-hidden="true" style={{ width: size, height: size, opacity, ['--orb-ink' as string]: tone === 'alert' ? 'var(--rk)' : tone === 'info' ? 'var(--g-new)' : 'var(--tx2)' }} />
   return (
     <span ref={setBox} className="orb" aria-hidden="true" style={{ width: size, height: size, opacity, ['--orb' as string]: `${size}px` }}>
       <ThinkingOrbsPill style={loop} showsPill={false} showsLabel={false} speed={speed} scheme="dark" prefer2D maxFps={speed <= 0.35 ? 15 : 30}

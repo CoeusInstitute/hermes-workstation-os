@@ -53,7 +53,7 @@
   --glass-base: color-mix(in oklab, var(--sf3) 88%, var(--ac));
   --glass-a: 50%;
   --glass-menu-base: var(--sf);
-  --glass-menu-a: 86%;
+  --glass-menu-a: 96%;
   /* What is behind a pane is dimmed as well as blurred, so the text on it reads the same over a white page as over the dark window. */
   --glass-dim: 0.32;
   --glass-menu-dim: 0.6;
@@ -133,7 +133,7 @@
   --glass-base: var(--pop);
   --glass-a: 72%;
   --glass-menu-base: var(--pop);
-  --glass-menu-a: 90%;
+  --glass-menu-a: 97%;
   --glass-dim: 1.05;
   --glass-menu-dim: 1;
   --glass-sheen: oklch(1 0 0 / 0.5);

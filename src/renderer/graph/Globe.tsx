@@ -453,7 +453,7 @@ function Scene({ data, health, home, layout, palette, bridge, rotating, awake, r
   }, [])
   useEffect(() => () => equator.dispose(), [equator])
 
-  // Compute-efficient Fresnel rim shell: zero textures, zero extra idle frames (renders only on demand), gives subtle Coeus glass depth.
+  // Compute-efficient Fresnel rim shell: zero textures, zero extra idle frames (renders only on demand), gives subtle atmospheric depth.
   const shellMat = useMemo(() => new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,

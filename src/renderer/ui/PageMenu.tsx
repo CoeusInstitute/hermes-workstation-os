@@ -78,7 +78,7 @@ export function PageMenu() {
       {/* Transparent catch-layer so a click back onto the out-of-process `<webview>` closes the menu without stealing focus. */}
       <div className="fixed inset-0 z-[99]" onMouseDown={e => { e.preventDefault(); setMenu(null) }} onContextMenu={e => { e.preventDefault(); setMenu(null) }} />
       {/* The panel never takes the keyboard (mousedown is refused): the page keeps its caret and its selection, which Cut, Copy and Paste act on. */}
-      <div ref={panel} role="menu" aria-label="Page menu" data-page-menu className="menu-panel fixed z-[100] w-[248px]" style={{ left, top }} onMouseDown={event => event.preventDefault()}>
+      <div ref={panel} role="menu" aria-label="Page menu" data-page-menu className="menu-panel context-menu-panel fixed z-[100] w-[248px]" style={{ left, top }} onMouseDown={event => event.preventDefault()}>
         {sections.map((section, i) => (
           <div key={section[0].id}>
             {i > 0 ? <div className="divider my-1" /> : null}
@@ -124,7 +124,7 @@ export function PageMenuPopup() {
   }
   return (
     <div className="p-2.5">
-      <div ref={panel} role="menu" aria-label="Page menu" data-page-menu className="menu-panel w-[248px]" onMouseDown={event => event.preventDefault()}>
+      <div ref={panel} role="menu" aria-label="Page menu" data-page-menu className="menu-panel context-menu-panel w-[248px]" onMouseDown={event => event.preventDefault()}>
         {sections.map((section, i) => (
           <div key={section[0].id}>
             {i > 0 ? <div className="divider my-1" /> : null}

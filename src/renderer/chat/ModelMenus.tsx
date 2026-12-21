@@ -122,7 +122,7 @@ export const useModelCatalog = create<ModelCatalogStore>((set, get) => {
  *  or the chosen platform's own list). Used by both the composer and Settings so every model slot shares one picker. */
 export function ModelPicker({
   value, providerSlug, onSelect, title, placeholder = 'Pick a model', disabled = false,
-  up = false, align = 'right', width = 400, allowCustom = false, clearLabel, onError, label, trigger, className
+  up = false, align = 'right', width = 440, allowCustom = false, clearLabel, onError, label, trigger, className
 }: {
   value: string | null | undefined
   providerSlug: string | null | undefined
@@ -183,11 +183,13 @@ export function ModelPicker({
         label={defaultLabel}>
         {close => (
           <div>
-            <div className="flex items-center gap-2 px-2 py-1">
-              <Search {...ICON} className="shrink-0 text-tx3" />
-              <input autoFocus className="w-full bg-transparent py-1 text-sm text-tx outline-none placeholder:text-n1"
-                placeholder={`Search ${rows.length} ${platform?.name ?? ''} models`} value={query}
-                onChange={e => setQuery(e.target.value)} aria-label="Search models" />
+            <div className="p-1 pb-2">
+              <div className="input flex h-8 items-center gap-2 !px-2.5 !py-0">
+                <Search {...ICON} className="shrink-0 text-tx2" />
+                <input autoFocus className="w-full bg-transparent text-sm text-tx outline-none placeholder:text-tx3"
+                  placeholder={`Search ${rows.length} ${platform?.name ?? ''} models`} value={query}
+                  onChange={e => setQuery(e.target.value)} aria-label="Search models" />
+              </div>
             </div>
             <div className="divider" />
             <div className="max-h-[380px] overflow-y-auto py-1">
@@ -196,32 +198,36 @@ export function ModelPicker({
                   <button type="button" role="menuitem" className="menu-item" aria-current={!active}
                     onClick={() => { close(); setQuery(''); onSelect('') }}>
                     <span className="min-w-0 flex-1 truncate text-tx2">{clearLabel}</span>
-                    {!active ? <Check {...ICON} className="shrink-0 text-ac" /> : null}
+                    <span className="inline-flex w-4 shrink-0 justify-end">{!active ? <Check {...ICON} className="text-ac" /> : null}</span>
                   </button>
                   <div className="divider my-1" />
                 </>
               ) : null}
-              {options === null && !catalog?.models.length ? <p className="px-2 py-2 text-xs text-tx3">Loading models</p> : null}
+              {options === null && !catalog?.models.length ? <p className="px-2 py-2 text-xs text-tx2">Loading models</p> : null}
               {platform?.slug === 'openrouter' && catalog?.error ? <p className="px-2 py-1 text-xs text-ng">OpenRouter's list did not load ({catalog.error}). {catalog.models.length ? 'Showing the last saved rates.' : 'Showing the models Hermes knows.'}</p> : null}
               {groups.map(group => (
                 <div key={group.title}>
-                  <div className="label px-2 pb-1 pt-2">{group.title}</div>
+                  <div className="label px-2.5 pb-1 pt-2.5 !text-tx2">{group.title}</div>
                   {group.rows.map(row => {
                     const current = Boolean(active) && row.id === active
                     const starred = favourites.includes(row.id)
                     return (
-                      <div key={row.id} className="flex items-center">
-                        <button type="button" className="icon-btn !h-6 !w-6 shrink-0" aria-pressed={starred}
+                      <div key={row.id} className="flex items-center gap-0.5">
+                        <button type="button" className="icon-btn !h-7 !w-6 shrink-0" aria-pressed={starred}
                           aria-label={`${starred ? 'Remove' : 'Add'} ${row.id} ${starred ? 'from' : 'to'} favourites`}
                           title={starred ? 'Remove this model from your favourites' : 'Add this model to your favourites, listed first in this menu'} onClick={() => toggleFavourite(row.id)}>
                           <Star size={12} strokeWidth={1.5} className={starred ? 'fill-current text-ac' : 'text-tx3'} />
                         </button>
-                        <button type="button" role="menuitem" className="menu-item min-w-0 flex-1" aria-current={current} title={row.hint || row.id}
+                        <button type="button" role="menuitem" className="menu-item min-w-0 flex-1 !gap-2 !py-1.5" aria-current={current} title={row.hint || row.id}
                           onClick={() => { close(); setQuery(''); onSelect(row.id) }}>
-                          <span className="min-w-0 flex-1 truncate">{shortModel(row.id)}</span>
-                          {row.policy ? <span title="In your OpenRouter routing policy" className="flex shrink-0"><ShieldCheck size={12} strokeWidth={1.5} className="text-ps" /></span> : null}
-                          {row.price ? <span className="num shrink-0 text-xs text-tx3">{row.price}</span> : null}
-                          {current ? <Check {...ICON} className="shrink-0 text-ac" /> : null}
+                          <span className="min-w-0 flex-1 truncate text-tx">{shortModel(row.id)}</span>
+                          {row.price ? <span className="num shrink-0 text-right text-xs text-tx2">{row.price}</span> : null}
+                          <span className="inline-flex w-4 shrink-0 justify-center" data-model-shield-slot>
+                            {row.policy ? <span title="In your OpenRouter routing policy" className="flex"><ShieldCheck size={13} strokeWidth={1.6} className="text-ps" /></span> : null}
+                          </span>
+                          <span className="inline-flex w-4 shrink-0 justify-end" data-model-check-slot>
+                            {current ? <Check {...ICON} className="text-ac" /> : null}
+                          </span>
                         </button>
                       </div>
                     )
@@ -234,14 +240,73 @@ export function ModelPicker({
                   <span className="min-w-0 flex-1 truncate">Use custom id: <span className="num text-tx">{trimmed}</span></span>
                 </button>
               ) : null}
-              {(options !== null || Boolean(catalog?.models.length)) && groups.length === 0 && !(allowCustom && trimmed) ? <p className="px-2 py-2 text-xs text-tx3">No model matches.</p> : null}
+              {(options !== null || Boolean(catalog?.models.length)) && groups.length === 0 && !(allowCustom && trimmed) ? <p className="px-2 py-2 text-xs text-tx2">No model matches.</p> : null}
             </div>
             <div className="divider" />
-            <p className="px-2 py-1 text-xs text-tx3">
+            <p className="px-2.5 py-1.5 text-xs text-tx2">
               {platform?.is_user_defined && !rows.some(r => r.price)
                 ? `Local or custom endpoint${platform.api_url ? ` (${platform.api_url})` : ''}.`
-                : `Price per million tokens, input / output.${platform?.slug === 'openrouter' && rows.some(row => row.policy) ? ' The shield marks models in your routing policy.' : ''}`}
+                : `Price per million tokens, input / output.${platform?.slug === 'openrouter' && rows.some(row => row.policy) ? ' Shield marks policy-pinned models.' : ''}`}
             </p>
+          </div>
+        )}
+      </Menu>
+    </span>
+  )
+}
+
+/** Reusable thinking/reasoning effort selector matching the exact ladder & capabilities logic of `ModelControls`. */
+export function ThinkingPicker({
+  model, providerSlug = 'openrouter', value, onSelect, title = 'Thinking level', tip,
+  disabled = false, up = false, align = 'left', width = 220, trigger, className
+}: {
+  model: string | null | undefined
+  providerSlug?: string | null | undefined
+  value: string | null | undefined
+  onSelect(level: string): void
+  title?: string
+  tip?: string
+  disabled?: boolean
+  up?: boolean
+  align?: 'left' | 'right'
+  width?: number
+  trigger?: string
+  className?: string
+}) {
+  const options = useModelCatalog(s => s.options)
+  const catalog = useModelCatalog(s => s.catalog)
+  const ensure = useModelCatalog(s => s.ensure)
+  useEffect(() => { ensure() }, [ensure])
+
+  const offered = useMemo(() => platforms(options?.providers ?? []), [options])
+  const platform = useMemo(() => findProvider(offered, providerSlug || 'openrouter'), [offered, providerSlug])
+  const efforts = useMemo(() => effortsFor(model ?? null, platform, catalog), [model, platform, catalog])
+  const effort = value ?? ''
+  const sent = effort ? clampEffort(effort, efforts) : null
+
+  if (efforts.length === 0) {
+    return (
+      <button type="button" className={trigger ?? `menu-btn disabled:opacity-60 ${className ?? ''}`} disabled
+        title={model ? 'This model has no thinking levels to choose' : 'Pick a model first'}>
+        {!model ? 'Thinking' : 'No thinking'}
+      </button>
+    )
+  }
+
+  return (
+    <span className={className}>
+      <Menu up={up} align={align} width={width} title={title} tip={tip ?? title} disabled={disabled} trigger={trigger}
+        label={effort ? cap(effort) : 'Thinking'}>
+        {close => (
+          <div>
+            {efforts.map(level => (
+              <button key={level} type="button" role="menuitem" className="menu-item" aria-current={level === effort}
+                onClick={() => { close(); onSelect(level) }}>
+                <span className="flex-1">{cap(level)}</span>
+                {level === effort ? <Check {...ICON} className="text-ac" /> : null}
+              </button>
+            ))}
+            {effort && sent && sent !== effort ? <p className="px-2 pb-1 pt-2 text-xs text-tx3">{cap(effort)} is not offered by this model. OpenRouter uses {cap(sent)} instead.</p> : null}
           </div>
         )}
       </Menu>

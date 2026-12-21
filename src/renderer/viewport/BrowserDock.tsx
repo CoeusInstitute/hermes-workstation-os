@@ -647,10 +647,25 @@ export function BrowserDock({
           onMouseMove={openPeek}
         />
       ) : null}
-      {/* Unobtrusive bottom-left link destination pill when the collapsed dock is hidden. */}
+      {/* Tiny centered bottom "slide up" visual affordance when the browser drawer is auto-hidden so users immediately discover the hover drawer. */}
+      {folded && !dockVisible ? (
+        <button
+          type="button"
+          data-dock-peek-cue
+          aria-label="Slide up browser drawer"
+          title="Hover or click to open the browser drawer (Bookmarks, Logins, History, Downloads, Console)"
+          className="no-drag pointer-events-auto absolute bottom-0 left-1/2 z-[25] flex h-[18px] -translate-x-1/2 items-center justify-center rounded-t-lg border-x border-t border-ln2 bg-sf2 px-4 text-tx shadow-2 transition-colors hover:bg-sf3"
+          onMouseEnter={openPeek}
+          onClick={() => { setPeek(false); onFold(false) }}
+        >
+          <ChevronUp size={13} strokeWidth={2} aria-hidden="true" />
+        </button>
+      ) : null}
+      {/* High-contrast bottom-left link destination pill when hovering links while the collapsed dock is hidden. */}
       {folded && !dockVisible && hoverUrl ? (
-        <span data-hover-url className="num pointer-events-none absolute bottom-1.5 left-2 z-[23] max-w-[48%] truncate rounded border border-ln-soft bg-sb/95 px-2 py-0.5 text-xs text-tx2 shadow-card">
-          {hoverUrl}
+        <span data-hover-url className="num pointer-events-none absolute bottom-2 left-2.5 z-[26] inline-flex max-w-[58%] items-center gap-1.5 rounded-md border border-ln2 bg-sf2 px-2.5 py-1 text-xs font-medium text-tx shadow-2" title={hoverUrl}>
+          <Link2 size={11} strokeWidth={1.6} className="shrink-0 text-ac" aria-hidden="true" />
+          <span className="min-w-0 truncate">{hoverUrl}</span>
         </span>
       ) : null}
       <div

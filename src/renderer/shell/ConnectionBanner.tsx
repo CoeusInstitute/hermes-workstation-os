@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { ConnStatus } from '../../shared/types'
+import { useInstances } from '../sessions/useInstances'
 
 // G5: single shared subscription to `gw:status` across the renderer instead of 11+ independent ipcRenderer listeners.
 let started = false
@@ -40,13 +41,28 @@ const TEXT: Record<string, string> = {
 
 export function ConnectionBanner() {
   const status = useConnection()
+  const activeId = useInstances(s => s.activeId)
+  const activeInstance = useInstances(s => s.instances.find(i => i.id === s.activeId))
+  const selectInstance = useInstances(s => s.select)
   if (status.state === 'ready') return null
   const blocking = status.state === 'incompatible' || status.state === 'down'
+  const heading = activeId !== 'local' && activeInstance
+    ? status.state === 'connecting'
+      ? `Connecting to ${activeInstance.name}`
+      : status.state === 'reconnecting'
+        ? `Reconnecting to ${activeInstance.name}`
+        : `${activeInstance.name} is not reachable`
+    : TEXT[status.state]
   return (
     <div role="alert" className={`flex shrink-0 items-center gap-3 px-3 py-2 text-sm ${blocking ? 'bg-rk/15 text-tx' : 'bg-sf3 text-tx2'}`}>
       <span className={`h-2 w-2 shrink-0 rounded-full ${blocking ? 'bg-rk' : 'bg-ng'}`} />
-      <span className="font-medium">{TEXT[status.state]}</span>
-      {status.detail ? <span className="min-w-0 truncate text-tx2">{status.detail}</span> : null}
+      <span className="font-medium">{heading}</span>
+      {status.detail ? <span className="min-w-0 flex-1 truncate text-tx2">{status.detail}</span> : <span className="flex-1" />}
+      {activeId !== 'local' ? (
+        <button type="button" className="btn btn-quiet !h-6 shrink-0 text-xs text-ac" onClick={() => void selectInstance('local')}>
+          Back to This device
+        </button>
+      ) : null}
     </div>
   )
 }

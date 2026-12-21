@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import type { ClipboardHistoryEntry } from '../shared/types'
+import { MAX_CLIPBOARD_HISTORY, type ClipboardHistoryEntry } from '../shared/types'
 
-export const MAX_CLIPBOARD_HISTORY = 5
+export { MAX_CLIPBOARD_HISTORY }
 export const MAX_TEXT_CHARS = 500_000
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const MAX_THUMB_W = 240
@@ -82,7 +82,7 @@ const toPublic = (entry: StoredEntry): ClipboardHistoryEntry =>
     ? { id: entry.id, kind: 'text', copiedAt: entry.copiedAt, preview: entry.preview, charCount: entry.charCount, lineCount: entry.lineCount }
     : { id: entry.id, kind: 'image', copiedAt: entry.copiedAt, preview: '', thumbDataUrl: entry.thumbDataUrl, width: entry.width, height: entry.height, bytes: entry.bytes }
 
-/** RAM-only LRU ring of the last 5 text snippets and images seen on the OS clipboard. Never writes to disk. */
+/** RAM-only LRU ring of the last 10 text snippets and images seen on the OS clipboard (11th replaces oldest). Never writes to disk. */
 export function createClipboardHistory(deps: ClipboardHistoryDeps): ClipboardHistoryController {
   const now = deps.now ?? (() => Date.now())
   const makeId = deps.makeId ?? (() => randomUUID())

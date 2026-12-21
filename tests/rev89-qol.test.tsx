@@ -453,8 +453,8 @@ describe('Rev 89 Item 4: Right-click text copy throughout workstation-ui', () =>
   })
 })
 
-describe('Rev 89 Item 5: Status bar clipboard history (last 5 text/images, recopy & paste)', () => {
-  it('captures up to 5 text/image items, dedupes, skips Windows secret flag, rejects oversized images, and recopies cleanly', async () => {
+describe('Rev 89 Item 5: Status bar clipboard history (last 10 text/images, recopy & paste)', () => {
+  it('captures up to 10 text/image items, dedupes, skips Windows secret flag, rejects oversized images, and recopies cleanly', async () => {
     let mimes = new Set<string>()
     let flags = new Map<string, number | null>()
     let curText = ''
@@ -512,8 +512,8 @@ describe('Rev 89 Item 5: Status bar clipboard history (last 5 text/images, recop
     flags.clear()
     ctrl.clear()
 
-    // Capture 4 text items + 2 images -> cap stays at 5, oldest evicted.
-    for (const t of ['alpha', 'beta', 'gamma', 'delta']) {
+    // Capture 9 text items + 2 images (11 total) -> cap stays at 10, oldest ('alpha') evicted on 11th copy.
+    for (const t of ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota']) {
       mimes = new Set(['text/plain']); curText = t; await ctrl.sample()
     }
     const img1 = Buffer.alloc(120, 65)
@@ -533,11 +533,13 @@ describe('Rev 89 Item 5: Status bar clipboard history (last 5 text/images, recop
     expect(ctrl.list()).toHaveLength(MAX_CLIPBOARD_HISTORY)
     expect(inspectImage).toHaveBeenCalledTimes(1)
 
+    // 11th unique item replaces the oldest ('alpha').
     curPng = Buffer.alloc(96, 66)
     await ctrl.sample()
     expect(ctrl.list()).toHaveLength(MAX_CLIPBOARD_HISTORY)
     expect(ctrl.list()[0].kind).toBe('image')
     expect(ctrl.list().some(e => e.preview === 'alpha')).toBe(false) // evicted
+    expect(ctrl.list().some(e => e.preview === 'beta')).toBe(true) // next oldest survives
 
     // Recopy an older text item -> writes to OS clipboard and promotes to top without duplicating.
     const beta = ctrl.list().find(e => e.preview === 'beta')!

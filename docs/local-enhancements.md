@@ -85,6 +85,11 @@ charge OpenRouter reports rather than from list prices. See
 [`plugins/workstation-companion/README.md`](../plugins/workstation-companion/README.md) for the opt-in plugin and
 [`compat/README.md`](../compat/README.md) for the source patch of the first two, aimed at maintainers of a Hermes fork.
 
+## Local Workstation state & optional peer discovery
+
+- **`<HERMES_HOME>\workstation\rapid-ask.json`** stores saved standalone **Rapid Response** tabs, Q&As, and default model/thinking/system-prompt preferences (created automatically on first Rapid Response use; read-only for Hermes agents via the bundled `rapid-response` skill).
+- **Connected Hermes Instances (`Instances` section above `Sessions`):** Auto-discovers **Nous Cloud** machines from the local gateway's `/api/cloud/machines` (plus optional `<HERMES_HOME>\peerlink\cloud_peers.json` fallback, validating `https://*.agents.nousresearch.com` without waking sleeping machines during discovery) and home-network LAN peers declared under `bot_peers:` in `config.yaml` (using main-only `HERMES_PEER_<NAME>_KEY` lookup when configured). Absent peers or unauthenticated cloud accounts simply keep `This device` listed with zero background errors.
+
 ## A habit worth offering: prompt cards for interviews
 
 Workstation renders Hermes's `clarify` tool as clickable multi-question cards with a recommended choice. Skills

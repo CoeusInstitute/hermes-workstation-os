@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('shell', {
   onSpellMenu: subscribe('spell:menu'),
   spellReplace: (word: string, contentsId?: number) => ipcRenderer.invoke('spell:replace', word, contentsId),
   spellLearn: (word: string, contentsId?: number) => ipcRenderer.invoke('spell:learn', word, contentsId),
+  spellCheckAll: (text: string, sessionId?: string | null) => ipcRenderer.invoke('spell:check-all', text, sessionId),
   registerFavicon: (url: string) => ipcRenderer.invoke('favicon:register', url),
   notify: (note: { title: string; body: string; sessionId?: string | null }) => ipcRenderer.invoke('notify:show', note),
   onNotifyOpen: subscribe('notify:open'),
@@ -171,6 +172,28 @@ contextBridge.exposeInMainWorld('artifacts', {
 
 contextBridge.exposeInMainWorld('sessionSearch', {
   find: (query: string) => ipcRenderer.invoke('sessions:search', query)
+})
+
+contextBridge.exposeInMainWorld('instances', {
+  list: (force?: boolean) => ipcRenderer.invoke('instances:list', force === true),
+  select: (id: string) => ipcRenderer.invoke('instances:select', id),
+  quickSend: (id: string, message: string) => ipcRenderer.invoke('instances:quick-send', id, message),
+  onChanged: subscribe('instances:changed')
+})
+
+contextBridge.exposeInMainWorld('rapidAsk', {
+  load: () => ipcRenderer.invoke('rapid-ask:load'),
+  saveSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke('rapid-ask:save-settings', patch),
+  createTab: (opts?: Record<string, unknown>) => ipcRenderer.invoke('rapid-ask:create-tab', opts),
+  selectTab: (tabId: string) => ipcRenderer.invoke('rapid-ask:select-tab', tabId),
+  renameTab: (tabId: string, title: string) => ipcRenderer.invoke('rapid-ask:rename-tab', tabId, title),
+  updateTabModel: (tabId: string, model: string, effort?: string) => ipcRenderer.invoke('rapid-ask:update-tab-model', tabId, model, effort),
+  clearTab: (tabId: string) => ipcRenderer.invoke('rapid-ask:clear-tab', tabId),
+  deleteTab: (tabId: string) => ipcRenderer.invoke('rapid-ask:delete-tab', tabId),
+  send: (req: Record<string, unknown>) => ipcRenderer.invoke('rapid-ask:send', req),
+  cancel: (tabId: string) => ipcRenderer.invoke('rapid-ask:cancel', tabId),
+  onDelta: subscribe('rapid-ask:delta'),
+  onState: subscribe('rapid-ask:state')
 })
 
 contextBridge.exposeInMainWorld('capabilities', {
@@ -280,7 +303,8 @@ contextBridge.exposeInMainWorld('ops', {
   status: (force?: boolean) => ipcRenderer.invoke('backend:status', force === true),
   pulse: () => ipcRenderer.invoke('ops:pulse'),
   reconnect: () => ipcRenderer.invoke('backend:reconnect'),
-  update: (options: { closeDesktop: boolean; target: string; rollback: boolean }) => ipcRenderer.invoke('update:start', options),
+  update: (options: { closeDesktop: boolean; target: string; rollback: boolean; runDoctor?: boolean }) => ipcRenderer.invoke('update:start', options),
+  postUpdate: () => ipcRenderer.invoke('ops:post-update'),
   cronRun: (jobId: string) => ipcRenderer.invoke('cron:run', jobId),
   cronRunning: () => ipcRenderer.invoke('cron:running'),
   cronCancel: (jobId: string) => ipcRenderer.invoke('cron:cancel', jobId),

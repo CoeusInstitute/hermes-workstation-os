@@ -54,6 +54,7 @@ import { Menu } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
 import { TerminalLoader } from '../ui/TerminalLoader'
 import {
+  BarTrack,
   CostAndSpeedSvgChart,
   IntelligenceBarChart,
   laneColor,
@@ -74,7 +75,6 @@ interface LaneState extends ArenaMetricLane {
   runId: string | null
   lastRunId: string | null
   startedAt: number | null
-  maxTokens: number
   reasoningEffort: string | null
   rawMode: boolean
   reasoningOpen: boolean
@@ -165,7 +165,6 @@ const makeLane = (laneId: string, model: string): LaneState => ({
   runId: null,
   lastRunId: null,
   startedAt: null,
-  maxTokens: 8192,
   reasoningEffort: null,
   rawMode: false,
   reasoningOpen: false
@@ -237,7 +236,7 @@ function VerticalSplitBar({ label }: { label: string }) {
   )
 }
 
-/** Model Lab & Prompt Arena Canvas tab: widescreen 3-zone evaluation workbench aligned to Coeus Workstation aesthetics. */
+/** Model Lab & Prompt Arena Canvas tab: widescreen 3-zone evaluation workbench aligned to Workstation aesthetics. */
 export function ModelLabTab() {
   const [tab, setTab] = useState<'arena' | 'telemetry'>('arena')
   const [lanes, setLanes] = useState<LaneState[]>(() => loadSavedModels().map((model, i) => makeLane(`lane-${i + 1}`, model)))
@@ -338,7 +337,7 @@ export function ModelLabTab() {
               status: exhausted ? 'error' : 'done',
               runId: null,
               startedAt: null,
-              ...(exhausted ? { error: 'Judge model used its token budget during reasoning before writing a verdict. Pick another judge model or click Re-analyze.' } : {}),
+              ...(exhausted ? { error: 'Judge model finished reasoning without writing a verdict. Pick another judge model or click Re-analyze.' } : {}),
               elapsedMs: ev.elapsedMs ?? prev.elapsedMs,
               promptTokens: ev.promptTokens ?? prev.promptTokens,
               completionTokens: ev.completionTokens ?? prev.completionTokens,
@@ -433,7 +432,6 @@ export function ModelLabTab() {
           lanes: [{
             laneId: target.laneId,
             model: target.model,
-            maxTokens: target.maxTokens,
             ...(sentEffort ? { reasoningEffort: sentEffort } : {})
           }]
         })
@@ -451,13 +449,6 @@ export function ModelLabTab() {
   const runSingleLane = (laneId: string) => {
     const target = lanes.find(l => l.laneId === laneId)
     if (target) void launchLanes([target])
-  }
-  const retryLaneWithMaxTokens = (laneId: string, nextMax: number) => {
-    const clamped = Math.max(256, Math.min(16384, nextMax))
-    const target = lanes.find(l => l.laneId === laneId)
-    if (!target) return
-    patchLane(laneId, { maxTokens: clamped })
-    void launchLanes([{ ...target, maxTokens: clamped }])
   }
   const stopSingleLane = (laneId: string) => {
     const target = lanes.find(l => l.laneId === laneId)
@@ -480,7 +471,7 @@ export function ModelLabTab() {
         prompt: buildJudgePrompt(prompt, system, lanes),
         system: 'You are an objective LLM benchmark evaluator. Score strictly on evidence in the outputs provided.',
         enforcePolicy,
-        lanes: [{ laneId: 'judge', model: judge.model, temperature: 0.2, maxTokens: 6144 }]
+        lanes: [{ laneId: 'judge', model: judge.model, temperature: 0.2 }]
       })
     } catch (err) {
       const msg = ipcMessage(err)
@@ -596,26 +587,33 @@ export function ModelLabTab() {
       if (present.length < 2) return null
       return mode === 'max' ? Math.max(...present) : Math.min(...present)
     }
+    const pctOf = (v: number | undefined, max: number): number | undefined => {
+      if (v === undefined || !Number.isFinite(v) || v <= 0 || max <= 0) return undefined
+      return Math.max(4, Math.min(100, (v / max) * 100))
+    }
 
-    const overviewSpecs = [
+    const overviewSpecs: Array<{ label: string; cells: Array<{ text: string; best: boolean; pct?: number }> }> = [
       (() => {
         const raw = lanes.map(l => benchmarks[l.model]?.intelligenceIndex)
         const best = numericWinner(raw, 'max')
-        return { label: 'Intelligence', cells: raw.map(v => ({ text: v !== undefined ? v.toFixed(1) : '—', best: v !== undefined && best !== null && v === best })) }
+        return { label: 'Intelligence', cells: raw.map(v => ({ text: v !== undefined ? v.toFixed(1) : '—', best: v !== undefined && best !== null && v === best, pct: pctOf(v, 100) })) }
       })(),
       (() => {
         const raw = lanes.map(l => benchmarks[l.model]?.latencyP50Sec)
         const best = numericWinner(raw, 'min')
-        return { label: 'Latency (p50)', cells: raw.map(v => ({ text: v !== undefined ? `${v.toFixed(2)}s` : '—', best: v !== undefined && best !== null && v === best })) }
+        const max = Math.max(0, ...raw.map(v => v ?? 0))
+        return { label: 'Latency (p50)', cells: raw.map(v => ({ text: v !== undefined ? `${v.toFixed(2)}s` : '—', best: v !== undefined && best !== null && v === best, pct: pctOf(v, max) })) }
       })(),
       (() => {
         const raw = lanes.map(l => benchmarks[l.model]?.throughputP50Tps)
         const best = numericWinner(raw, 'max')
-        return { label: 'Speed (p50)', cells: raw.map(v => ({ text: v !== undefined ? `${Math.round(v)} tok/s` : '—', best: v !== undefined && best !== null && v === best })) }
+        const max = Math.max(0, ...raw.map(v => v ?? 0))
+        return { label: 'Speed (p50)', cells: raw.map(v => ({ text: v !== undefined ? `${Math.round(v)} tok/s` : '—', best: v !== undefined && best !== null && v === best, pct: pctOf(v, max) })) }
       })(),
       (() => {
         const raw = lanes.map(l => catalogById.get(l.model)?.in)
         const best = numericWinner(raw, 'min')
+        const max = Math.max(0, ...raw.map(v => v ?? 0))
         return {
           label: 'Price ($/M)',
           cells: lanes.map((l, idx) => {
@@ -624,7 +622,7 @@ export function ModelLabTab() {
             const text = c && c.in !== undefined && c.out !== undefined
               ? `${fmtUsd(c.in, true)} / ${fmtUsd(c.out, true)}`
               : b?.inputPrice ? `${b.inputPrice.replace(' / M tokens', '')} / ${(b.outputPrice ?? '—').replace(' / M tokens', '')}` : '—'
-            return { text, best: raw[idx] !== undefined && best !== null && raw[idx] === best }
+            return { text, best: raw[idx] !== undefined && best !== null && raw[idx] === best, pct: pctOf(raw[idx], max) }
           })
         }
       })(),
@@ -675,7 +673,7 @@ export function ModelLabTab() {
       const best = numericWinner(raw, 'max')
       return {
         label,
-        cells: raw.map(v => ({ text: v !== undefined ? v.toFixed(1) : '—', best: v !== undefined && best !== null && v === best }))
+        cells: raw.map(v => ({ text: v !== undefined ? v.toFixed(1) : '—', best: v !== undefined && best !== null && v === best, pct: pctOf(v, 100) }))
       }
     })
 
@@ -1003,16 +1001,20 @@ export function ModelLabTab() {
                         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
                           <IntelligenceBarChart lanes={lanes} benchmarks={benchmarks} />
 
-                          <div className="overflow-x-auto rounded-md border border-ln/80 bg-bg">
-                            <table className="w-full text-left text-xs" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+                          <div className="rounded-md border border-ln/80 bg-bg">
+                            <table className="w-full table-fixed text-left text-xs" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+                              <colgroup>
+                                <col className="w-32" />
+                                {lanes.map(l => <col key={l.laneId} />)}
+                              </colgroup>
                               <thead>
                                 <tr>
-                                  <th className="sticky top-0 z-10 whitespace-nowrap border-b border-ln2/60 bg-sf3 px-2.5 py-1.5 font-medium text-tx">Metric</th>
+                                  <th className="sticky top-0 z-10 whitespace-nowrap rounded-tl-md border-b border-ln2/60 bg-sf3 px-2.5 py-1.5 font-medium text-tx">Metric</th>
                                   {lanes.map((l, i) => (
-                                    <th key={l.laneId} className="sticky top-0 z-10 whitespace-nowrap border-b border-ln2/60 bg-sf3 px-2.5 py-1.5 text-right font-medium text-tx">
-                                      <span className="inline-flex items-center justify-end gap-1.5">
+                                    <th key={l.laneId} className={`sticky top-0 z-10 whitespace-nowrap border-b border-l border-ln2/60 border-l-ln/55 bg-sf3 px-2.5 py-1.5 text-right font-medium text-tx ${i === lanes.length - 1 ? 'rounded-tr-md' : ''}`}>
+                                      <span className="inline-flex max-w-full items-center justify-end gap-1.5">
                                         <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                                        <span className="num">M{i + 1} · {shortModel(l.model)}</span>
+                                        <span className="num truncate">M{i + 1} · {shortModel(l.model)}</span>
                                       </span>
                                     </th>
                                   ))}
@@ -1021,10 +1023,21 @@ export function ModelLabTab() {
                               <tbody>
                                 {specRows.map((row, rowIdx) => (
                                   <tr key={row.label} className={`${rowIdx % 2 === 1 ? 'bg-bg2/45' : ''} hover:bg-sf2/40`}>
-                                    <td className="whitespace-nowrap border-b border-ln/45 px-2.5 py-1.5 text-tx2">{row.label}</td>
+                                    <td className="truncate whitespace-nowrap border-b border-ln/45 px-2.5 py-1.5 text-tx2">{row.label}</td>
                                     {row.cells.map((cell, idx) => (
-                                      <td key={idx} className={`num whitespace-nowrap border-b border-ln/45 px-2.5 py-1.5 text-right ${cell.best ? 'font-semibold text-ps' : 'text-tx'}`}>
-                                        {row.label === 'Modalities' ? <ModalityIcons raw={cell.text} /> : cell.text}
+                                      <td key={idx} className={`num whitespace-nowrap border-b border-l border-ln/45 border-l-ln/55 px-2.5 py-1.5 text-right ${cell.best ? 'font-semibold text-ps' : 'text-tx'}`}>
+                                        {row.label === 'Modalities' ? (
+                                          <ModalityIcons raw={cell.text} />
+                                        ) : cell.pct !== undefined ? (
+                                          <div className="flex items-center justify-end gap-2">
+                                            <div className="min-w-[28px] flex-1" data-table-bar>
+                                              <BarTrack segments={[{ pct: cell.pct, color: laneColor(idx), opacity: cell.best ? 0.96 : 0.78 }]} className="h-1.5" />
+                                            </div>
+                                            <span className="shrink-0">{cell.text}</span>
+                                          </div>
+                                        ) : (
+                                          <span className="block truncate">{cell.text}</span>
+                                        )}
                                       </td>
                                     ))}
                                   </tr>
@@ -1237,33 +1250,26 @@ export function ModelLabTab() {
                             ) : lane.text || lane.reasoning || lane.status === 'done' ? (
                               <>
                                 {lane.status === 'done' && !lane.text.trim() ? (() => {
-                                  const hitReasoningCap = Boolean(lane.reasoning?.trim() || (lane.reasoningTokens && lane.reasoningTokens > 0))
-                                  const nextMax = Math.min(16384, Math.max(8192, lane.maxTokens * 2))
-                                  const canRaise = nextMax > lane.maxTokens
+                                  const hitReasoningOnly = Boolean(lane.reasoning?.trim() || (lane.reasoningTokens && lane.reasoningTokens > 0))
                                   return (
                                     <div role="status" className="mb-3 space-y-2 rounded-lg border border-ln bg-sf2 p-3.5 text-xs">
                                       <div className="flex items-start gap-2">
                                         <AlertTriangle size={15} strokeWidth={1.7} className="mt-0.5 shrink-0 text-ng" />
                                         <div className="min-w-0 flex-1 space-y-1">
                                           <p className="font-semibold text-ng">
-                                            {hitReasoningCap
-                                              ? `No visible answer — model spent all ${fmtInt(lane.completionTokens ?? lane.maxTokens)} output tokens on reasoning`
+                                            {hitReasoningOnly
+                                              ? `No visible answer — model stopped after ${fmtInt(lane.completionTokens ?? lane.reasoningTokens)} reasoning tokens`
                                               : 'Model finished without returning visible text'}
                                           </p>
                                           <p className="leading-relaxed text-tx2">
-                                            {hitReasoningCap
-                                              ? 'Lower the thinking level in the header, raise Max Tokens, or inspect the reasoning trace below.'
+                                            {hitReasoningOnly
+                                              ? 'Lower the thinking level in the header or inspect the reasoning trace below.'
                                               : 'The upstream provider closed the stream with zero content tokens.'}
                                           </p>
                                         </div>
                                       </div>
                                       <div className="flex flex-wrap items-center gap-2">
-                                        {hitReasoningCap && canRaise ? (
-                                          <button type="button" className="btn btn-secondary !h-7 text-xs" disabled={!prompt.trim()} onClick={() => retryLaneWithMaxTokens(lane.laneId, nextMax)}>
-                                            <RotateCcw size={12} strokeWidth={1.6} />Raise to {nextMax.toLocaleString()} &amp; Retry
-                                          </button>
-                                        ) : null}
-                                        <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={!prompt.trim()} onClick={() => runSingleLane(lane.laneId)}>
+                                        <button type="button" className="btn btn-secondary !h-7 text-xs" disabled={!prompt.trim()} onClick={() => runSingleLane(lane.laneId)}>
                                           <RotateCcw size={12} strokeWidth={1.6} />Retry lane
                                         </button>
                                       </div>

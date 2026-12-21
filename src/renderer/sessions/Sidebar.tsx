@@ -1,6 +1,6 @@
-import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, ExternalLink, Filter, FlaskConical, Folder, FolderTree, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, Puzzle, RotateCcw, Rows3, Search, Settings, SquarePen, Tag, X } from 'lucide-react'
+import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, Monitor, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { SessionHit } from '../../shared/types'
+import type { HermesInstance, SessionHit } from '../../shared/types'
 import { queuedSettlement, type TurnState } from '../chat/reduceTurn'
 import { liveStores, onPaneStoresChange, openBeside, paneStore } from '../chat/panes'
 import { useChat } from '../chat/useChat'
@@ -8,7 +8,7 @@ import { Orb } from '../context/Orb'
 import { orbFor } from '../context/orbMap'
 import { PLUGIN_TABS, usePluginTabs } from '../plugins/registry'
 import { terminalReady } from '../viewport/terminalRegistry'
-import { openArtifacts, openCapabilities, openModelLab, openPlugin, openProject, openSettings, openTerminal, useTabs } from '../viewport/useTabs'
+import { openArtifacts, openCapabilities, openModelLab, openPlugin, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
 import { Menu } from '../ui/Menu'
 import { useCronPanel } from '../cron/CronPanel'
 import { isFailedStatus, isPaused } from '../cron/cronLogic'
@@ -20,6 +20,7 @@ import { RowMenu } from './RowMenu'
 import { checkTitle, type MutateAction, type RowAction, terminalCommand } from './rowActions'
 import { mutateSession } from './sessionActions'
 import { useListPrefs, useSessionOrder, useSessions, watchSessions } from './useSessions'
+import { useInstances } from './useInstances'
 import { syncWatch, useWatch } from './watch'
 
 const shortModel = (slug: string) => (slug ?? '').split('/').pop() ?? ''
@@ -233,10 +234,196 @@ function subscribeStores(notify: () => void): () => void {
   return () => { offTabs(); offPanes(); subs.forEach(off => off()) }
 }
 
+const INSTANCE_DOT: Record<HermesInstance['state'], string> = {
+  online: 'bg-ps',
+  connecting: 'session-dot-working session-dot-pulse',
+  asleep: 'bg-ng',
+  offline: 'bg-n2',
+  unknown: 'bg-n2'
+}
+
+const instanceBadge = (inst: HermesInstance): string => {
+  if (inst.kind === 'local') return inst.state === 'online' ? 'Local' : inst.state === 'connecting' ? 'Starting' : 'Offline'
+  if (inst.state === 'connecting') return inst.kind === 'cloud' ? 'Waking…' : 'Connecting…'
+  if (inst.kind === 'cloud') return inst.state === 'asleep' ? 'Asleep' : inst.state === 'online' ? 'Awake' : 'Offline'
+  return inst.state === 'online' ? 'Online' : 'Offline'
+}
+
+function InstancesSection() {
+  const instances = useInstances(s => s.instances)
+  const activeId = useInstances(s => s.activeId)
+  const refreshing = useInstances(s => s.refreshing)
+  const switching = useInstances(s => s.switching)
+  const error = useInstances(s => s.error)
+  const load = useInstances(s => s.load)
+  const selectInstance = useInstances(s => s.select)
+  const quickSend = useInstances(s => s.quickSend)
+
+  const [quickId, setQuickId] = useState<string | null>(null)
+  const [quickText, setQuickText] = useState('')
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [quickResult, setQuickResult] = useState<{ id: string; ok: boolean; text: string } | null>(null)
+
+  const sendQuick = async (inst: HermesInstance) => {
+    const body = quickText.trim()
+    if (!body || quickBusy) return
+    setQuickBusy(true)
+    setQuickResult(null)
+    try {
+      const res = await quickSend(inst.id, body)
+      if (res.ok) {
+        setQuickText('')
+        setQuickResult({ id: inst.id, ok: true, text: res.reply?.trim() || 'Delivered to Bot Chat.' })
+      } else {
+        setQuickResult({ id: inst.id, ok: false, text: res.error || 'Could not send message.' })
+      }
+    } finally {
+      setQuickBusy(false)
+    }
+  }
+
+  return (
+    <div className="shrink-0 px-2" data-instances-section>
+      <SectionHead label="Instances">
+        <button
+          type="button"
+          className="icon-btn !h-6 !w-6"
+          aria-label="Refresh connected instances"
+          title="Refresh connected Nous Cloud and home-network Hermes instances"
+          disabled={refreshing}
+          onClick={() => void load(true)}
+        >
+          <RefreshCw size={13} strokeWidth={1.5} className={refreshing ? 'animate-spin text-ac' : ''} />
+        </button>
+      </SectionHead>
+      <div className="max-h-[176px] overflow-y-auto" role="list" aria-label="Hermes instances">
+        {instances.map(inst => {
+          const active = inst.id === activeId
+          const Icon = inst.kind === 'local' ? Monitor : inst.kind === 'cloud' ? Cloud : Server
+          const isQuick = quickId === inst.id
+          const tip = [
+            `${inst.name} (${inst.detail})`,
+            inst.note,
+            inst.kind === 'cloud' && inst.state === 'asleep'
+              ? 'Sleeping on Nous Cloud. Click to wake and open its sessions directly here.'
+              : active
+                ? 'Active Hermes instance shown in Sessions below.'
+                : 'Click to switch Sessions and chat directly to this Hermes instance.'
+          ].filter(Boolean).join(' · ')
+          return (
+            <div key={inst.id} role="listitem" className="mb-0.5">
+              <div
+                className="row group w-full gap-1.5"
+                data-instance={inst.id}
+                data-instance-kind={inst.kind}
+                data-instance-state={inst.state}
+                aria-current={active ? 'true' : undefined}
+              >
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  disabled={switching && !active}
+                  title={tip}
+                  onClick={() => void selectInstance(inst.id)}
+                >
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${INSTANCE_DOT[inst.state]}`} aria-hidden="true" />
+                  <Icon size={14} strokeWidth={1.5} className="shrink-0 text-tx2" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{inst.name}</span>
+                  <span className="sb-meta shrink-0">{instanceBadge(inst)}</span>
+                </button>
+                {inst.kind !== 'local' ? (
+                  <div className={`flex shrink-0 items-center gap-0.5 ${isQuick ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                    <button
+                      type="button"
+                      className={`icon-btn !h-5 !w-5 ${isQuick ? '!text-ac' : ''}`}
+                      data-instance-quick={inst.id}
+                      aria-label={`Quick message ${inst.name}`}
+                      title={`Send a fast direct Bot Chat message to ${inst.name} without switching sessions`}
+                      onClick={e => {
+                        e.stopPropagation()
+                        setQuickId(cur => (cur === inst.id ? null : inst.id))
+                        setQuickResult(null)
+                      }}
+                    >
+                      <Send size={11} strokeWidth={1.6} />
+                    </button>
+                    {inst.dashboardUrl ? (
+                      <button
+                        type="button"
+                        className="icon-btn !h-5 !w-5"
+                        data-instance-dashboard={inst.id}
+                        aria-label={`Open ${inst.name} cloud dashboard`}
+                        title={`Open ${inst.name}'s Nous Cloud dashboard in a canvas browser tab`}
+                        onClick={e => { e.stopPropagation(); openWeb(inst.dashboardUrl!) }}
+                      >
+                        <ExternalLink size={11} strokeWidth={1.6} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              {inst.error ? <p role="alert" className="px-2 pb-1 sb-meta !text-rk">{inst.error}</p> : null}
+              {isQuick ? (
+                <form
+                  className="mx-1 mb-1 mt-1 rounded-md border border-ln-soft bg-bg3 p-1.5"
+                  data-instance-quick-form={inst.id}
+                  onSubmit={e => { e.preventDefault(); void sendQuick(inst) }}
+                >
+                  <div className="flex items-center gap-1">
+                    <input
+                      className="input !h-6 min-w-0 flex-1 !px-2 text-xs"
+                      autoFocus
+                      disabled={quickBusy}
+                      aria-label={`Direct message to ${inst.name}`}
+                      placeholder={`Message ${inst.name} (Bot Chat)…`}
+                      value={quickText}
+                      onChange={e => setQuickText(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setQuickId(null) } }}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary !h-6 shrink-0 !px-2 text-xs"
+                      disabled={quickBusy || !quickText.trim()}
+                      title={`Send directly to ${inst.name}'s Bot Chat`}
+                    >
+                      {quickBusy ? '…' : 'Send'}
+                    </button>
+                  </div>
+                  {quickResult && quickResult.id === inst.id ? (
+                    <div className="mt-1.5 flex items-start gap-1.5 text-xs">
+                      <p className={`min-w-0 flex-1 line-clamp-3 whitespace-pre-wrap break-words ${quickResult.ok ? 'text-tx2' : 'text-rk'}`}>
+                        {quickResult.text}
+                      </p>
+                      {quickResult.ok ? (
+                        <button
+                          type="button"
+                          className="btn btn-quiet !h-5 shrink-0 !px-1.5 text-xs text-ac"
+                          title={`Switch Sessions to ${inst.name}`}
+                          onClick={() => { setQuickId(null); void selectInstance(inst.id) }}
+                        >
+                          Open
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </form>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+      {error ? <p role="alert" className="px-2 pb-1 sb-meta !text-rk">{error}</p> : null}
+    </div>
+  )
+}
+
 export function Sidebar() {
   const { rows, selected, loading, error, select, truncated } = useSessions()
   const openMessages = useChat(s => s.rows.length)
   const warm = useChat(s => s.warm) // made ahead of its first message: not a conversation to list yet
+  const activeInstanceId = useInstances(s => s.activeId)
+  const activeInstance = useInstances(s => s.instances.find(i => i.id === s.activeId) ?? null)
+  const selectInstance = useInstances(s => s.select)
   const [query, setQuery] = useState('')
   const { prefs, set: setPrefs, reset: resetPrefs } = useListPrefs()
   const includeCron = prefs.cron
@@ -355,10 +542,11 @@ export function Sidebar() {
   const byCost = prefs.order === 'cost'
   useEffect(() => {
     if (!byCost) return
+    if (activeInstanceId !== 'local') { setCosts({}); return }
     let live = true
     const timer = setTimeout(() => { void window.shell.sessionCosts().then(c => { if (live) setCosts(c) }).catch(() => {}) }, 150)
     return () => { live = false; clearTimeout(timer) }
-  }, [byCost, rows])
+  }, [byCost, rows, activeInstanceId])
   const manualIds = useSessionOrder(s => s.ids)
   const groups = useMemo(() => groupSessions(filtered, now, { query, includeCron, ...filters, order: prefs.order, group: prefs.group, costs, manual: manualIds }), [filtered, query, includeCron, filters, prefs.order, prefs.group, now, costs, manualIds])
   // A row dragged to a new place: the drag is ours only with our own mime type; the line shows where it lands, inside its own group.
@@ -514,11 +702,23 @@ export function Sidebar() {
           ) : null}
         </label>
       </nav>
+      <InstancesSection />
       {error ? <p role="alert" className="px-3 sb-meta !text-rk">Could not load sessions: {error}</p> : null}
       {actionError && !deleting ? <p role="alert" className="px-3 sb-meta !text-rk">{actionError}</p> : null}
       {/* Permanent Sessions header with Filter button so enabling "Only running" can never hide the control that turns it off. */}
       <div className="shrink-0 px-2">
-        <SectionHead label="Sessions">
+        <SectionHead label={activeInstanceId !== 'local' && activeInstance ? `Sessions · ${activeInstance.name}` : 'Sessions'}>
+          {activeInstanceId !== 'local' ? (
+            <button
+              type="button"
+              className="btn btn-quiet !h-5 !px-1.5 text-xs text-ac"
+              data-back-to-local
+              title="Switch back to This device's local sessions"
+              onClick={() => void selectInstance('local')}
+            >
+              Local
+            </button>
+          ) : null}
           <Menu bare title={activeFilters ? `Order, group and filter sessions (changed${narrowed ? `: ${filterSummary({ status: prefs.status, folders: liveF })}` : ''})` : 'Order, group and filter sessions'} tip={activeFilters ? `Choose how the sessions are ordered, grouped and filtered. This view is changed${narrowed ? `: ${filterSummary({ status: prefs.status, folders: liveF })}` : ''}.` : 'Choose how the sessions are ordered, grouped and filtered'} width={224}
             icon={<span className="relative inline-flex"><Filter size={14} strokeWidth={1.5} className={activeFilters ? 'text-ac' : ''} />{activeFilters ? <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-ac" /> : null}</span>}>
             {() => <FilterMenu prefs={prefs} setPrefs={setPrefs} folders={folders} showArchived={showArchived} setShowArchived={setShowArchived} active={activeFilters} reset={resetAll} />}

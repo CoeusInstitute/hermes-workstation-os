@@ -10,6 +10,91 @@ import { subscribeWindowFocus } from './windowFocus'
 const ICON = { size: 14, strokeWidth: 1.5, className: 'shrink-0 text-tx3' } as const
 const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
 
+type EditableField = HTMLTextAreaElement | HTMLInputElement
+
+const isEditableField = (node: Element | null): node is EditableField =>
+  Boolean(node && (node instanceof HTMLTextAreaElement || (node instanceof HTMLInputElement && !/^(button|checkbox|radio|submit|reset|file|image|range|color|hidden)$/i.test(node.type))))
+
+const isWordChar = (ch: string | undefined) => Boolean(ch && /[\p{L}\p{N}_'-]/u.test(ch))
+
+/** Resolves the exact `[start, end]` range of a misspelled word in a host `<textarea>`/`<input>` using the right-click caret
+ *  so replacements stay deterministic even when focus shifts, keyboard nav runs, or Chromium's `replaceMisspelling` no-ops. */
+export function findMisspelledRange(
+  text: string,
+  word: string,
+  caretStart: number,
+  caretEnd: number
+): { start: number; end: number } | null {
+  if (!text || !word) return null
+  const matches: Array<{ start: number; end: number }> = []
+  let pos = 0
+  while (pos <= text.length - word.length) {
+    const idx = text.indexOf(word, pos)
+    if (idx < 0) break
+    const end = idx + word.length
+    const leftOk = idx === 0 || !isWordChar(text[idx - 1])
+    const rightOk = end === text.length || !isWordChar(text[end])
+    if (leftOk && rightOk) matches.push({ start: idx, end })
+    pos = idx + 1
+  }
+  if (matches.length === 0) return null
+  const lo = Math.min(caretStart, caretEnd)
+  const hi = Math.max(caretStart, caretEnd)
+  // Exact hit: caret/selection sits inside or touches the right-clicked word.
+  const touching = matches.find(m => m.start <= hi && m.end >= lo)
+  if (touching) return touching
+  // Single unambiguous match in the field (e.g. right-clicked while field was unfocused).
+  if (matches.length === 1) return matches[0]
+  // Nearest match only when immediately adjacent to the caret so we never overwrite a distant duplicate.
+  let nearest: { start: number; end: number } | null = null
+  let bestDist = Infinity
+  for (const m of matches) {
+    const dist = hi < m.start ? m.start - hi : lo > m.end ? lo - m.end : 0
+    if (dist < bestDist) { bestDist = dist; nearest = m }
+  }
+  return bestDist <= 2 ? nearest : null
+}
+
+/** Synchronously replaces `[start, end]` inside a React-controlled host `<textarea>` or `<input>`, preserving native
+ *  `Ctrl+Z` undo via `execCommand('insertText')` and falling back to the native value setter + `input` event. */
+export function replaceHostTextRange(
+  el: EditableField,
+  start: number,
+  end: number,
+  replacement: string
+): boolean {
+  if (!el.isConnected) return false
+  const before = el.value
+  if (start < 0 || end < start || end > before.length) return false
+  const expected = before.slice(0, start) + replacement + before.slice(end)
+  const nextCaret = start + replacement.length
+  el.focus({ preventScroll: true })
+  el.setSelectionRange(start, end)
+  try {
+    if (typeof document.execCommand === 'function') {
+      document.execCommand('insertText', false, replacement)
+    }
+  } catch { /* fall back to native setter below */ }
+  if (el.value === expected) {
+    try { el.setSelectionRange(nextCaret, nextCaret) } catch { /* ignore */ }
+    return true
+  }
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  if (setter) setter.call(el, expected)
+  else el.value = expected
+  try { el.setSelectionRange(nextCaret, nextCaret) } catch { /* ignore */ }
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  return el.value === expected
+}
+
+interface HostSpellTarget {
+  el: EditableField
+  caretStart: number
+  caretEnd: number
+  range: { start: number; end: number } | null
+}
+
 /** Host window right-click context menu: spelling corrections on misspelled words, Cut/Copy/Paste/Select all + Save prompt
  *  to library in the message box, and Copy / Copy & insert in chat / Add to Notes-Vault for highlighted text everywhere. */
 export function SpellMenu() {
@@ -17,14 +102,65 @@ export function SpellMenu() {
   const [inComposer, setInComposer] = useState(false)
   const [inTranscript, setInTranscript] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
+  const lastContextField = useRef<{ el: EditableField; caretStart: number; caretEnd: number; at: number } | null>(null)
+  const hostTarget = useRef<HostSpellTarget | null>(null)
+
+  useEffect(() => {
+    const onContext = (event: MouseEvent) => {
+      const node = event.target instanceof Element ? event.target : null
+      const field = node?.closest('textarea, input') ?? null
+      if (isEditableField(field)) {
+        lastContextField.current = {
+          el: field,
+          caretStart: field.selectionStart ?? 0,
+          caretEnd: field.selectionEnd ?? 0,
+          at: Date.now()
+        }
+      } else {
+        lastContextField.current = null
+      }
+    }
+    window.addEventListener('contextmenu', onContext, true)
+    return () => window.removeEventListener('contextmenu', onContext, true)
+  }, [])
+
   useEffect(() => window.shell.onSpellMenu(next => {
-    const active = document.activeElement as HTMLElement | null
+    let field: EditableField | null = null
+    let caretStart = 0
+    let caretEnd = 0
+    if (typeof next.contentsId !== 'number') {
+      const recent = lastContextField.current
+      if (recent && Date.now() - recent.at < 1500 && recent.el.isConnected) {
+        field = recent.el
+        caretStart = field.selectionStart ?? recent.caretStart
+        caretEnd = field.selectionEnd ?? recent.caretEnd
+      } else {
+        const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(next.x, next.y) : null
+        const candidate = hit?.closest('textarea, input') ?? document.activeElement
+        if (isEditableField(candidate)) {
+          field = candidate
+          caretStart = candidate.selectionStart ?? 0
+          caretEnd = candidate.selectionEnd ?? 0
+        }
+      }
+    }
+    hostTarget.current = field
+      ? {
+          el: field,
+          caretStart,
+          caretEnd,
+          range: next.word ? findMisspelledRange(field.value, next.word, caretStart, caretEnd) : null
+        }
+      : null
+
+    const active = (field ?? document.activeElement) as HTMLElement | null
     setInComposer(Boolean(active && (active.hasAttribute('data-composer-input') || active.closest('[data-composer-input]'))))
     const selNode = window.getSelection()?.anchorNode
     const selEl = selNode?.nodeType === 1 ? selNode as HTMLElement : selNode?.parentElement
     setInTranscript(Boolean(selEl?.closest('[data-transcript]')))
     setMenu(next)
   }), [])
+
   useEffect(() => {
     if (!menu) return
     const close = () => setMenu(null)
@@ -78,18 +214,32 @@ export function SpellMenu() {
       })
       return
     }
+    const target = hostTarget.current
+    if (target?.el?.isConnected) target.el.focus({ preventScroll: true })
     fn()
   }
 
   const pick = (word: string) => {
     const cid = menu.contentsId
+    const origWord = menu.word
+    const target = typeof cid !== 'number' ? hostTarget.current : null
     setMenu(null)
+    if (target?.el?.isConnected && origWord) {
+      const range = target.range && target.el.value.slice(target.range.start, target.range.end) === origWord
+        ? target.range
+        : findMisspelledRange(target.el.value, origWord, target.caretStart, target.caretEnd)
+      if (range && replaceHostTextRange(target.el, range.start, range.end, word)) {
+        return
+      }
+    }
     runOnTarget(cid, () => { void window.shell.spellReplace(word, cid).catch(() => {}) })
   }
   const learn = () => {
     const { word, contentsId } = menu
+    const target = typeof contentsId !== 'number' ? hostTarget.current : null
     setMenu(null)
     focusWebviewByContentsId(contentsId)
+    if (target?.el?.isConnected) target.el.focus({ preventScroll: true })
     void window.shell.spellLearn(word, contentsId).catch(() => {})
   }
   const copySelection = () => {
@@ -138,7 +288,7 @@ export function SpellMenu() {
       {/* Transparent catch-layer so clicking back onto an out-of-process `<webview>` dismisses the menu cleanly without stealing focus. */}
       <div className="fixed inset-0 z-[119]" onMouseDown={e => { e.preventDefault(); setMenu(null) }} onContextMenu={e => { e.preventDefault(); setMenu(null) }} />
       {/* The panel never takes the keyboard on mousedown: the caret and text selection stay intact until the verb runs. */}
-      <div ref={panel} role="menu" aria-label={ariaLabel} data-spell-menu className="menu-panel no-drag fixed z-[120]" style={{ left, top, width }}
+      <div ref={panel} role="menu" aria-label={ariaLabel} data-spell-menu className="menu-panel context-menu-panel no-drag fixed z-[120]" style={{ left, top, width }}
         onMouseDown={event => event.preventDefault()} onKeyDown={event => menuKeys(event, () => setMenu(null))}>
         {hasSpell ? (
           <>

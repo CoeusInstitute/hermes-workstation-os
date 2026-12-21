@@ -1,6 +1,6 @@
 import type { WebviewTag } from 'electron'
-import { AlertTriangle, ArrowLeft, ArrowRight, Building2, Calendar, ChevronDown, ChevronUp, Clock, ExternalLink, Globe, KeyRound, LogIn, Mail, MessageSquare, Minus, Plus, RotateCw, Search, Star, Upload, User, Wand2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Bot, Building2, Calendar, ChevronDown, ChevronUp, Clock, ExternalLink, Globe, Hand, KeyRound, LogIn, Mail, MessageSquare, Minus, Plus, RotateCw, Search, Star, Upload, User, Wand2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { BROWSER_PROFILES, partitionForProfile, type BrowserProfile } from '../../shared/browserProfiles'
 import { pickBestFavicon } from '../../shared/favicon'
@@ -12,6 +12,7 @@ import { setTabSleepHold } from './activated'
 import { AnnotateCard, AnnotateControls } from './AnnotateUI'
 import { bookmarkKey, useBookmarks } from './bookmarks'
 import { BookmarksBar, useBookmarksBar } from './BookmarksBar'
+import { getAgentUseSnapshot, subscribeAgentUse, takeOverTab } from './bridgeHost'
 import { guardLoginFill } from './pageMarks'
 import { buildAddressSuggestions, useBrowserHistory } from './browserHistory'
 import { BrowserDock, type DockSection } from './BrowserDock'
@@ -111,6 +112,16 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [findMatch, setFindMatch] = useState({ active: 0, total: 0 })
+  const agentUse = useSyncExternalStore(subscribeAgentUse, getAgentUseSnapshot)[id]
+  const agentControlling = agentUse?.mode === 'drive'
+  const [takeoverPrompt, setTakeoverPrompt] = useState(false)
+  useEffect(() => { if (!agentControlling) setTakeoverPrompt(false) }, [agentControlling])
+  useEffect(() => {
+    if (!takeoverPrompt) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setTakeoverPrompt(false) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [takeoverPrompt])
   const [selectedFillId, setSelectedFillId] = useState('')
   const [dismissedAutofillUrl, setDismissedAutofillUrl] = useState<string | null>(null)
   const [filledUrl, setFilledUrl] = useState<string | null>(null)
@@ -1233,6 +1244,74 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
             onSave={andFlush => void annotate.saveDraft(andFlush)}
             onCancel={() => void annotate.cancelDraft()}
           />
+        ) : null}
+        {agentControlling ? (
+          <div
+            data-agent-blocker
+            role="presentation"
+            className="canvas-agent-shield absolute inset-0 z-20 flex flex-col items-center justify-center p-4"
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation() }}
+            onClick={e => { e.preventDefault(); e.stopPropagation(); setTakeoverPrompt(true) }}
+            onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setTakeoverPrompt(true) }}
+          >
+            <div
+              data-agent-banner
+              role="status"
+              aria-live="polite"
+              className="glass-menu absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-xs"
+              onMouseDown={e => e.stopPropagation()}
+              onClick={e => e.stopPropagation()}
+            >
+              <span className="canvas-tab-bot-active inline-flex text-[color:var(--g-new)]" aria-hidden="true">
+                <Bot size={13} strokeWidth={1.75} />
+              </span>
+              <span className="font-medium text-tx">Hermes is controlling this tab</span>
+              <button
+                type="button"
+                className="btn btn-primary !h-6 !px-2.5 text-xs"
+                onClick={() => { setTakeoverPrompt(false); takeOverTab(id) }}
+              >
+                <Hand size={12} strokeWidth={1.7} />Take over
+              </button>
+            </div>
+            {takeoverPrompt ? (
+              <div
+                data-agent-takeover-prompt
+                role="dialog"
+                aria-modal="true"
+                aria-label="Hermes is controlling this tab"
+                className="glass-menu z-30 flex w-full max-w-sm flex-col items-center gap-3 rounded-lg p-5 text-center"
+                onMouseDown={e => e.stopPropagation()}
+                onClick={e => e.stopPropagation()}
+              >
+                <span className="canvas-tab-bot-active flex h-10 w-10 items-center justify-center rounded-full bg-bg2 text-[color:var(--g-new)]" aria-hidden="true">
+                  <Bot size={20} strokeWidth={1.75} />
+                </span>
+                <div className="flex flex-col gap-1">
+                  <h2 className="text-sm font-semibold text-tx">Hermes is controlling this tab</h2>
+                  <p className="text-xs text-tx2">
+                    Clicking this page can interrupt the agent&apos;s active steps. Take over to stop Hermes from using this tab.
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => { setTakeoverPrompt(false); takeOverTab(id) }}
+                  >
+                    <Hand size={14} strokeWidth={1.6} />Take over
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() => setTakeoverPrompt(false)}
+                  >
+                    Let Hermes continue
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {/* Mount BrowserDock only on the active tab so hidden background tabs do not retain duplicate bookmark/history DOM trees. */}

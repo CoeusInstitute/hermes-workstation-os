@@ -21,7 +21,7 @@ export const MAIN_METHODS = ['cli.exec', 'runtime.describe', 'llm.oneshot'] as c
 export const USED_EVENTS = [
   'gateway.ready', 'error', 'sessions.changed', 'session.title', 'session.info', 'session.usage', 'cron.changed',
   'message.start', 'message.delta', 'message.interim', 'message.complete', 'reasoning.delta', 'thinking.delta', 'status.update',
-  'tool.start', 'tool.generating', 'tool.progress', 'tool.complete', 'todo.updated',
+  'tool.start', 'tool.generating', 'tool.complete', 'todo.updated',
   'subagent.spawn_requested', 'subagent.start', 'subagent.thinking', 'subagent.tool', 'subagent.progress', 'subagent.complete',
   'moa.progress', 'moa.phase', 'moa.aggregating',
   'request.cancel', 'approval.cancelled', 'connection.request', 'connection.update', 'preview.open', 'preview.close', 'review.summary', 'session.reclaimed', 'notification.show', 'notification.clear', 'session.control.update', 'plugin.card', 'wake.detected', 'prompt.suggestion'
