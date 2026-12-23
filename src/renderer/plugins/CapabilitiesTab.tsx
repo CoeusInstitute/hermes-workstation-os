@@ -1405,7 +1405,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                   </Shelf>
 
                   {pluginCatalogLoading ? (
-                    <div className="mx-auto max-w-md py-4"><TerminalLoader label="Loading the Hermes plugin catalog" detail="Hub" /></div>
+                    <div className="mx-auto max-w-md py-4"><TerminalLoader label="Loading the Hermes plugin catalog" /></div>
                   ) : null}
 
                   {(['official', 'verified'] as const).map(t => {

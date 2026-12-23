@@ -357,7 +357,7 @@ if (!report.runtime.canvasOnPath) {
 }
 
 // 8. Check all bundled files, not just a same-named skill or plugin directory.
-const expectedSkills = ['workstation-canvas', 'hermes-workstation-doctor', 'hermes-workstation-shell', 'rapid-response']
+const expectedSkills = ['workstation-canvas', 'hermes-workstation-doctor', 'hermes-workstation-shell', 'rapid-response', 'kanban']
 try {
   const inventory = JSON.parse(execFileSync(process.execPath, [join(REPO, 'scripts', 'integrations.mjs'), HERMES_HOME],
     { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 70000 }))

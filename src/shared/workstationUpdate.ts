@@ -109,7 +109,7 @@ export function buildWorkstationUpdatePrompt(info?: WorkstationUpdateInfo | null
     '4. Refresh dependencies if `package-lock.json` changed (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -InstallDeps`), ensure `node_modules/electron/dist/electron.exe` exists (`node node_modules/electron/install.js` if missing), and check whether `vendor/` needs syncing against my local Hermes checkout.',
     '5. Run `npm run verify` and require all 5 gates to exit 0 (TypeScript, Vitest, design check, ESLint, production build).',
     '6. Rebuild and swap the packaged app with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -Build` and confirm the output prints `RELEASED` (keep `release/win-unpacked.prev` for rollback).',
-    '7. Refresh the `canvas` CLI shim and bundled Workstation skills (`workstation-canvas`, `hermes-workstation-doctor`, `hermes-workstation-shell`, `rapid-response`) using `node scripts/integrations.mjs` without overwriting any skills I customized.',
+    '7. Refresh the `canvas` CLI shim and bundled Workstation skills (`workstation-canvas`, `hermes-workstation-doctor`, `hermes-workstation-shell`, `rapid-response`, `kanban`) using `node scripts/integrations.mjs` without overwriting any skills I customized.',
     '8. Run `node scripts/doctor.mjs --repo "<clone>" --json`, verify the updated version launches cleanly, and summarize what changed, what was verified, and where the rollback backup lives.',
     '',
     'Strict guardrails (NEVER violate):',

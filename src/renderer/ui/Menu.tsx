@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
+import { useHost } from './host'
 
 /** Where an open panel sits on screen, beside its button. Pure, so the clamping is testable. The panel is fixed to the
  *  window, never to a column, and is kept 8 px inside the window's left edge. */
@@ -19,7 +20,7 @@ export function menuKeys(event: { key: string; currentTarget: Element; preventDe
   if (!items.length) return
   event.preventDefault()
   const down = event.key === 'ArrowDown'
-  const at = items.indexOf(document.activeElement as HTMLElement)
+  const at = items.indexOf(event.currentTarget.ownerDocument.activeElement as HTMLElement)
   items[at < 0 ? (down ? 0 : items.length - 1) : (at + (down ? 1 : -1) + items.length) % items.length].focus()
 }
 
@@ -36,6 +37,7 @@ export function Menu({ label, icon, title, tip, children, up = false, align = 'r
   className?: string
   children: (close: () => void) => ReactNode
 }) {
+  const host = useHost()
   const [place, setPlace] = useState<CSSProperties | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -43,12 +45,12 @@ export function Menu({ label, icon, title, tip, children, up = false, align = 'r
   const byKey = useRef(false)
   const open = place !== null
   // Focus that is inside the panel goes back to the trigger, so a keyboard user is not dropped on the page body.
-  const close = () => { if (panel.current?.contains(document.activeElement)) button.current?.focus(); setPlace(null) }
+  const close = () => { if (panel.current?.contains(host.document.activeElement)) button.current?.focus(); setPlace(null) }
   const toggle = () => {
     if (disabled) return
     if (open || !box.current) return close()
     const rect = box.current.getBoundingClientRect()
-    const view = { width: window.innerWidth, height: window.innerHeight }
+    const view = { width: host.innerWidth, height: host.innerHeight }
     const openUp = up || Boolean(flipHeight && rect.bottom + flipHeight + 12 > view.height && rect.top > view.height - rect.bottom)
     setPlace(panelPlace(rect, view, width, openUp, align))
   }
@@ -64,12 +66,12 @@ export function Menu({ label, icon, title, tip, children, up = false, align = 'r
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } }
     // The panel is outside the button's box now, so a click inside either one is not an outside click.
     const onDown = (event: MouseEvent) => { const t = event.target as Node; if (!box.current?.contains(t) && !panel.current?.contains(t)) close() }
-    window.addEventListener('keydown', onKey, true)
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('resize', close)
-    window.addEventListener('blur', close) // a click into a canvas page raises no mousedown here, only this
-    return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('mousedown', onDown); window.removeEventListener('resize', close); window.removeEventListener('blur', close) }
-  }, [open])
+    host.addEventListener('keydown', onKey, true)
+    host.addEventListener('mousedown', onDown)
+    host.addEventListener('resize', close)
+    host.addEventListener('blur', close) // a click into a canvas page raises no mousedown here, only this
+    return () => { host.removeEventListener('keydown', onKey, true); host.removeEventListener('mousedown', onDown); host.removeEventListener('resize', close); host.removeEventListener('blur', close) }
+  }, [open, host])
 
   return (
     <div ref={box} className={`relative no-drag ${className ?? ''}`}>
@@ -83,7 +85,7 @@ export function Menu({ label, icon, title, tip, children, up = false, align = 'r
       {place ? createPortal(
         <div ref={panel} role="menu" className="menu-panel no-drag z-[100] overflow-y-auto" style={place} onKeyDown={event => menuKeys(event, close)}>
           {children(close)}
-        </div>, document.body) : null}
+        </div>, host.document.body) : null}
     </div>
   )
 }

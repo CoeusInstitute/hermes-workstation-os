@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -179,10 +181,21 @@ bot_peers:
     registerInstancesIpc({ handle: (ch: string, fn: any) => { handlers.set(ch, fn) } }, () => win, host, '1.0.0')
     expect(() => handlers.get('instances:list')!({ sender: { id: 2 } })).toThrow(/workstation window only/)
     expect(() => handlers.get('instances:select')!({ sender: { id: 2 } }, 'local')).toThrow(/workstation window only/)
+    expect(() => handlers.get('instances:wake')!({ sender: { id: 2 } }, 'lan:laptop')).toThrow(/workstation window only/)
   })
 
-  it('Sidebar renders Instances above Sessions, switches to Cloud-Agent-1, and supports inline Quick Send', async () => {
+  it('toPublicSnapshot shows connecting while an instance is waking or checking without switching activeId', () => {
+    const snap = toPublicSnapshot([
+      { kind: 'local', id: 'local', name: 'This device', detail: 'Local workstation' },
+      { kind: 'cloud', id: 'cloud:m-1', name: 'Cloud-Agent-1', machineId: 'm-1', accountId: '', dashboardUrl: 'https://demo-agent-1.agents.nousresearch.com', status: 'STOPPED', asleep: true, health: 'UNKNOWN', detail: 'Nous Cloud' },
+      { kind: 'lan', id: 'lan:peer', name: 'lan-peer', peerName: 'lan-peer', url: 'http://lanpeer.local:8642', envKey: 'HERMES_PEER_LAN_PEER_KEY', detail: 'Home network', reachable: false }
+    ], 'local', 'ready', null, undefined, new Set(['cloud:m-1', 'lan:peer']))
+    expect(snap.instances.map(i => `${i.id}:${i.state}`)).toEqual(['local:online', 'cloud:m-1:connecting', 'lan:peer:connecting'])
+  })
+
+  it('Sidebar renders Instances above Sessions, switches to Cloud-Agent-1, supports inline Quick Send, and offers right-click context menu', async () => {
     const selectMock = vi.fn(async (id: string) => ({ ok: true, activeId: id }))
+    const wakeMock = vi.fn(async () => ({ ok: true, state: 'online' as const }))
     const quickSendMock = vi.fn(async (_id: string, msg: string) => ({ ok: true, reply: `Ack: ${msg}`, sessionId: 'bot-1' }))
     ;(window as any).instances = {
       list: vi.fn().mockResolvedValue({
@@ -194,6 +207,7 @@ bot_peers:
         ]
       }),
       select: selectMock,
+      wake: wakeMock,
       quickSend: quickSendMock,
       onChanged: () => () => {}
     }
@@ -229,6 +243,18 @@ bot_peers:
     expect(container.querySelector('[data-instance="cloud:m-1"]')?.textContent).toContain('Cloud-Agent-1')
     expect(container.querySelector('[data-instance="cloud:m-1"]')?.textContent).toContain('Asleep')
     expect(container.querySelector('[data-instance="lan:laptop"]')?.textContent).toContain('laptop')
+    // Connected instances (Local, Online, Awake) use accent-blue status text; asleep/offline stay muted.
+    expect(container.querySelector('[data-instance-badge="local"]')?.className).toContain('inst-status-connected')
+    expect(container.querySelector('[data-instance-badge="lan:laptop"]')?.className).toContain('inst-status-connected')
+    expect(container.querySelector('[data-instance-badge="cloud:m-1"]')?.className).not.toContain('inst-status-connected')
+    // Remote row action wrappers use .inst-acts (hidden at rest so every status badge aligns on one right edge).
+    expect(container.querySelector('[data-instance="cloud:m-1"] .inst-acts')).toBeTruthy()
+    expect(container.querySelector('[data-instance="lan:laptop"] .inst-acts')).toBeTruthy()
+    expect(container.querySelector('[data-instance="local"] .inst-acts')).toBeNull()
+    // Verify Awake cloud instance gets connected accent-blue class while Offline LAN instance does not.
+    const css = readFileSync(resolve(__dirname, '../src/renderer/styles/base.css'), 'utf8')
+    expect(css).toContain('.row[data-instance] .inst-status-connected { color: var(--g-new); font-weight: 500; }')
+    expect(css).toContain('.inst-acts { display: none;')
 
     // Click Cloud-Agent-1 -> selects remote instance and updates Sessions header with Local quick-return button.
     fireEvent.click(container.querySelector('[data-instance="cloud:m-1"] button')!)
@@ -242,6 +268,25 @@ bot_peers:
     fireEvent.submit(container.querySelector('[data-instance-quick-form="cloud:m-1"]')!)
     await waitFor(() => expect(quickSendMock).toHaveBeenCalledWith('cloud:m-1', 'ping mobile'))
     await waitFor(() => expect(container.textContent).toContain('Ack: ping mobile'))
+
+    // Right-click menu on cloud instance offers Wake & connect / Disconnect, Wake up, Quick message, Dashboard, Refresh.
+    fireEvent.contextMenu(container.querySelector('[data-instance="cloud:m-1"]')!, { clientX: 80, clientY: 120 })
+    const cloudMenu = container.querySelector('[data-instance-menu="cloud:m-1"]')!
+    expect(cloudMenu).toBeTruthy()
+    expect(cloudMenu.textContent).toContain('Disconnect (back to Local)')
+    expect(cloudMenu.textContent).toContain('Wake up')
+    expect(cloudMenu.textContent).toContain('Open cloud dashboard')
+    fireEvent.click(cloudMenu.querySelector('[data-instance-menu-action="wake"]')!)
+    await waitFor(() => expect(wakeMock).toHaveBeenCalledWith('cloud:m-1'))
+    expect(container.querySelector('[data-instance-menu="cloud:m-1"]')).toBeNull()
+
+    // Right-click menu on LAN instance offers Connect and Check connection.
+    fireEvent.contextMenu(container.querySelector('[data-instance="lan:laptop"]')!, { clientX: 80, clientY: 150 })
+    const lanMenu = container.querySelector('[data-instance-menu="lan:laptop"]')!
+    expect(lanMenu.textContent).toContain('Connect')
+    expect(lanMenu.textContent).toContain('Check connection')
+    fireEvent.click(lanMenu.querySelector('[data-instance-menu-action="wake"]')!)
+    await waitFor(() => expect(wakeMock).toHaveBeenCalledWith('lan:laptop'))
   })
 })
 

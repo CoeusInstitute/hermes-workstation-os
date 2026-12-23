@@ -54,7 +54,7 @@ export interface VoiceControlPrefs {
 }
 
 export const DEFAULT_PERSONAL_VOCABULARY =
-  'Hermes, Workstation, Obsidian, Honcho, OpenRouter, GitHub, Vercel, Supabase, DuckDuckGo, ElevenLabs, PowerShell, Outlook, Gmail, LinkedIn'
+  'Hermes, Workstation, Kanban, Obsidian, Honcho, OpenRouter, GitHub, Vercel, Supabase, DuckDuckGo, ElevenLabs, PowerShell, Outlook, Gmail, LinkedIn'
 
 export const DEFAULT_APPROVED_WINDOWS_APPS: readonly string[] = [
   'calculator',
@@ -165,10 +165,12 @@ export interface VoiceRouteContext {
   pinnedFolders?: readonly string[]
   /** Hosts of the sites visited in this browser (history, saved logins, bookmarks). */
   usedSites?: readonly string[]
+  /** A window of the Workstation's own file explorer is open. */
+  explorerOpen?: boolean
 }
 
 export type DirectAction =
-  | { kind: 'shell'; action: 'new-session' | 'stop-turn' | 'clear-draft' | 'send-draft' | 'open-settings' | 'open-voice-settings' | 'open-graph' | 'open-terminal' | 'open-artifacts' | 'open-project' | 'open-capabilities' | 'open-model-lab' | 'clip-page' | 'open-cron' | 'open-palette' | 'toggle-sidebar' | 'show-sidebar' | 'hide-sidebar' | 'toggle-metrics' | 'collapse-metrics' | 'expand-metrics' | 'focus-chat' | 'sleep-inactive-tabs' | 'start-record' | 'stop-record' | 'annotate' | 'undo' | 'forget-voice-choices' }
+  | { kind: 'shell'; action: 'new-session' | 'stop-turn' | 'clear-draft' | 'send-draft' | 'open-settings' | 'open-voice-settings' | 'open-graph' | 'open-terminal' | 'open-artifacts' | 'open-project' | 'open-capabilities' | 'open-model-lab' | 'open-kanban' | 'open-explorer' | 'close-explorer' | 'open-rapid' | 'close-rapid' | 'new-rapid' | 'clip-page' | 'open-cron' | 'open-palette' | 'toggle-sidebar' | 'show-sidebar' | 'hide-sidebar' | 'toggle-metrics' | 'collapse-metrics' | 'expand-metrics' | 'focus-chat' | 'sleep-inactive-tabs' | 'start-record' | 'stop-record' | 'annotate' | 'undo' | 'forget-voice-choices' }
   | { kind: 'search'; query: string; profile: 'work' | 'personal' }
   | { kind: 'find-on-page'; query: string }
   | { kind: 'loadout'; id: string; name: string }
@@ -183,7 +185,12 @@ export type DirectAction =
   | { kind: 'page-numbers'; action: 'show' | 'hide' | 'click'; number?: number }
   | { kind: 'type'; text: string }
   | { kind: 'win-open-app'; app: string }
-  | { kind: 'win-open-folder'; query: string }
+  /** In the Workstation's explorer; `windows`: user asked for Windows Explorer. */
+  | { kind: 'win-open-folder'; query: string; windows?: true }
+  | { kind: 'explorer'; action: VoiceExplorerAction; query?: string }
+  | { kind: 'rapid-ask'; text: string }
+  | { kind: 'kanban'; action: VoiceKanbanAction; text?: string }
+  | { kind: 'model-lab'; action: VoiceLabAction; text?: string }
   | { kind: 'win-focus-window'; target: string }
   | { kind: 'win-move-monitor'; target: string; direction: 'left' | 'right' | 'top' | 'bottom' | 'main' }
   | { kind: 'win-state'; state: 'maximize' | 'minimize' | 'snap-left' | 'snap-right'; target?: string }
@@ -192,6 +199,13 @@ export type DirectAction =
   | { kind: 'win-switch-apps' }
   | { kind: 'win-press'; chord: 'ctrl+c' | 'ctrl+v' | 'ctrl+a'; label: string }
   | { kind: 'win-scroll'; direction: 'up' | 'down'; amount: number }
+
+export const VOICE_EXPLORER_ACTIONS = ['search', 'up', 'back', 'forward', 'new-tab', 'new-window', 'details', 'grid', 'columns', 'show-preview', 'hide-preview', 'two-panes', 'one-pane'] as const
+export type VoiceExplorerAction = (typeof VOICE_EXPLORER_ACTIONS)[number]
+export const VOICE_KANBAN_ACTIONS = ['new-card', 'search', 'clear-search', 'refresh'] as const
+export type VoiceKanbanAction = (typeof VOICE_KANBAN_ACTIONS)[number]
+export const VOICE_LAB_ACTIONS = ['prompt', 'run', 'stop', 'compare', 'results', 'usage'] as const
+export type VoiceLabAction = (typeof VOICE_LAB_ACTIONS)[number]
 
 export type VoiceMediaKey = 'volume-up' | 'volume-down' | 'mute' | 'play-pause' | 'next' | 'prev'
 
@@ -604,6 +618,84 @@ function confirmRiskyClick(label: string, transcript: string): VoiceRouteDecisio
   }
 }
 
+const OPENS = '(?:open|show(?: me)?|bring up|pull up|focus|switch to|go to|launch|start)'
+const RAPID = '(?:the |my )?rapid (?:response|responses|ask|chat)(?: chat| window| popup)?'
+const EXPLORER = '(?:the |my )?(?:workstation |hermes )?(?:file )?explorer(?: window)?'
+const LAB = '(?:the )?(?:model lab|prompt arena)'
+const BOARD = '(?:the |my )?kanban(?: board)?'
+
+/** The Workstation's own explorer, Rapid Response, Kanban and Model Lab. Nothing here changes a file or creates a card by itself: a new card opens filled in, for the user to create. */
+function matchPanels(clean: string, lower: string, ctx: VoiceRouteContext): { actions: DirectAction[]; label: string } | null {
+  const is = (re: string) => new RegExp(`^(?:${re})$`).test(lower)
+  const said = (re: string) => new RegExp(`^(?:${re})$`, 'i').exec(clean)?.[1]?.trim()
+  const one = (action: DirectAction, label: string) => ({ actions: [action], label })
+  const explorer = (action: VoiceExplorerAction, label: string, query?: string) => one({ kind: 'explorer', action, ...(query ? { query } : {}) }, label)
+
+  if (is(`(?:${OPENS} )?${RAPID}`)) return one({ kind: 'shell', action: 'open-rapid' }, 'Rapid Response')
+  if (is(`(?:close|hide) ${RAPID}`)) return one({ kind: 'shell', action: 'close-rapid' }, 'Close Rapid Response')
+  if (is('(?:open |start )?(?:a )?new rapid (?:response|ask|chat)(?: chat| tab)?|rapid response new chat')) return one({ kind: 'shell', action: 'new-rapid' }, 'New Rapid Response chat')
+
+  if (is(`${OPENS} ${BOARD}(?: tab)?`)) return one({ kind: 'shell', action: 'open-kanban' }, 'Kanban')
+  // "Add card to Apple Wallet" is no Kanban card: without the word Kanban it has to be a new one, and called something.
+  const card = /^(?:(?:open |create |add |make )?(?:a )?new kanban (?:card|task)|(?:create |add |make )(?:a )?kanban (?:card|task))(?:(?: called| named| titled| to| for|[:,])? (.+))?$/i.exec(clean)
+    ?? /^(?:open |create |add |make )?(?:a )?new card(?:(?: called| named| titled|[:,]) (.+))?$/i.exec(clean)
+  if (card) return one({ kind: 'kanban', action: 'new-card', ...(card[1]?.trim() ? { text: card[1].trim() } : {}) }, card[1]?.trim() ? `New card: ${card[1].trim()}` : 'New card')
+  const inBoard = said(`(?:search|find|filter) ${BOARD} (?:for|by) (.+)`) ?? said(`(?:search|find|look)(?: for)? (.+) (?:on|in) ${BOARD}`)
+  if (inBoard) return one({ kind: 'kanban', action: 'search', text: inBoard }, `Search Kanban: ${inBoard}`)
+  if (is(`(?:clear|reset) ${BOARD} (?:search|filters?)`)) return one({ kind: 'kanban', action: 'clear-search' }, 'Clear Kanban filters')
+  if (is(`(?:refresh|reload) ${BOARD}`)) return one({ kind: 'kanban', action: 'refresh' }, 'Refresh Kanban')
+
+  if (is(`${OPENS} ${LAB}(?: tab)?`)) return one({ kind: 'shell', action: 'open-model-lab' }, 'Model Lab')
+  const view = new RegExp(`^(?:${OPENS} )?${LAB} (results|usage|comparison|compare)$`).exec(lower)?.[1]
+  if (view) return one({ kind: 'model-lab', action: view === 'results' || view === 'usage' ? view : 'compare' }, `Model Lab ${view}`)
+  if (is(`(?:run|start) (?:the )?(?:(?:model|prompt) )?comparison|run ${LAB}`)) return one({ kind: 'model-lab', action: 'run' }, 'Run the comparison')
+  if (is(`stop (?:the )?(?:(?:model|prompt) )?comparison|stop ${LAB}`)) return one({ kind: 'model-lab', action: 'stop' }, 'Stop the comparison')
+  const prompt = said(`(?:test|try|put|compare) (?:the prompt )?(.+) in ${LAB}`) ?? said(`${LAB} prompt[,:]? (.+)`)
+  if (prompt) return one({ kind: 'model-lab', action: 'prompt', text: prompt }, `Model Lab prompt: ${prompt}`)
+
+  // "Windows Explorer" is Windows' own and is handled with the other Windows apps.
+  if (is(`(?:${OPENS} )?${EXPLORER}`) || (is(`${OPENS} (?:my )?files`) && !findMatchingTabs('files', ctx.tabs).length)) return one({ kind: 'shell', action: 'open-explorer' }, 'File explorer')
+  if (is(`(?:open |start )?(?:a |another )?new ${EXPLORER}|open another ${EXPLORER}`)) return explorer('new-window', 'New explorer window')
+  if (is('(?:open )?(?:a )?new (?:explorer|folder) tab')) return explorer('new-tab', 'New folder tab')
+  const files = said(`(?:search|look in) ${EXPLORER} for (.+)`) ?? said(`(?:search|find|look)(?: for)? (.+) in ${EXPLORER}`) ?? (ctx.explorerOpen ? said('(?:search|look in) this folder for (.+)') ?? said('(?:search|find|look)(?: for)? (.+) in this folder') : undefined)
+  if (files) return explorer('search', `Search files: ${files}`, files)
+  const step = new RegExp(`^(?:go )?(back|forward|up) in ${EXPLORER}$`).exec(lower)?.[1] as 'back' | 'forward' | 'up' | undefined
+  if (step) return explorer(step, `Explorer: ${step}`)
+  if (!ctx.explorerOpen) return null
+  if (is(`(?:close|hide|quit) ${EXPLORER}`)) return one({ kind: 'shell', action: 'close-explorer' }, 'Close the explorer')
+  if (is('(?:go )?up (?:a|one) (?:folder|level)|(?:go to |open )?(?:the )?parent folder')) return explorer('up', 'Up one folder')
+  if (is('(?:show |switch to )?(?:the )?(?:explorer )?thumbnails?(?: view)?')) return explorer('grid', 'Thumbnails')
+  if (is('(?:show |switch to )?(?:the )?(?:explorer )?(?:details|list) view')) return explorer('details', 'Details view')
+  if (is('(?:show |switch to )?(?:the )?(?:explorer )?columns?(?: view)?')) return explorer('columns', 'Columns view')
+  if (is('(?:show|open) (?:the )?(?:file |explorer )?preview(?: panel| pane)?') && !findMatchingTabs('preview', ctx.tabs).length) return explorer('show-preview', 'Show the preview')
+  if (is('(?:hide|close) (?:the )?(?:file |explorer )?preview(?: panel| pane)?')) return explorer('hide-preview', 'Hide the preview')
+  if (is(`(?:show |open )?two panes|split ${EXPLORER}`)) return explorer('two-panes', 'Two panes')
+  if (is('(?:show |back to )?(?:one|single) pane')) return explorer('one-pane', 'One pane')
+  return null
+}
+
+/** The user's own recipes and loadouts, by their chosen names. */
+function matchOwn(lower: string, ctx: VoiceRouteContext): { actions: DirectAction[]; label: string } | null {
+  for (const recipe of ctx.recipes) {
+    if (!recipe.enabled) continue
+    const phrase = bareWords(recipe.phrase)
+    if (phrase && (lower === phrase || lower === `run ${phrase}` || lower === `open ${phrase}`)) {
+      return { actions: [{ kind: 'recipe', recipe }], label: recipe.label }
+    }
+  }
+  const loadoutMatch = /^(?:open|load|restore)\s+(?:my\s+)?(.+?)(?:\s+loadout)?$/.exec(lower)
+  if (loadoutMatch) {
+    const target = loadoutMatch[1].trim()
+    const found = ctx.loadouts.find(l => {
+      const n = bareWords(l.name)
+      const nBase = n.replace(/\s+loadout$/, '').trim()
+      return n === target || nBase === target || (lower.endsWith('loadout') && nBase.includes(target))
+    })
+    if (found) return { actions: [{ kind: 'loadout', id: found.id, name: found.name }], label: `Loadout: ${found.name}` }
+  }
+  return null
+}
+
 /** Attempts to match one atomic Workstation / Canvas / Windows reflex clause. Returns null if not an exact known command. */
 function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions: DirectAction[]; label: string } | VoiceRouteDecision | null {
   // Whisper runs a short command together ("OpenPaint", "CloseScreenshots"): one such word is split after its verb.
@@ -651,6 +743,12 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
   if (/^(?:open |show )?(?:model[ -]lab|prompt[ -]arena)(?: tab)?$/.test(lower)) {
     return { actions: [{ kind: 'shell', action: 'open-model-lab' }], label: 'Model Lab' }
   }
+  if (/^(?:open |show )?(?:the )?kanban(?: board| tab)?$/.test(lower)) {
+    return { actions: [{ kind: 'shell', action: 'open-kanban' }], label: 'Kanban' }
+  }
+  const own = matchOwn(lower, ctx) // user-named recipes and loadouts go before built-in panel phrases
+  const panel = own ? null : matchPanels(clean, lower, ctx)
+  if (panel) return panel
   if (/^(?:clip|save|add)(?: (?:this|the)(?: (?:page|tab))?| page| tab)? to (?:my )?(?:notes?[ -]vault|notes)$/.test(lower)) {
     return { actions: [{ kind: 'shell', action: 'clip-page' }], label: 'Clip to Notes-Vault' }
   }
@@ -706,24 +804,7 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
     }
   }
 
-  // --- Saved Recipes & Existing Canvas Loadouts ---
-  for (const recipe of ctx.recipes) {
-    if (!recipe.enabled) continue
-    const phrase = bareWords(recipe.phrase)
-    if (phrase && (lower === phrase || lower === `run ${phrase}` || lower === `open ${phrase}`)) {
-      return { actions: [{ kind: 'recipe', recipe }], label: recipe.label }
-    }
-  }
-  const loadoutMatch = /^(?:open|load|restore)\s+(?:my\s+)?(.+?)(?:\s+loadout)?$/.exec(lower)
-  if (loadoutMatch) {
-    const target = loadoutMatch[1].trim()
-    const found = ctx.loadouts.find(l => {
-      const n = bareWords(l.name)
-      const nBase = n.replace(/\s+loadout$/, '').trim()
-      return n === target || nBase === target || (lower.endsWith('loadout') && nBase.includes(target))
-    })
-    if (found) return { actions: [{ kind: 'loadout', id: found.id, name: found.name }], label: `Loadout: ${found.name}` }
-  }
+  if (own) return own
 
   // --- Canvas Tab Numbers & Navigation ---
   const tabNumMatch = /^(?:show |go to |switch to |open )?tab\s+([a-z0-9 -]+)$/.exec(lower)
@@ -867,31 +948,35 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
   }
 
   // --- Windows 11 Folders in File Explorer (explicit folder/explorer phrasing, either word order, drive paths, or known folder aliases) ---
+  // Normalize explorer phrasing into one word; only "Windows Explorer" targets Windows' built-in explorer.
+  const anyExplorer = /\b(?:the |my )?(?:workstation(?:'?s)? |hermes |windows )?(?:file )?explorer\b/i
+  const inWindows = /\bwindows (?:file )?explorer\b/.test(lower) ? { windows: true as const } : {}
+  const folderSaid = clean.replace(anyExplorer, 'explorer'), folderLower = lower.replace(anyExplorer, 'explorer')
   const explorerPrep = '(?:in|from|with|using|via|on)'
-  const drivePathMatch = new RegExp(`^(?:open|show(?:\\s+me)?)\\s+(?:the\\s+)?(?:(?:folder|directory)\\s+)?([a-z]:\\\\[^"<>|*?]+?)(?:\\s+(?:folder|directory))?(?:\\s+${explorerPrep}\\s+(?:windows\\s+|file\\s+)?explorer)?$`, 'i').exec(clean)
+  const drivePathMatch = new RegExp(`^(?:open|show(?:\\s+me)?)\\s+(?:the\\s+)?(?:(?:folder|directory)\\s+)?([a-z]:\\\\[^"<>|*?]+?)(?:\\s+(?:folder|directory))?(?:\\s+${explorerPrep}\\s+(?:windows\\s+|file\\s+)?explorer)?$`, 'i').exec(folderSaid)
   if (drivePathMatch?.[1]?.trim()) {
     const q = drivePathMatch[1].trim()
-    return { actions: [{ kind: 'win-open-folder', query: q }], label: `Open folder ${q}` }
+    return { actions: [{ kind: 'win-open-folder', query: q, ...inWindows }], label: `Open folder ${q}` }
   }
-  const explorerToMatch = /^(?:open|show(?:\s+me)?)\s+(?:windows\s+|file\s+)?explorer\s+(?:and\s+(?:go\s+to|open)\s+|to\s+|at\s+|in\s+|for\s+)(?:the\s+)?(?:(?:folder|directory)\s+)?(.+?)(?:\s+(?:folder|directory))?$/.exec(lower)
+  const explorerToMatch = /^(?:open|show(?:\s+me)?)\s+(?:windows\s+|file\s+)?explorer\s+(?:and\s+(?:go\s+to|open)\s+|to\s+|at\s+|in\s+|for\s+)(?:the\s+)?(?:(?:folder|directory)\s+)?(.+?)(?:\s+(?:folder|directory))?$/.exec(folderLower)
   if (explorerToMatch?.[1]?.trim()) {
     const q = explorerToMatch[1].trim()
-    return { actions: [{ kind: 'win-open-folder', query: q }], label: `Open "${q}" in File Explorer` }
+    return { actions: [{ kind: 'win-open-folder', query: q, ...inWindows }], label: `Open "${q}" in File Explorer` }
   }
-  const inExplorerMatch = new RegExp(`^(?:open|show(?:\\s+me)?)\\s+(?:the\\s+)?(?:(?:folder|directory)\\s+)?(.+?)(?:\\s+(?:folder|directory))?\\s+${explorerPrep}\\s+(?:windows\\s+|file\\s+)?explorer$`).exec(lower)
+  const inExplorerMatch = new RegExp(`^(?:open|show(?:\\s+me)?)\\s+(?:the\\s+)?(?:(?:folder|directory)\\s+)?(.+?)(?:\\s+(?:folder|directory))?\\s+${explorerPrep}\\s+(?:windows\\s+|file\\s+)?explorer$`).exec(folderLower)
   if (inExplorerMatch?.[1]?.trim()) {
     const q = inExplorerMatch[1].trim()
-    return { actions: [{ kind: 'win-open-folder', query: q }], label: `Open "${q}" in File Explorer` }
+    return { actions: [{ kind: 'win-open-folder', query: q, ...inWindows }], label: `Open "${q}" in File Explorer` }
   }
-  const folderLeadMatch = /^(?:open|show(?:\s+me)?)\s+(?:the\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?(.+)$/.exec(lower)
+  const folderLeadMatch = /^(?:open|show(?:\s+me)?)\s+(?:the\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?(.+)$/.exec(folderLower)
   if (folderLeadMatch?.[1]?.trim()) {
     const q = folderLeadMatch[1].trim()
-    return { actions: [{ kind: 'win-open-folder', query: q }], label: `Open "${q}" folder` }
+    return { actions: [{ kind: 'win-open-folder', query: q, ...inWindows }], label: `Open "${q}" folder` }
   }
-  const folderOnlyMatch = /^(?:open|show(?:\s+me)?)\s+(?:the\s+)?(.+?)\s+(?:folder|directory)$/.exec(lower)
+  const folderOnlyMatch = /^(?:open|show(?:\s+me)?)\s+(?:the\s+)?(.+?)\s+(?:folder|directory)$/.exec(folderLower)
   if (folderOnlyMatch?.[1]?.trim()) {
     const q = folderOnlyMatch[1].trim()
-    return { actions: [{ kind: 'win-open-folder', query: q }], label: `Open "${q}" folder` }
+    return { actions: [{ kind: 'win-open-folder', query: q, ...inWindows }], label: `Open "${q}" folder` }
   }
 
   // --- Switch / Show / Focus / Launch / Open: Match Canvas Tabs -> Known Folders -> Approved Windows Apps -> Window Focus -> Bookmarks ---
@@ -972,7 +1057,7 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
     if (!isFocusOnly && hint !== 'workstation') {
       for (const candidate of targetVariants) {
         if (KNOWN_FOLDER_ALIASES.has(candidate)) {
-          return { actions: [{ kind: 'win-open-folder', query: candidate }], label: `Open "${candidate}" in File Explorer` }
+          return { actions: [{ kind: 'win-open-folder', query: candidate, ...(hint === 'windows' ? { windows: true as const } : {}) }], label: `Open "${candidate}" in File Explorer` }
         }
       }
     }
@@ -1004,7 +1089,7 @@ function matchSingleReflex(rawClause: string, ctx: VoiceRouteContext): { actions
     if (!isFocusOnly && hint !== 'workstation') {
       for (const candidate of targetVariants) {
         const pinned = (ctx.pinnedFolders ?? []).filter(f => appKey(f) === appKey(candidate))
-        if (pinned.length >= 1) return { actions: [{ kind: 'win-open-folder', query: pinned[0] }], label: `Open "${pinned[0]}" folder` }
+        if (pinned.length >= 1) return { actions: [{ kind: 'win-open-folder', query: pinned[0], ...(hint === 'windows' ? { windows: true as const } : {}) }], label: `Open "${pinned[0]}" folder` }
       }
     }
 
@@ -1051,6 +1136,10 @@ export function routeVoiceUtterance(raw: string, ctx: VoiceRouteContext): VoiceR
     const q = quickMatch[1].trim()
     return { lane: 'quick-answer', question: q, includePage: PAGE_REF_RE.test(q), explicit: true }
   }
+  // "Rapid response teams need funding" is a sentence, not a question for it: without "ask" there has to be a pause after the name.
+  const rapid = new RegExp(`^(?:ask|tell)\\s+(?:the\\s+|my\\s+)?rapid\\s+(?:response|ask)(?:\\s+chat)?${sep}(.+)$`, 'i').exec(clean) ?? /^rapid\s+(?:response|ask)(?:\s+chat)?\s*[.,!?:;—-]+\s*(.+)$/i.exec(clean)
+  const question = rapid?.[1]?.trim() ?? ''
+  if (question && !/^(?:(?:a )?new )?(?:chat|window|popup|tab|please)[.!?]*$/i.test(question)) return { lane: 'direct', actions: [{ kind: 'rapid-ask', text: question }], label: 'Ask Rapid Response' }
   const typeMatch = new RegExp(`^(?:type|dictate)${sep}(.+)$`, 'i').exec(clean)
   if (typeMatch?.[1]?.trim()) {
     return { lane: 'direct', actions: [{ kind: 'type', text: typeMatch[1].trim() }], label: 'Type text' }
@@ -1063,7 +1152,7 @@ export function routeVoiceUtterance(raw: string, ctx: VoiceRouteContext): VoiceR
   const words = clean.split(/\s+/).length
   const safeForReflex = !NEGATION_RE.test(clean) && !CORRECTION_RE.test(clean) && !QUOTED_RE.test(clean) && !RISKY_OUTWARD_RE.test(clean) && !ctx.hasAttachments
 
-  // --- Priority 2 & 3: Workstation-UI, Canvas Browser, Search, Loadouts, Recipes & Windows 11 Reflexes ---
+  // --- Priority 2 & 3: Workstation, Canvas Browser, Search, Loadouts, Recipes & Windows 11 Reflexes ---
   if (safeForReflex && words <= 14) {
     const single = matchSingleReflex(clean, ctx)
     if (single) {
@@ -1171,7 +1260,7 @@ const INTENT_INSTRUCTIONS = `You route one spoken command to Hermes Workstation 
 {"hermes":true}  everything else: files, email, calendar, memory, research, writing, code, several steps, or not a control command.
 
 ACTIONS, exactly these shapes:
-{"kind":"shell","action":"new-session|stop-turn|clear-draft|open-settings|open-voice-settings|open-graph|open-terminal|open-artifacts|open-project|open-capabilities|open-model-lab|clip-page|open-cron|open-palette|toggle-sidebar|toggle-metrics|focus-chat|sleep-inactive-tabs|start-record|stop-record|annotate|undo"}
+{"kind":"shell","action":"new-session|stop-turn|clear-draft|open-settings|open-voice-settings|open-graph|open-terminal|open-artifacts|open-project|open-capabilities|open-model-lab|open-kanban|open-explorer|close-explorer|open-rapid|close-rapid|new-rapid|clip-page|open-cron|open-palette|toggle-sidebar|toggle-metrics|focus-chat|sleep-inactive-tabs|start-record|stop-record|annotate|undo"}
 {"kind":"search","query":"..","profile":"work|personal"}  web search in a new tab
 {"kind":"find-on-page","query":".."}
 {"kind":"loadout","name":"one of LOADOUTS"}
@@ -1185,7 +1274,11 @@ ACTIONS, exactly these shapes:
 {"kind":"page-click-label","label":"visible text of one control on the active page"}
 {"kind":"page-numbers","action":"show|hide"}
 {"kind":"win-open-app","app":"one of APPS"}
-{"kind":"win-open-folder","query":"folder name or path"}
+{"kind":"win-open-folder","query":"folder name or path","windows":false}  opens in the Workstation's own file explorer; windows true only when the user says Windows Explorer
+{"kind":"explorer","action":"search|up|back|forward|new-tab|new-window|details|grid|columns|show-preview|hide-preview|two-panes|one-pane","query":"for search: file name words"}  the Workstation's file explorer
+{"kind":"rapid-ask","text":"the question"}  asks the Rapid Response chat
+{"kind":"kanban","action":"new-card|search|clear-search|refresh","text":"card title or search words"}
+{"kind":"model-lab","action":"prompt|run|stop|compare|results|usage","text":"for prompt: the prompt"}
 {"kind":"win-focus-window","target":"app name"}
 {"kind":"win-close-app","target":"app name"}
 {"kind":"win-move-monitor","target":"app name or this","direction":"left|right|top|bottom|main"}
@@ -1213,7 +1306,7 @@ export function intentPrompt(raw: unknown): { instructions: string; input: strin
   return { instructions: INTENT_INSTRUCTIONS, input: lines.join('\n') }
 }
 
-const SHELL_ACTIONS = new Set(['new-session', 'stop-turn', 'clear-draft', 'open-settings', 'open-voice-settings', 'open-graph', 'open-terminal', 'open-artifacts', 'open-project', 'open-capabilities', 'open-model-lab', 'clip-page', 'open-cron', 'open-palette', 'toggle-sidebar', 'toggle-metrics', 'focus-chat', 'sleep-inactive-tabs', 'start-record', 'stop-record', 'annotate', 'undo'])
+const SHELL_ACTIONS = new Set(['new-session', 'stop-turn', 'clear-draft', 'open-settings', 'open-voice-settings', 'open-graph', 'open-terminal', 'open-artifacts', 'open-project', 'open-capabilities', 'open-model-lab', 'open-kanban', 'open-explorer', 'close-explorer', 'open-rapid', 'close-rapid', 'new-rapid', 'clip-page', 'open-cron', 'open-palette', 'toggle-sidebar', 'toggle-metrics', 'focus-chat', 'sleep-inactive-tabs', 'start-record', 'stop-record', 'annotate', 'undo'])
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | null => (allowed.includes(v as T) ? (v as T) : null)
 
 /** One action of the model's reply as the action this window runs, or null: every field is checked against the catalog and the live lists. */
@@ -1281,7 +1374,23 @@ function checkedActions(raw: unknown, ctx: VoiceRouteContext): DirectAction[] | 
     }
     case 'win-open-folder': {
       const query = text(a.query)
-      return query ? [{ kind: 'win-open-folder', query }] : null
+      return query ? [{ kind: 'win-open-folder', query, ...(a.windows === true ? { windows: true as const } : {}) }] : null
+    }
+    case 'explorer': {
+      const action = oneOf(a.action, VOICE_EXPLORER_ACTIONS), query = text(a.query)
+      return action && (action !== 'search' || query) ? [{ kind: 'explorer', action, ...(query ? { query } : {}) }] : null
+    }
+    case 'rapid-ask': {
+      const question = text(a.text, 2000)
+      return question ? [{ kind: 'rapid-ask', text: question }] : null
+    }
+    case 'kanban': {
+      const action = oneOf(a.action, VOICE_KANBAN_ACTIONS), said = text(a.text, 200)
+      return action && (action !== 'search' || said) ? [{ kind: 'kanban', action, ...(said ? { text: said } : {}) }] : null
+    }
+    case 'model-lab': {
+      const action = oneOf(a.action, VOICE_LAB_ACTIONS), said = text(a.text, 2000)
+      return action && (action !== 'prompt' || said) ? [{ kind: 'model-lab', action, ...(said ? { text: said } : {}) }] : null
     }
     case 'win-focus-window':
     case 'win-close-app': {
@@ -1321,6 +1430,10 @@ const actionLabel = (a: DirectAction): string => {
     case 'page-click-label': return `Click "${a.label}"`
     case 'win-open-app': return `Open ${a.app}`
     case 'win-open-folder': return `Open folder ${a.query}`
+    case 'explorer': return `Explorer: ${a.action.replace(/-/g, ' ')}${a.query ? ` ${a.query}` : ''}`
+    case 'rapid-ask': return `Ask Rapid Response: ${a.text}`
+    case 'kanban': return `Kanban: ${a.action.replace(/-/g, ' ')}${a.text ? ` ${a.text}` : ''}`
+    case 'model-lab': return `Model Lab: ${a.action}`
     case 'win-focus-window': return `Focus ${a.target}`
     case 'win-close-app': return `Close ${a.target}`
     case 'win-move-monitor': return `Move ${a.target} to ${a.direction} monitor`

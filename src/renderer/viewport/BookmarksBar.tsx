@@ -5,6 +5,8 @@ import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { hostOf } from '../../shared/loginFill'
+import { askAbout, askLink } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
 import { Modal } from '../ui/Modal'
 import { useTwoClick } from '../ui/twoClick'
 import { bookmarkKey, childrenOf, type BookmarkNode } from './bookmarks'
@@ -355,7 +357,7 @@ export function BookmarksBar({
   }
 
   const menuLeft = context ? Math.max(8, Math.min(context.x, window.innerWidth - 224)) : 0
-  const menuTop = context ? Math.max(8, Math.min(context.y, window.innerHeight - 210)) : 0
+  const menuTop = context ? Math.max(8, Math.min(context.y, window.innerHeight - 242)) : 0
 
   return (
     <div
@@ -431,7 +433,7 @@ export function BookmarksBar({
                       : into
                         ? 'bg-ac/15 text-tx shadow-[inset_0_0_0_1px_var(--ac)]'
                         : isDrop
-                          ? 'text-tx shadow-[inset_2px_0_0_var(--ac)]'
+                          ? '!rounded-none text-tx shadow-[inset_2px_0_0_var(--ac)]'
                           : 'text-tx2 hover:bg-bg2 hover:text-tx'
                 }`}
                 onMouseEnter={e => {
@@ -600,6 +602,7 @@ export function BookmarksBar({
 
       {context ? createPortal(
         <div role="menu" className="menu-panel no-drag fixed z-[106] w-56 py-1" style={{ left: menuLeft, top: menuTop }} onMouseDown={e => e.stopPropagation()}>
+          <AskRow text={context.node?.url ? askLink(context.node.title, context.node.url) : askAbout(context.node ? `my bookmark folder "${context.node.title}"` : 'my bookmarks')} onClose={() => setContext(null)} />
           {context.node?.kind === 'folder' ? (
             <>
               <button type="button" role="menuitem" className="menu-item" disabled={!hasPage} onClick={() => { onAddLink(context.node!.id); setContext(null) }}><Link2 {...ICON} />{saved ? 'Move this page here' : 'Save this page here'}</button>

@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { tokenHex } from '../ui/appearance'
 import { bufferText, commandFinished, keyAction, shellBusy, tailText } from './terminalLogic'
 import { type LiveTerminal, registerTerminal, terminalFor, terminalReady } from './terminalRegistry'
+import { useTabs } from './useTabs'
 
 export { type LiveTerminal, terminalFor, terminalReady }
 
@@ -46,7 +47,8 @@ export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
     if (starting) return // Enter pressed twice while the shell is coming up is still one shell
     starting = true
     try {
-      await window.term.start(id, term.cols, term.rows)
+      const tab = useTabs.getState().tabs.find(t => t.id === id)
+      await window.term.start(id, term.cols, term.rows, tab?.kind === 'terminal' ? tab.cwd : undefined)
       dead = false
     } catch (error) {
       note(`PowerShell could not be started: ${String((error as Error)?.message ?? error)}. Press Enter to try again.`)
@@ -83,8 +85,8 @@ export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
   const observer = new ResizeObserver(refit)
 
   const focusUnlessTyping = () => {
-    const at = document.activeElement
-    const typing = at instanceof HTMLElement && !host.contains(at) && (at.tagName === 'TEXTAREA' || at.tagName === 'INPUT' || at.isContentEditable)
+    const at = document.activeElement as HTMLElement | null // by shape, not `instanceof`: a field may have been made in a popup's own window
+    const typing = at && !host.contains(at) && (at.tagName === 'TEXTAREA' || at.tagName === 'INPUT' || at.isContentEditable)
     if (!typing) term.focus()
   }
 
@@ -127,6 +129,7 @@ export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
       send(text); return { typed: text.length }
     },
     hasSelection: () => term.hasSelection(),
+    selection: () => term.getSelection(),
     copy,
     paste,
     selectAll: () => term.selectAll(),

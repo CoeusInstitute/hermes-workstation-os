@@ -3,6 +3,9 @@ import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { asWindowsPath, isFilePath, isRunnable } from '../../shared/canvasFiles'
 import { fileUrlPath, openFile, openWeb } from '../viewport/useTabs'
+import { askLink } from '../../shared/askText'
+import { referenceFor } from '../viewport/projectLogic'
+import { AskRow } from './ContextMenu'
 import { ipcMessage } from './ipcMessage'
 import { menuKeys } from './Menu'
 
@@ -71,7 +74,7 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
   const locationText = isFile ? target.path : target.url
   const selectedText = typeof window !== 'undefined' ? (window.getSelection?.()?.toString() ?? '') : ''
   const hasSelection = selectedText.trim().length > 0
-  const rowCount = (isFile ? (canOpenExternal ? 6 : 5) : 3) + (hasSelection ? 1 : 0)
+  const rowCount = (isFile ? (canOpenExternal ? 7 : 6) : 4) + (hasSelection ? 1 : 0)
   const width = 216
   const height = rowCount * 32 + (hasSelection ? 26 : 17)
   const left = Math.max(8, Math.min(x, window.innerWidth - width - 8))
@@ -97,6 +100,7 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
           <div className="divider my-1" />
         </>
       ) : null}
+      <AskRow text={isFile ? referenceFor(target.path, false) : askLink('', target.url)} onClose={onClose} />
       {isFile ? (
         <>
           <button type="button" role="menuitem" className="menu-item" title="Show this file in Windows File Explorer"

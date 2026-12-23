@@ -5,7 +5,10 @@ import { cleanUserPrompt } from '../chat/transcriptLogic'
 import { chatTabFor, openBeside, paneStore } from '../chat/panes'
 import { useChat } from '../chat/useChat'
 import { orbFor } from '../context/orbMap'
+import { askAbout } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
 import { menuKeys } from '../ui/Menu'
+import { askSession } from './rowActions'
 import { useTwoClick } from '../ui/twoClick'
 import { useTabs } from '../viewport/useTabs'
 import { DeleteDialog } from './DeleteDialog'
@@ -200,7 +203,7 @@ export function SessionTabs() {
   const menuIndex = menuTargetId ? ids.indexOf(menuTargetId) : -1
   const hasOthers = menuTargetId === null ? ids.length > 0 : ids.length > 1
   const hasRight = menuTargetId !== null && menuIndex >= 0 && menuIndex < ids.length - 1
-  const menuEntriesCount = menuTargetId === null ? (hasOthers ? 2 : 1) : (menuRow ? 13 : 6)
+  const menuEntriesCount = menuTargetId === null ? (hasOthers ? 2 : 1) : (menuRow ? 14 : 7)
   const menuHeight = menuEntriesCount * 32 + 24
 
   return (
@@ -262,9 +265,10 @@ export function SessionTabs() {
                 <ArrowRightToLine {...MENU_ICON} /><span className="flex-1 whitespace-nowrap">Close tabs to the right</span>
               </button>
             ) : null}
+            <div className="divider my-1" />
+            <AskRow text={menuTargetId ? askSession(menuTargetId, menuRow?.title) : askAbout('this new session')} onClose={closeMenu} />
             {menuTargetId ? (
               <>
-                <div className="divider my-1" />
                 <button type="button" role="menuitem" className="menu-item" title="Show this conversation in the canvas, next to the right column"
                   onClick={() => { closeMenu(); openSessionBeside(menuTargetId) }}>
                   <Columns2 {...MENU_ICON} /><span className="flex-1 whitespace-nowrap">Open beside</span>

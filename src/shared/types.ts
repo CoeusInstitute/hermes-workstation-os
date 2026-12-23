@@ -10,9 +10,12 @@ export interface GatewayPort {
   status(): Promise<ConnStatus>
 }
 /** One OpenRouter model: price per million tokens (a peak price when it costs more at certain hours) and its thinking levels. */
+/** Artificial Analysis indexes, 0 to 100, as OpenRouter lists them with each model. */
+export type IndexKey = 'intelligence' | 'codingAgent' | 'engineering' | 'strategy' | 'finance' | 'legal' | 'economics' | 'healthcare'
 export interface CatalogModel {
   id: string; name?: string; context?: number; in?: number; out?: number; inPeak?: number; outPeak?: number
   efforts?: string[]; defaultEffort?: string
+  indexes?: Partial<Record<IndexKey, number>>
   /** Set when an optional local routing policy pins this model to specific endpoint(s) whose pricing overrides OpenRouter's default. */
   pinnedProvider?: string; marketIn?: number; marketOut?: number; cacheRead?: number; cacheReadPeak?: number; pinUnavailable?: boolean
 }
@@ -48,6 +51,8 @@ export interface HostContextMenuPayload {
   word: string
   suggestions: string[]
   contentsId?: number
+  /** The popup window the click was in (`shared/float.ts`); none: this window. */
+  float?: string
   selectionText?: string
   isEditable?: boolean
   editFlags?: { canCut?: boolean; canCopy?: boolean; canPaste?: boolean; canSelectAll?: boolean; canDelete?: boolean }
@@ -125,7 +130,7 @@ export interface ShellPort {
   /** The clipboard's text, read in the main process (paste in a terminal tab). */
   paste(): Promise<string>
   /** Runs a standard Chromium edit command (cut/copy/paste/delete/selectAll) on the focused host window or a named guest webview. */
-  editAction?(action: 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll', contentsId?: number): Promise<void>
+  editAction?(action: 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll', contentsId?: number | string): Promise<void>
   /** RAM-only history of the last 10 text snippets and images seen on the Windows clipboard. */
   clipboardHistory?: {
     list(): Promise<ClipboardHistoryEntry[]>
@@ -138,8 +143,9 @@ export interface ShellPort {
   /** Right-click context menu for host UI text selection, editable fields, or misspelled words (and local file pages). */
   onSpellMenu(listener: (menu: HostContextMenuPayload) => void): () => void
   /** Replaces the misspelled word under the caret in the window or the named guest webview. */
-  spellReplace(word: string, contentsId?: number): Promise<void>
-  spellLearn(word: string, contentsId?: number): Promise<boolean>
+  /** `contentsId`: a page by its number, or a popup window by its name; none: this window. */
+  spellReplace(word: string, contentsId?: number | string): Promise<void>
+  spellLearn(word: string, contentsId?: number | string): Promise<boolean>
   /** Intelligently fixes all misspelled words in a Composer draft via main-process `llm.oneshot`, preserving code/URLs/paths/slash commands. */
   spellCheckAll?(text: string, sessionId?: string | null): Promise<{ text: string; changed: boolean; count: number; fixes: Array<{ from: string; to: string }> }>
   /** Registers a validated website favicon URL in main and returns a CSP-safe `hw-file://favicon/<key>` URL. */
@@ -147,6 +153,9 @@ export interface ShellPort {
   /** A desktop notification, shown only while the window is out of sight. Clicking it opens the session. */
   notify(note: { title: string; body: string; sessionId?: string | null }): Promise<boolean>
   onNotifyOpen(listener: (sessionId: string | null) => void): () => void
+  /** "Ask in chat" from a window that has no message field: main hands the text to the Workstation's. */
+  askInChat?(text: string): Promise<boolean>
+  onAskInChat?(listener: (text: string) => void): () => void
   onDownload(listener: (download: { filename: string; path: string; failed?: boolean }) => void): () => void
   /** A page asked for a new tab. `from` is the asking page's webContents id; `background` when it was a Ctrl or middle click; `profile` carries the opener's browser profile. */
   onBrowserOpenTab(listener: (request: { url: string; from?: number; background?: boolean; always?: boolean; profile?: import('./browserProfiles').BrowserProfile }) => void): () => void
@@ -301,10 +310,18 @@ export interface PluginsPort {
 }
 export interface ModelLabPort {
   telemetry(days?: number, force?: boolean): Promise<import('../main/modelLab').ModelLabTelemetry>
+  /** Models the OpenRouter account may use; null when that cannot be read. */
+  allowed(): Promise<string[] | null>
   benchmarks(models: string[], force?: boolean): Promise<Record<string, import('../main/modelLab').OpenRouterModelBenchmark>>
   run(req: import('../main/modelLab').ArenaRunRequest): Promise<{ ok: boolean; runId: string }>
   cancel(runId: string): Promise<boolean>
   onDelta(listener: (ev: import('../main/modelLab').ArenaDeltaEvent) => void): () => void
+  /** Saves a comparison and rebuilds the table and summary; `stale` names those of the two that could not be written. */
+  saveRun(run: import('./modelLabRecord').RunRecord): Promise<{ file: string; stale: string[] }>
+  /** Saved comparisons without their long texts, newest first, and the routes set in Hermes now. */
+  runs(): Promise<{ dir: string; runs: import('./modelLabRecord').RunRecord[]; unreadable: number; routes: import('./modelLabRecord').RouteInfo[] }>
+  openRun(id: string): Promise<import('./modelLabRecord').RunRecord>
+  trashRun(id: string): Promise<{ stale: string[] }>
 }
 export interface VaultClipPort {
   save(input: import('./vaultClip').VaultClipInput): Promise<import('./vaultClip').VaultClipResult>
@@ -317,7 +334,8 @@ export interface TabsPort {
 /** One Windows PowerShell per terminal tab, run by main on a real console. */
 export interface TermPort {
   /** Starts the tab's shell (replacing one that is already there) at this size. */
-  start(id: string, cols: number, rows: number): Promise<{ pid: number; shell: string }>
+  /** `cwd`: the folder it starts in ("Terminal here" in the explorer); the home folder without it. */
+  start(id: string, cols: number, rows: number, cwd?: string): Promise<{ pid: number; shell: string }>
   input(id: string, data: string): void
   resize(id: string, cols: number, rows: number): void
   kill(id: string): void
@@ -486,6 +504,7 @@ export interface WindowsActionRequest {
   action:
     | 'open-app'
     | 'open-folder'
+    | 'find-folder'
     | 'focus-window'
     | 'move-monitor'
     | 'window-state'
@@ -513,6 +532,8 @@ export interface WindowsActionResult {
   front?: { processName: string; title: string } | null
   windows?: Array<{ title: string; processName: string }>
   ambiguous?: string[]
+  /** `find-folder`: where it is. */
+  path?: string
   error?: string
   /** `catalog`: names of the Start menu's apps and of the folders pinned to Quick access. */
   apps?: string[]
@@ -624,6 +645,7 @@ export interface InstancesSnapshot {
 export interface InstancesPort {
   list(force?: boolean): Promise<InstancesSnapshot>
   select(id: string): Promise<{ ok: boolean; activeId: string; error?: string }>
+  wake(id: string): Promise<{ ok: boolean; state?: HermesInstance['state']; error?: string }>
   quickSend(id: string, message: string): Promise<{ ok: boolean; reply?: string; sessionId?: string; error?: string }>
   onChanged(listener: (snapshot: InstancesSnapshot) => void): () => void
 }
@@ -702,5 +724,5 @@ export interface RapidAskPort {
   onState(listener: (state: RapidAskState) => void): () => void
 }
 export type { StreamDeckAck, StreamDeckCommand, StreamDeckPhase, StreamDeckPort, StreamDeckState } from './streamdeck'
-declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort; modelLab: ModelLabPort; vaultClip: VaultClipPort; instances?: InstancesPort; rapidAsk?: RapidAskPort } }
+declare global { interface Window { project: ProjectPort; streamdeck: import('./streamdeck').StreamDeckPort; workflowRecord: WorkflowRecordPort; voiceControl: VoiceControlPort; modelLab: ModelLabPort; vaultClip: VaultClipPort; instances?: InstancesPort; rapidAsk?: RapidAskPort; kanban?: import('./kanban').KanbanPort } }
 declare global { interface Window { gw: GatewayPort; shell: ShellPort; tabs: TabsPort; settings: SettingsPort; artifacts: ArtifactsPort; capabilities: CapabilitiesPort; plugins: PluginsPort; term: TermPort; ops: OpsPort; voice: VoicePort } }

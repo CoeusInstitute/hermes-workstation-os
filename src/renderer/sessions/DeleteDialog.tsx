@@ -34,7 +34,7 @@ export function DeleteDialog({ title, busy, error, onDelete, onKeep }: { title: 
         Removing <span className="font-medium text-tx">&quot;{title}&quot;</span> permanently erases its transcript from Hermes.
         <span className="mt-1 block text-xs text-rk">This cannot be undone.</span>
       </p>
-      {busy ? <TerminalLoader className="mt-3" tone="danger" label="Purging session transcript" detail="Syncing" /> : null}
+      {busy ? <TerminalLoader className="mt-3" tone="danger" label="Purging session transcript" /> : null}
       {error ? <p role="alert" className="mt-3 rounded-md bg-rks px-2.5 py-2 text-xs text-rk">{error}</p> : null}
     </Modal>
   )

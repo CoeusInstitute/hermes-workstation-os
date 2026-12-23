@@ -2,6 +2,7 @@ import { focusedCompose } from '../chat/ChatContext'
 import { terminalFor } from '../viewport/terminalRegistry'
 import { useTabs } from '../viewport/useTabs'
 import { focusWebviewByContentsId } from '../viewport/webviews'
+import { floatNameOf, inEveryWindow } from './host'
 
 export type PasteTarget =
   | { kind: 'input'; el: HTMLInputElement | HTMLTextAreaElement | HTMLElement }
@@ -20,7 +21,7 @@ const isEditableHost = (el: Element): el is HTMLInputElement | HTMLTextAreaEleme
 export function watchPasteTarget(): () => void {
   const onFocus = (event: FocusEvent) => {
     const el = event.target as Element | null
-    if (!el || !(el instanceof Element)) return
+    if (el?.nodeType !== 1) return // (an element of a popup's own window is no instance of this window's classes)
     if (el.closest('[data-statusbar], [data-clipboard-panel], [data-statusbar-menu], .menu-panel')) return
     const termHost = el.closest<HTMLElement>('.term-host[data-terminal]')
     if (termHost) {
@@ -37,8 +38,8 @@ export function watchPasteTarget(): () => void {
     }
     if (isEditableHost(el)) lastTarget = { kind: 'input', el }
   }
-  window.addEventListener('focusin', onFocus, true)
-  return () => { window.removeEventListener('focusin', onFocus, true); lastTarget = null }
+  const off = inEveryWindow(host => { host.addEventListener('focusin', onFocus, true); return () => host.removeEventListener('focusin', onFocus, true) })
+  return () => { off(); lastTarget = null }
 }
 
 export const resetPasteTarget = () => { lastTarget = null }
@@ -98,7 +99,7 @@ export async function pasteClipboardEntry(id: string): Promise<{ ok: boolean; la
   if (target?.kind === 'input' && isVisible(target.el)) {
     target.el.focus()
     if (window.shell?.editAction) {
-      await window.shell.editAction('paste')
+      await window.shell.editAction('paste', floatNameOf(target.el))
       return { ok: true, label: target.el.getAttribute('aria-label') === 'Message' ? 'Pasted into message box' : 'Pasted' }
     }
   }

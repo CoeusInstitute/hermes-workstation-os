@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUpCircle, AudioLines, BookOpen, CalendarClock, Copy, CornerDownLeft, FileText, FolderTree, GripHorizontal, Layers, Mail, MessageSquare, PanelBottom, Plus, Puzzle, Search, Settings, SlidersHorizontal, SquareSlash, SunMoon, Zap, type LucideIcon } from 'lucide-react'
+import { AppWindow, ArrowUpCircle, AudioLines, BookOpen, CalendarClock, Copy, CornerDownLeft, FileText, FolderTree, GripHorizontal, KanbanSquare, Layers, Mail, MessageSquare, PanelBottom, Plus, Puzzle, Search, Settings, SlidersHorizontal, SquareSlash, SunMoon, Zap, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { composesInto } from '../chat/ChatContext'
@@ -9,7 +9,8 @@ import { PLUGIN_TABS } from '../plugins/registry'
 import { spoken, toMarkdown, wholeTranscript } from '../sessions/exportSession'
 import { useCronPanel } from '../cron/CronPanel'
 import { launchWorkstationUpdate } from '../backend/workstationUpdate'
-import { openArtifacts, openProject, openCapabilities, openFile, openMail, openPlugin, openSettings } from '../viewport/useTabs'
+import { openArtifacts, openProject, openCapabilities, openFile, openKanban, openMail, openPlugin, openSettings } from '../viewport/useTabs'
+import { useKanbanStore } from '../kanban/useKanbanStore'
 import { useGraphData } from '../graph/graphStore'
 import { useSessions } from '../sessions/useSessions'
 import { useGatewayEpoch } from '../shell/ConnectionBanner'
@@ -102,6 +103,8 @@ export function Palette() {
       { id: 'a-cron', kind: 'action', title: 'Scheduled jobs', detail: 'run now, pause, resume, open the last run', icon: CalendarClock },
       { id: 'a-artifacts', kind: 'action', title: 'Artifacts', detail: 'images, files and links from recent sessions', icon: Layers },
       { id: 'a-project', kind: 'action', title: 'Project', detail: "the conversation's folder: files and git changes", icon: FolderTree },
+      { id: 'a-kanban', kind: 'action', title: 'Kanban', detail: 'multi-agent task board, dispatcher queue and fleet telemetry', icon: KanbanSquare },
+      { id: 'a-kanban-new', kind: 'action', title: 'Kanban: New task', detail: 'Ctrl+Alt+N — add a task to the Kanban board', icon: Plus },
       { id: 'a-capabilities', kind: 'action', title: 'Capabilities', detail: 'skills, plugins, MCP connectors and toolsets', icon: Puzzle },
       ...PLUGIN_TABS.map(p => ({ id: `a-plugin:${p.id}`, kind: 'action' as const, title: p.title, detail: p.description, icon: p.icon })),
       { id: 'a-settings', kind: 'action', title: 'Settings', detail: 'Hermes configuration, models, providers and vault', icon: Settings },
@@ -145,6 +148,8 @@ export function Palette() {
     if (entry.id === 'a-cron') { useCronPanel.getState().setOpen(true); return }
     if (entry.id === 'a-artifacts') { openArtifacts(); return }
     if (entry.id === 'a-project') { openProject(); return }
+    if (entry.id === 'a-kanban') { openKanban(); return }
+    if (entry.id === 'a-kanban-new') { openKanban(); useKanbanStore.getState().requestNewTask('ready'); return }
     if (entry.id === 'a-capabilities') { openCapabilities(); return }
     if (entry.id.startsWith('a-plugin:')) { openPlugin(entry.id.slice('a-plugin:'.length) as any); return }
     if (entry.id === 'a-settings') { openSettings(); return }
@@ -206,7 +211,7 @@ export function Palette() {
                     const Icon = entry.icon ?? kind.Icon
                     return (
                       <button key={entry.id} type="button" role="option" aria-selected={at === active} data-index={at} data-active={at === active}
-                        className={`menu-item gap-3 !py-[5px] pl-[26px] ${at === active ? 'shadow-[inset_2px_0_0_var(--ac)]' : ''}`} onMouseEnter={() => setActive(at)} onClick={() => run(entry)}>
+                        className="menu-item gap-3 !py-[5px] pl-[26px]" onMouseEnter={() => setActive(at)} onClick={() => run(entry)}>
                         <Icon size={13} strokeWidth={1.5} className={`shrink-0 ${at === active ? 'text-tx2' : 'text-tx3'}`} aria-hidden="true" />
                         <span className={`min-w-0 flex-1 truncate ${kind.mono ? 'num text-xs' : ''} ${at === active ? 'text-tx' : 'text-tx2'}`}>{entry.title}</span>
                         {/* A session's model without its maker (the search still reads the whole id), so the title keeps the room. */}

@@ -4,14 +4,20 @@ import { createElement as h } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserTab } from '../src/renderer/viewport/BrowserTab'
 import {
+  classifyAssetFailure,
   classifyCrashFailure,
   classifyHttpFailure,
   classifyLoadFailure,
   classifyStoppedFailure,
+  decidePostLoadAction,
   isNavigablePageUrl,
   LOAD_SHOW_DELAY_MS,
   LOAD_SLOW_MS,
-  loadLabelHost
+  loadLabelHost,
+  PAGE_LOAD_INSPECT_SCRIPT,
+  POST_LOAD_BLANK_CHECK_MS,
+  TRANSIENT_RETRY_DELAYS_MS,
+  type PageLoadInspection
 } from '../src/renderer/viewport/pageLoad'
 import { useTabs } from '../src/renderer/viewport/useTabs'
 
@@ -32,7 +38,18 @@ const stubWindow = () => {
   return { openUrl }
 }
 
-const mountTab = (url?: string, opts: { active?: boolean; canGoBack?: boolean; execResult?: unknown } = {}) => {
+const healthyInspection = (overrides: Partial<PageLoadInspection> = {}): PageLoadInspection => ({
+  blank: false,
+  bareTextError: false,
+  failedCriticalCount: 0,
+  failedStatus: 0,
+  transientAssetFailure: false,
+  hasScripts: true,
+  hasExternalScripts: true,
+  ...overrides
+})
+
+const mountTab = (url?: string, opts: { active?: boolean; canGoBack?: boolean; execResult?: unknown; execFn?: () => Promise<unknown> } = {}) => {
   const { openUrl } = stubWindow()
   let curUrl = url ?? 'about:blank'
   let loadingNow = false
@@ -40,6 +57,7 @@ const mountTab = (url?: string, opts: { active?: boolean; canGoBack?: boolean; e
   const wv = view.container.querySelector('webview') as any
   Object.assign(wv, {
     reload: vi.fn(),
+    reloadIgnoringCache: vi.fn(),
     stop: vi.fn(() => { loadingNow = false }),
     goBack: vi.fn(),
     goForward: vi.fn(),
@@ -49,7 +67,7 @@ const mountTab = (url?: string, opts: { active?: boolean; canGoBack?: boolean; e
     canGoForward: () => false,
     getURL: () => curUrl,
     isLoading: () => loadingNow,
-    executeJavaScript: vi.fn(async () => opts.execResult ?? false)
+    executeJavaScript: vi.fn(opts.execFn ?? (async () => opts.execResult ?? healthyInspection()))
   })
   return {
     ...view,
@@ -106,12 +124,69 @@ describe('pageLoad pure helpers', () => {
     expect(classifyLoadFailure(-999, 'ERR_SOMETHING_NEW', 'https://x.example/')).toMatchObject({ title: "This page couldn't be loaded", code: 'ERR_SOMETHING_NEW' })
   })
 
-  it('classifies HTTP error responses, crashes and stopped loads', () => {
+  it('classifies HTTP error responses, asset failures, crashes and stopped loads', () => {
     expect(classifyHttpFailure(200, 'OK', 'https://a.example/')).toBeNull()
     expect(classifyHttpFailure(502, 'Bad Gateway', 'https://a.example/')).toMatchObject({ kind: 'http', title: 'Page returned HTTP 502', code: 'HTTP 502 Bad Gateway' })
+    expect(classifyAssetFailure(503, 6, 'https://cloud-agent-demo.agents.nousresearch.com/')).toMatchObject({
+      kind: 'http',
+      title: 'Page assets failed to load',
+      code: 'HTTP 503 (6 assets)'
+    })
+    expect(classifyAssetFailure(0, 1, 'https://app.example/')).toMatchObject({
+      kind: 'http',
+      code: 'network error (1 asset)'
+    })
     expect(classifyCrashFailure('clean-exit', 'https://a.example/')).toBeNull()
     expect(classifyCrashFailure('oom', 'https://a.example/')).toMatchObject({ kind: 'crash', title: 'This page crashed.', code: 'oom' })
     expect(classifyStoppedFailure('https://slow.example/')).toMatchObject({ kind: 'stopped', title: 'Loading stopped' })
+  })
+
+  it('decides post-load retries for transient 502/503/504 and blank SPAs while sparing Cloudflare challenges and healthy pages', () => {
+    const blank503Spa = healthyInspection({ blank: true, failedCriticalCount: 6, failedStatus: 503, transientAssetFailure: true })
+    expect(decidePostLoadAction({ url: 'https://agent.example/', httpError: null, inspection: blank503Spa, retryCount: 0, postCheckDone: false })).toEqual({
+      kind: 'retry',
+      delayMs: TRANSIENT_RETRY_DELAYS_MS[0],
+      attempt: 1,
+      maxAttempts: TRANSIENT_RETRY_DELAYS_MS.length,
+      reason: 'HTTP 503',
+      bypassCache: false
+    })
+    expect(decidePostLoadAction({ url: 'https://agent.example/', httpError: null, inspection: blank503Spa, retryCount: TRANSIENT_RETRY_DELAYS_MS.length - 1, postCheckDone: false })).toMatchObject({
+      kind: 'retry',
+      bypassCache: true
+    })
+    expect(decidePostLoadAction({ url: 'https://agent.example/', httpError: null, inspection: blank503Spa, retryCount: TRANSIENT_RETRY_DELAYS_MS.length, postCheckDone: false })).toMatchObject({
+      kind: 'fail',
+      failure: { title: 'Page assets failed to load', code: 'HTTP 503 (6 assets)' }
+    })
+
+    // Permanent asset 404 fails immediately with no retry.
+    const blank404Spa = healthyInspection({ blank: true, failedCriticalCount: 1, failedStatus: 404, transientAssetFailure: false })
+    expect(decidePostLoadAction({ url: 'https://broken.example/', httpError: null, inspection: blank404Spa, retryCount: 0, postCheckDone: false })).toMatchObject({
+      kind: 'fail',
+      failure: { code: 'HTTP 404 (1 asset)' }
+    })
+
+    // Blank SPA with zero failed assets yet schedules one delayed recheck, then settles as ok if still zero.
+    const hydratingSpa = healthyInspection({ blank: true, failedCriticalCount: 0 })
+    expect(decidePostLoadAction({ url: 'https://slow-spa.example/', httpError: null, inspection: hydratingSpa, retryCount: 0, postCheckDone: false })).toEqual({ kind: 'recheck' })
+    expect(decidePostLoadAction({ url: 'https://slow-spa.example/', httpError: null, inspection: hydratingSpa, retryCount: 0, postCheckDone: true })).toEqual({ kind: 'ok' })
+
+    // Cloudflare 503 challenge carries text and scripts -> never auto-reloaded.
+    const cfChallenge = healthyInspection({ blank: false, bareTextError: false, hasScripts: true })
+    expect(decidePostLoadAction({ url: 'https://protected.example/', httpError: { status: 503, statusText: 'Service Unavailable' }, inspection: cfChallenge, retryCount: 0, postCheckDone: false })).toEqual({ kind: 'ok' })
+
+    // Bare non-scripted proxy 503 text stub -> auto-retries, then leaves server text if retries exhaust.
+    const proxyStub = healthyInspection({ blank: false, bareTextError: true, hasScripts: false, hasExternalScripts: false })
+    expect(decidePostLoadAction({ url: 'https://waking.example/', httpError: { status: 503, statusText: 'Service Unavailable' }, inspection: proxyStub, retryCount: 0, postCheckDone: false })).toMatchObject({ kind: 'retry', reason: 'HTTP 503' })
+    expect(decidePostLoadAction({ url: 'https://waking.example/', httpError: { status: 503, statusText: 'Service Unavailable' }, inspection: proxyStub, retryCount: TRANSIENT_RETRY_DELAYS_MS.length, postCheckDone: false })).toEqual({ kind: 'ok' })
+
+    // Non-transient empty HTTP 500 fails immediately without retry.
+    const emptyNoScripts = healthyInspection({ blank: true, bareTextError: true, hasScripts: false, hasExternalScripts: false })
+    expect(decidePostLoadAction({ url: 'https://api.example/err', httpError: { status: 500, statusText: 'Internal Server Error' }, inspection: emptyNoScripts, retryCount: 0, postCheckDone: false })).toMatchObject({
+      kind: 'fail',
+      failure: { title: 'Page returned HTTP 500' }
+    })
   })
 })
 
@@ -228,9 +303,10 @@ describe('BrowserTab Thinking Orb loader and failure states', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('catches empty HTTP 502 responses at did-finish-load while leaving SPA / custom 404 pages untouched', async () => {
-    const empty = mountTab('https://api.example/down', { execResult: true })
-    fire(empty.wv, 'did-frame-navigate', { url: 'https://api.example/down', httpResponseCode: 502, httpStatusText: 'Bad Gateway', isMainFrame: true })
+  it('catches empty HTTP 500 responses immediately at did-finish-load while leaving SPA / custom 404 pages untouched', async () => {
+    const emptyNoScripts = healthyInspection({ blank: true, bareTextError: true, hasScripts: false, hasExternalScripts: false })
+    const empty = mountTab('https://api.example/down', { execResult: emptyNoScripts })
+    fire(empty.wv, 'did-frame-navigate', { url: 'https://api.example/down', httpResponseCode: 500, httpStatusText: 'Internal Server Error', isMainFrame: true })
     // Must not trigger on dom-ready (SPAs have not hydrated yet); triggers on did-finish-load.
     fire(empty.wv, 'dom-ready')
     await act(async () => { await Promise.resolve() })
@@ -238,16 +314,142 @@ describe('BrowserTab Thinking Orb loader and failure states', () => {
 
     fire(empty.wv, 'did-finish-load')
     await act(async () => { await Promise.resolve() })
-    expect(empty.wv.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('script,img,svg'))
-    expect(screen.getByRole('alert').textContent).toContain('Page returned HTTP 502')
+    expect(empty.wv.executeJavaScript).toHaveBeenCalledWith(PAGE_LOAD_INSPECT_SCRIPT)
+    expect(screen.getByRole('alert').textContent).toContain('Page returned HTTP 500')
     empty.unmount()
 
-    const custom404 = mountTab('https://github.com/missing-repo', { execResult: false })
+    const custom404 = mountTab('https://github.com/missing-repo', { execResult: healthyInspection({ blank: false }) })
     fire(custom404.wv, 'did-frame-navigate', { url: 'https://github.com/missing-repo', httpResponseCode: 404, httpStatusText: 'Not Found', isMainFrame: true })
     fire(custom404.wv, 'dom-ready')
     fire(custom404.wv, 'did-finish-load')
     await act(async () => { await Promise.resolve() })
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('auto-retries blank SPAs whose critical scripts returned HTTP 503 (e.g. waking cloud apps), recovers cleanly, and preserves #hash reloads', async () => {
+    let attempt = 0
+    const view = mountTab('https://cloud-agent-demo.agents.nousresearch.com/#/capabilities', {
+      execFn: async () => {
+        attempt += 1
+        return attempt === 1
+          ? healthyInspection({ blank: true, failedCriticalCount: 6, failedStatus: 503, transientAssetFailure: true })
+          : healthyInspection({ blank: false })
+      }
+    })
+
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+
+    // Shows immediate retry loader with Retry now & Stop while waiting to reload.
+    expect(screen.getByRole('status').textContent).toContain('Retrying cloud-agent-demo.agents.nousresearch.com')
+    expect(screen.getByRole('status').textContent).toContain('HTTP 503')
+    expect(screen.getByRole('button', { name: /Retry now/i })).not.toBeNull()
+    expect(view.wv.reload).not.toHaveBeenCalled()
+
+    // Automatic retry fires after the first backoff delay using wv.reload() (preserving #/capabilities & cached 200 immutable assets).
+    act(() => { vi.advanceTimersByTime(TRANSIENT_RETRY_DELAYS_MS[0]) })
+    expect(view.wv.reload).toHaveBeenCalledTimes(1)
+    expect(view.wv.loadURL).not.toHaveBeenCalled()
+
+    // Retry navigation starts, commits, and renders cleanly -> loader clears with zero alert.
+    fire(view.wv, 'did-start-navigation', { url: 'https://cloud-agent-demo.agents.nousresearch.com/#/capabilities', isMainFrame: true, isInPlace: false })
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+    expect(view.container.querySelector('[data-page-loader]')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    view.unmount()
+  })
+
+  it('catches blank SPAs whose dynamic import chunk fails after load via the single post-load recheck', async () => {
+    let call = 0
+    const view = mountTab('https://app.example/', {
+      execFn: async () => {
+        call += 1
+        if (call === 1) return healthyInspection({ blank: true, failedCriticalCount: 0, hasExternalScripts: true })
+        if (call === 2) return healthyInspection({ blank: true, failedCriticalCount: 1, failedStatus: 503, transientAssetFailure: true })
+        return healthyInspection({ blank: false })
+      }
+    })
+
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+    // No loader flash during healthy hydration grace window.
+    expect(view.container.querySelector('[data-page-loader]')).toBeNull()
+
+    // Post-load check detects the late dynamic-import 503 and schedules automatic retry.
+    await act(async () => {
+      vi.advanceTimersByTime(POST_LOAD_BLANK_CHECK_MS)
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('status').textContent).toContain('Retrying app.example')
+    act(() => { vi.advanceTimersByTime(TRANSIENT_RETRY_DELAYS_MS[0]) })
+    expect(view.wv.reload).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('bounds transient retries, bypasses cache on the final retry, and surfaces a failure card without infinite loops', async () => {
+    const empty503 = healthyInspection({ blank: true, bareTextError: true, hasScripts: false, hasExternalScripts: false })
+    const view = mountTab('https://cold.example/', { execResult: empty503 })
+
+    for (let i = 0; i < TRANSIENT_RETRY_DELAYS_MS.length; i += 1) {
+      fire(view.wv, 'did-frame-navigate', { url: 'https://cold.example/', httpResponseCode: 503, httpStatusText: 'Service Unavailable', isMainFrame: true })
+      fire(view.wv, 'dom-ready')
+      fire(view.wv, 'did-finish-load')
+      await act(async () => { await Promise.resolve() })
+      expect(screen.getByRole('status').textContent).toContain(`retry ${i + 1} of ${TRANSIENT_RETRY_DELAYS_MS.length}`)
+
+      act(() => { vi.advanceTimersByTime(TRANSIENT_RETRY_DELAYS_MS[i]) })
+      fire(view.wv, 'did-start-navigation', { url: 'https://cold.example/', isMainFrame: true, isInPlace: false })
+    }
+
+    // First two retries use pure GET loadURL; final attempt bypasses HTTP cache.
+    expect(view.wv.loadURL).toHaveBeenCalledTimes(TRANSIENT_RETRY_DELAYS_MS.length - 1)
+    expect(view.wv.reloadIgnoringCache).toHaveBeenCalledTimes(1)
+
+    // Fourth consecutive 503 stops retrying and shows the canvas failure card.
+    fire(view.wv, 'did-frame-navigate', { url: 'https://cold.example/', httpResponseCode: 503, httpStatusText: 'Service Unavailable', isMainFrame: true })
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('alert').textContent).toContain('Page returned HTTP 503')
+
+    // No further timers fire after exhaustion.
+    act(() => { vi.advanceTimersByTime(30_000) })
+    expect(view.wv.loadURL).toHaveBeenCalledTimes(TRANSIENT_RETRY_DELAYS_MS.length - 1)
+    expect(view.wv.reloadIgnoringCache).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('cancels pending automatic retry immediately when Stop is clicked', async () => {
+    const blank503Spa = healthyInspection({ blank: true, failedCriticalCount: 2, failedStatus: 503, transientAssetFailure: true })
+    const view = mountTab('https://cold-spa.example/#/chat', { execResult: blank503Spa })
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('status').textContent).toContain('Retrying cold-spa.example')
+
+    fireEvent.click(screen.getByRole('button', { name: /^Stop$/ }))
+    expect(screen.getByRole('alert').textContent).toContain('Loading stopped')
+    act(() => { vi.advanceTimersByTime(10_000) })
+    expect(view.wv.reload).not.toHaveBeenCalled()
+    expect(view.wv.loadURL).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('uses wv.reload() when clicking Retry now on a same-URL #hash SPA so Chromium performs a full document reload', async () => {
+    const blank503Spa = healthyInspection({ blank: true, failedCriticalCount: 3, failedStatus: 503, transientAssetFailure: true })
+    const view = mountTab('https://cloud-agent-demo.agents.nousresearch.com/#/capabilities', { execResult: blank503Spa })
+    fire(view.wv, 'dom-ready')
+    fire(view.wv, 'did-finish-load')
+    await act(async () => { await Promise.resolve() })
+
+    fireEvent.click(screen.getByRole('button', { name: /Retry now/i }))
+    expect(view.wv.reload).toHaveBeenCalledTimes(1)
+    expect(view.wv.loadURL).not.toHaveBeenCalled()
+    view.unmount()
   })
 
   it('keeps the loader alive when the previous page fires a stale did-finish-load mid-navigation, and slow-load Reload retries the pending URL instead of reloading the old page', () => {

@@ -10,6 +10,7 @@ export type StatusBarItemId =
   | 'agents'
   | 'voice-control'
   | 'canvas'
+  | 'kanban'
   | 'cron'
   | 'terminal'
   | 'globe'
@@ -39,6 +40,7 @@ export const STATUSBAR_CATALOG: readonly StatusBarItemMeta[] = [
   { id: 'agents', side: 'left', label: 'Agents & sessions' },
   { id: 'voice-control', side: 'left', label: 'Fast voice control' },
   { id: 'canvas', side: 'left', label: 'Canvas & loadouts' },
+  { id: 'kanban', side: 'left', label: 'Kanban queue' },
   { id: 'cron', side: 'left', label: 'Scheduled jobs' },
   { id: 'terminal', side: 'left', label: 'Terminal shortcut' },
   { id: 'globe', side: 'left', label: 'Knowledge globe' },

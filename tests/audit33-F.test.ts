@@ -38,7 +38,7 @@ describe('audit 33, lane F', () => {
     const menu = src('src/renderer/ui/Menu.tsx')
     expect(menu).toMatch(/byKey\.current = event\.detail === 0/)
     expect(menu).toMatch(/open && byKey\.current\) panel\.current\?\.querySelector<HTMLElement>\('\[role=menuitem\]:not\(:disabled\)'\)\?\.focus\(\)/)
-    expect(menu).toMatch(/panel\.current\?\.contains\(document\.activeElement\)\) button\.current\?\.focus\(\)/)
+    expect(menu).toMatch(/panel\.current\?\.contains\(host\.document\.activeElement\)\) button\.current\?\.focus\(\)/)
   })
 
   it('F6: the knowledge cards switch to three columns by the canvas width, not the window width', () => {

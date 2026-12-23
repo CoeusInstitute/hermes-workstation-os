@@ -69,7 +69,7 @@ contextBridge.exposeInMainWorld('shell', {
   annotateFrame: (contentsId: number, req: unknown) => ipcRenderer.invoke('webview:annotate-frame', contentsId, req),
   copy: (text: string) => ipcRenderer.invoke('clipboard:write', text),
   paste: () => ipcRenderer.invoke('clipboard:read'),
-  editAction: (action: 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll', contentsId?: number) => ipcRenderer.invoke('edit:action', action, contentsId),
+  editAction: (action: 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll', contentsId?: number | string) => ipcRenderer.invoke('edit:action', action, contentsId),
   clipboardHistory: {
     list: () => ipcRenderer.invoke('clipboard:history-list'),
     onChange: subscribe('clipboard:history-changed'),
@@ -79,12 +79,14 @@ contextBridge.exposeInMainWorld('shell', {
     clear: () => ipcRenderer.invoke('clipboard:history-clear')
   },
   onSpellMenu: subscribe('spell:menu'),
-  spellReplace: (word: string, contentsId?: number) => ipcRenderer.invoke('spell:replace', word, contentsId),
-  spellLearn: (word: string, contentsId?: number) => ipcRenderer.invoke('spell:learn', word, contentsId),
+  spellReplace: (word: string, contentsId?: number | string) => ipcRenderer.invoke('spell:replace', word, contentsId),
+  spellLearn: (word: string, contentsId?: number | string) => ipcRenderer.invoke('spell:learn', word, contentsId),
   spellCheckAll: (text: string, sessionId?: string | null) => ipcRenderer.invoke('spell:check-all', text, sessionId),
   registerFavicon: (url: string) => ipcRenderer.invoke('favicon:register', url),
   notify: (note: { title: string; body: string; sessionId?: string | null }) => ipcRenderer.invoke('notify:show', note),
   onNotifyOpen: subscribe('notify:open'),
+  askInChat: (text: string) => ipcRenderer.invoke('chat:ask', text),
+  onAskInChat: subscribe('chat:ask'),
   onDownload: subscribe('browser:download'),
   onBrowserOpenTab: subscribe('browser:open-tab'),
   browserPrompts: {
@@ -177,6 +179,7 @@ contextBridge.exposeInMainWorld('sessionSearch', {
 contextBridge.exposeInMainWorld('instances', {
   list: (force?: boolean) => ipcRenderer.invoke('instances:list', force === true),
   select: (id: string) => ipcRenderer.invoke('instances:select', id),
+  wake: (id: string) => ipcRenderer.invoke('instances:wake', id),
   quickSend: (id: string, message: string) => ipcRenderer.invoke('instances:quick-send', id, message),
   onChanged: subscribe('instances:changed')
 })
@@ -236,9 +239,14 @@ contextBridge.exposeInMainWorld('plugins', {
 
 contextBridge.exposeInMainWorld('modelLab', {
   telemetry: (days?: number, force?: boolean) => ipcRenderer.invoke('model-lab:telemetry', days, force === true),
+  allowed: () => ipcRenderer.invoke('model-lab:allowed'),
   benchmarks: (models: string[], force?: boolean) => ipcRenderer.invoke('model-lab:benchmarks', models, force === true),
   run: (req: unknown) => ipcRenderer.invoke('model-lab:run', req),
   cancel: (runId: string) => ipcRenderer.invoke('model-lab:cancel', runId),
+  saveRun: (run: unknown) => ipcRenderer.invoke('model-lab:save-run', run),
+  runs: () => ipcRenderer.invoke('model-lab:runs'),
+  openRun: (id: string) => ipcRenderer.invoke('model-lab:open-run', id),
+  trashRun: (id: string) => ipcRenderer.invoke('model-lab:trash-run', id),
   onDelta: subscribe('model-lab:delta')
 })
 
@@ -252,13 +260,40 @@ contextBridge.exposeInMainWorld('graph', {
   health: () => ipcRenderer.invoke('graph:health')
 })
 
+contextBridge.exposeInMainWorld('fx', {
+  places: () => ipcRenderer.invoke('fx:places'),
+  list: (path: string) => ipcRenderer.invoke('fx:list', path),
+  stamp: (path: string) => ipcRenderer.invoke('fx:stamp', path),
+  search: (id: string, root: string, query: string, all: boolean) => ipcRenderer.invoke('fx:search', id, root, query, all),
+  stopSearch: (id: string) => ipcRenderer.send('fx:stop-search', id),
+  onFound: (listener: (id: string, found: unknown) => void) => { const on = (_e: unknown, id: string, found: unknown) => listener(id, found); ipcRenderer.on('fx:found', on); return () => { ipcRenderer.off('fx:found', on) } },
+  size: (id: string, path: string) => ipcRenderer.invoke('fx:size', id, path),
+  transfer: (id: string, kind: string, paths: string[], toDir: string, conflict: string) => ipcRenderer.invoke('fx:transfer', id, kind, paths, toDir, conflict),
+  stopTransfer: (id: string) => ipcRenderer.send('fx:stop-transfer', id),
+  onProgress: subscribe('fx:progress'),
+  rename: (path: string, name: string) => ipcRenderer.invoke('fx:rename', path, name),
+  create: (dir: string, kind: string, name: string) => ipcRenderer.invoke('fx:create', dir, kind, name),
+  trash: (paths: string[]) => ipcRenderer.invoke('fx:trash', paths),
+  undo: () => ipcRenderer.invoke('fx:undo'),
+  copy: (paths: string[], cut: boolean) => ipcRenderer.invoke('fx:copy', paths, cut),
+  clipboard: () => ipcRenderer.invoke('fx:clipboard'),
+  drag: (paths: string[]) => ipcRenderer.send('fx:drag', paths),
+  open: (path: string) => ipcRenderer.invoke('fx:open', path),
+  openWith: (path: string) => ipcRenderer.invoke('fx:open-with', path),
+  bytes: (path: string) => ipcRenderer.invoke('fx:bytes', path),
+  saveImage: (source: string, ext: string, bytes: Uint8Array, cropped?: boolean) => ipcRenderer.invoke('fx:save-image', source, ext, bytes, cropped === true),
+  check: (changes: unknown) => ipcRenderer.invoke('fx:check', changes),
+  apply: (id: string, changes: unknown) => ipcRenderer.invoke('fx:apply', id, changes),
+  idle: () => ipcRenderer.send('fx:idle')
+})
 contextBridge.exposeInMainWorld('files', {
   read: (path: string) => ipcRenderer.invoke('file:read', path),
   preview: (path: string, mode?: 'preview' | 'full') => ipcRenderer.invoke('file:preview', path, mode),
-  write: (path: string, text: string, force = false) => ipcRenderer.invoke('file:write', path, text, force),
+  write: (path: string, text: string, force = false, base?: number) => ipcRenderer.invoke('file:write', path, text, force, base),
   writeDocx: (path: string, baseMtimeMs: number, ops: unknown[], force = false) => ipcRenderer.invoke('file:write-docx', path, baseMtimeMs, ops, force),
   writeXlsx: (path: string, baseMtimeMs: number, sheets: unknown[], force = false) => ipcRenderer.invoke('file:write-xlsx', path, baseMtimeMs, sheets, force),
   copyImage: (path: string) => ipcRenderer.invoke('file:copy-image', path),
+  pdfReady: (contentsId: number) => ipcRenderer.invoke('file:pdf-ready', contentsId),
   reveal: (path: string) => ipcRenderer.invoke('file:reveal', path),
   copyFile: (path: string) => ipcRenderer.invoke('file:copy-file', path),
   saveCopy: (path: string) => ipcRenderer.invoke('file:save-copy', path),
@@ -283,7 +318,7 @@ contextBridge.exposeInMainWorld('tabs', {
 
 // Terminal tabs: the shell runs in main (src/main/terminal.ts); the window sends keys and receives what the shell prints.
 contextBridge.exposeInMainWorld('term', {
-  start: (id: string, cols: number, rows: number) => ipcRenderer.invoke('term:start', id, cols, rows),
+  start: (id: string, cols: number, rows: number, cwd?: string) => ipcRenderer.invoke('term:start', id, cols, rows, cwd),
   input: (id: string, data: string) => ipcRenderer.send('term:input', id, data),
   resize: (id: string, cols: number, rows: number) => ipcRenderer.send('term:resize', id, cols, rows),
   kill: (id: string) => ipcRenderer.send('term:kill', id),
@@ -391,6 +426,13 @@ contextBridge.exposeInMainWorld('pageMenu', {
   popupReady: () => ipcRenderer.send('page-menu-popup:ready')
 })
 
+// Popups in windows of their own (src/main/floats.ts): the page opens and draws them, main shows, moves and closes them.
+contextBridge.exposeInMainWorld('floats', {
+  act: (name: string, verb: string) => ipcRenderer.send('float:act', name, verb),
+  onEvent: subscribe('float:event'),
+  onShortcut: subscribe('float:shortcut')
+})
+
 contextBridge.exposeInMainWorld('viewportKeys', {
   onShortcut: subscribe('viewport:shortcut')
 })
@@ -418,4 +460,47 @@ contextBridge.exposeInMainWorld('streamdeck', {
     ipcRenderer.on('sd:command', listener)
     return () => { ipcRenderer.removeListener('sd:command', listener) }
   }
+})
+
+// Kanban workbench: authenticated local REST + live WS events over /api/plugins/kanban/*.
+contextBridge.exposeInMainWorld('kanban', {
+  board: (board?: string, includeArchived?: boolean) => ipcRenderer.invoke('kanban:board', board, includeArchived),
+  task: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:task', taskId, board),
+  createTask: (input: unknown, board?: string) => ipcRenderer.invoke('kanban:task-create', input, board),
+  patchTask: (taskId: string, patch: unknown, board?: string) => ipcRenderer.invoke('kanban:task-patch', taskId, patch, board),
+  deleteTask: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:task-delete', taskId, board),
+  addComment: (taskId: string, body: string, board?: string) => ipcRenderer.invoke('kanban:comment-add', taskId, body, board),
+  addLink: (parentId: string, childId: string, board?: string) => ipcRenderer.invoke('kanban:link-add', parentId, childId, board),
+  deleteLink: (parentId: string, childId: string, board?: string) => ipcRenderer.invoke('kanban:link-delete', parentId, childId, board),
+  reclaimTask: (taskId: string, reason?: string, board?: string) => ipcRenderer.invoke('kanban:task-reclaim', taskId, reason, board),
+  reassignTask: (taskId: string, assignee: string | null, opts?: unknown, board?: string) => ipcRenderer.invoke('kanban:task-reassign', taskId, assignee, opts, board),
+  specifyTask: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:task-specify', taskId, board),
+  decomposeTask: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:task-decompose', taskId, board),
+  estimateNew: (input: unknown) => ipcRenderer.invoke('kanban:estimate-new', input),
+  estimateTask: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:task-estimate', taskId, board),
+  taskLog: (taskId: string, tail?: number, board?: string) => ipcRenderer.invoke('kanban:task-log', taskId, tail, board),
+  dispatch: (opts?: unknown, board?: string) => ipcRenderer.invoke('kanban:dispatch', opts, board),
+  diagnostics: (board?: string) => ipcRenderer.invoke('kanban:diagnostics', board),
+  activeWorkers: (board?: string) => ipcRenderer.invoke('kanban:workers-active', board),
+  inspectRun: (runId: number | string, board?: string) => ipcRenderer.invoke('kanban:run-inspect', runId, board),
+  terminateRun: (runId: number | string, reason?: string, board?: string) => ipcRenderer.invoke('kanban:run-terminate', runId, reason, board),
+  boards: () => ipcRenderer.invoke('kanban:boards'),
+  createBoard: (input: unknown) => ipcRenderer.invoke('kanban:board-create', input),
+  updateBoard: (slug: string, patch: unknown) => ipcRenderer.invoke('kanban:board-update', slug, patch),
+  deleteBoard: (slug: string) => ipcRenderer.invoke('kanban:board-delete', slug),
+  exportBoard: (slug: string, suggestedName?: string) => ipcRenderer.invoke('kanban:board-export', slug, suggestedName),
+  importBoard: () => ipcRenderer.invoke('kanban:board-import'),
+  profiles: () => ipcRenderer.invoke('kanban:profiles'),
+  describeProfile: (profileName: string, description: string) => ipcRenderer.invoke('kanban:profile-describe', profileName, description),
+  autoDescribeProfile: (profileName: string, overwrite?: boolean) => ipcRenderer.invoke('kanban:profile-describe-auto', profileName, overwrite),
+  projects: () => ipcRenderer.invoke('kanban:projects'),
+  getOrchestration: () => ipcRenderer.invoke('kanban:orchestration-get'),
+  setOrchestration: (settings: unknown) => ipcRenderer.invoke('kanban:orchestration-set', settings),
+  homeChannels: (taskId?: string, board?: string) => ipcRenderer.invoke('kanban:home-channels', taskId, board),
+  setHomeSubscribe: (taskId: string, platform: string, subscribe: boolean, board?: string) => ipcRenderer.invoke('kanban:home-subscribe', taskId, platform, subscribe, board),
+  uploadAttachment: (taskId: string, board?: string) => ipcRenderer.invoke('kanban:attachment-upload', taskId, board),
+  deleteAttachment: (attachmentId: number | string, board?: string) => ipcRenderer.invoke('kanban:attachment-delete', attachmentId, board),
+  saveAttachment: (attachmentId: number | string, suggestedName: string, board?: string) => ipcRenderer.invoke('kanban:attachment-save', attachmentId, suggestedName, board),
+  streamStart: (board?: string, since?: number) => ipcRenderer.invoke('kanban:stream-start', board, since),
+  onEvent: subscribe('kanban:event'),
 })

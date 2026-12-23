@@ -2,6 +2,8 @@ import '@xterm/xterm/css/xterm.css'
 import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAppearance } from '../ui/appearance'
+import { askAbout, askQuote } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
 import { menuKeys } from '../ui/Menu'
 import { type LiveTerminal, mountTerminal } from './terminals'
 
@@ -52,10 +54,11 @@ export function TerminalTab({ tab, active }: { tab: { id: string }; active: bool
       {menu ? (
         // 224 x about 150: kept inside the window.
         <div ref={panel} role="menu" aria-label="Terminal actions" className="menu-panel fixed z-50 w-56"
-          style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 228)), top: Math.max(4, Math.min(menu.y, window.innerHeight - 156)) }}
+          style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 228)), top: Math.max(4, Math.min(menu.y, window.innerHeight - 188)) }}
           onKeyDown={e => menuKeys(e, () => done())}>
           {item('Copy', 'Ctrl+C', <Copy {...ICON} />, t => t.copy(), !menu.selection)}
           {item('Paste', 'Ctrl+V', <ClipboardPaste {...ICON} />, t => t.paste())}
+          <AskRow text={() => { const t = terminal.current, said = t?.selection().trim() || t?.text().trim().split('\n').slice(-30).join('\n'); return said ? askQuote(said, 'my terminal') : askAbout('my terminal') }} onClose={() => setMenu(null)} />
           <div className="divider my-1" />
           {item('Select all', '', <TextSelect {...ICON} />, t => t.selectAll())}
           {item('Clear', '', <Eraser {...ICON} />, t => t.clear())}

@@ -7,6 +7,8 @@ export interface VaultClipInput {
   text?: string
   url?: string
   title?: string
+  /** The local file the text was selected in. */
+  file?: string
   linkUrl?: string
   linkText?: string
   profile?: 'work' | 'personal'
@@ -198,6 +200,7 @@ export function buildClipMarkdown(input: VaultClipInput, opts: { title: string; 
     `folder: ${yamlQuote(opts.folder)}`,
     `captured: ${yamlQuote(iso)}`,
     `updated: ${yamlQuote(iso)}`,
+    ...(input.file ? [`source_file: ${yamlQuote(input.file)}`] : []),
     ...(primaryUrl ? [`source_url: ${yamlQuote(primaryUrl)}`] : []),
     ...(normUrl ? [`source_key: ${yamlQuote(normUrl)}`] : []),
     ...(host ? [`source_host: ${yamlQuote(host)}`] : []),
@@ -210,6 +213,7 @@ export function buildClipMarkdown(input: VaultClipInput, opts: { title: string; 
 
   const headerLines = [`# ${opts.title}`, '']
   const metaParts: string[] = [`Captured ${iso.slice(0, 16).replace('T', ' ')}`]
+  if (input.file) metaParts.push(`From \`${input.file.replace(/`/g, "'")}\``)
   if (primaryUrl) metaParts.push(`[Source](${primaryUrl})`)
   if (pageUrl && pageUrl !== primaryUrl) metaParts.push(`[Found on](${pageUrl})`)
   headerLines.push(metaParts.join(' · '), '')

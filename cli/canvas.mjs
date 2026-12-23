@@ -11,7 +11,7 @@ const HELP = `canvas: drive the tabs of the Hermes Workstation canvas. One step 
   canvas                         what is open (same as: canvas tabs)
   canvas open <what> [--new] [--bg] [--profile work|personal]
                                  <what> is an address (github.com/x), a file path, outlook, gmail, gmail-work, terminal,
-                                 artifacts, project, capabilities, memory, memory-wiki, security, obsidian or graph.
+                                 artifacts, project, kanban[:board], capabilities, memory, memory-wiki, security, obsidian or graph.
                                  --bg opens it behind the tab in view; --new opens another tab even if it is open.
                                  --profile picks Work or Personal browser session.
   canvas show <tab>              bring a tab to the front        canvas close <tab>
@@ -36,6 +36,16 @@ const HELP = `canvas: drive the tabs of the Hermes Workstation canvas. One step 
                                  <file> is the HTML file a browser exports. --replace makes it the whole bookmark list, organised as
                                  in the file; --add keeps the existing bookmarks and puts these in a folder named Imported.
   canvas files                   files in this session's floating Session Files panel (user uploaded and generated)
+  canvas explorer [state]        the file explorer window: its folder, rows and what the user has selected
+  canvas explorer open [folder] [--new]      search <query> [--in <folder>]      select <name>...
+                                 search looks through all subfolders: words, *.pdf, type:image, size:>10mb, modified:7d, -word
+  canvas explorer propose <file.json>   changes to files for the user to approve, line by line, in the window:
+                                 { "why": "...", "changes": [{ "kind": "move|copy|trash|folder", "from": "C:/a", "to": "C:/b/a" }] }
+                                 Nothing changes until applied; explorer state says what the user answered
+  canvas kanban <op> [args]      drive the live Kanban tab view: board <slug>, focus <task_id>|--clear,
+                                 filter [--assignee X] [--tenant Y] [--search Z] [--active] [--archived] [--sort S] [--clear],
+                                 refresh, or new [triage|todo|scheduled|ready]. It changes what is on screen; cards change
+                                 through \`hermes kanban\`. A board, card, agent or sort that does not exist is an error
 
   -t <tab>   act on that tab: its number from "canvas tabs", or its id. Without it: the tab in view for the conversation
              open in the window; for any other session, the tab it last opened or used.
@@ -62,8 +72,8 @@ const fail = (message, code = 1) => { process.stderr.write(`canvas: ${message}\n
 function parse(argv) {
   const words = []
   const options = {}
-  const valued = { '-t': 'tab', '--tab': 'tab', '--max': 'max', '--from': 'from', '--ms': 'ms', '--wait': 'wait', '--css': 'css', '--profile': 'profile', '--filter': 'filter', '--text': 'textLimit' }
-  const flags = { '--new': 'new', '--bg': 'bg', '--enter': 'enter', '--json': 'json', '--plan': 'plan', '--help': 'help', '-h': 'help', '--replace': 'replace', '--add': 'add', '--view': 'view' }
+  const valued = { '-t': 'tab', '--tab': 'tab', '--max': 'max', '--from': 'from', '--ms': 'ms', '--wait': 'wait', '--css': 'css', '--profile': 'profile', '--filter': 'filter', '--text': 'textLimit', '--assignee': 'assignee', '--tenant': 'tenant', '--search': 'search', '--sort': 'sort', '--in': 'in' }
+  const flags = { '--new': 'new', '--bg': 'bg', '--enter': 'enter', '--json': 'json', '--plan': 'plan', '--help': 'help', '-h': 'help', '--replace': 'replace', '--add': 'add', '--view': 'view', '--active': 'active', '--archived': 'archived', '--clear': 'clear' }
   const ownOptions = { run: ['--wait'], type: [], insert: [], js: [], fill: ['--enter', '--css'] }
   const has = (table, key) => Object.hasOwn(table, key)
   for (let i = 0; i < argv.length; i += 1) {
@@ -89,6 +99,10 @@ function openBody(given, options) {
   if (low === 'terminal' || low === 'powershell') return { kind: 'terminal', ...extra }
   if (low === 'artifacts') return { kind: 'artifacts', ...extra }
   if (low === 'project') return { kind: 'project', ...extra }
+  if (low === 'kanban' || low.startsWith('kanban:')) {
+    const board = low.includes(':') ? what.slice(what.indexOf(':') + 1).trim() : undefined
+    return { kind: 'kanban', ...(board ? { board } : {}), ...extra }
+  }
   if (low === 'chat') fail('a conversation is opened beside the right column by the user, not over the bridge')
   if (low === 'capabilities' || low.startsWith('capabilities:')) {
     const section = low.includes(':') ? low.split(':')[1] : undefined
@@ -102,7 +116,7 @@ function openBody(given, options) {
     const path = resolve(what.replace(/^~(?=[\\/])/, process.env.USERPROFILE ?? '~'))
     if (/^[\\/]{2}/.test(path)) fail('only local files can be opened in the canvas (network UNC paths are not supported)')
     if (!existsSync(path)) fail(`there is no file ${path}`)
-    if (statSync(path).isDirectory()) fail(`${path} is a folder; the canvas opens files`)
+    if (statSync(path).isDirectory()) fail(`${path} is a folder; canvas explorer open "${path}" shows it in the file explorer`)
     return { kind: 'file', path: path.replace(/\\/g, '/'), ...extra }
   }
   return { kind: 'web', url: /^[a-z]+:\/\//i.test(what) ? what : `https://${what}`, ...extra }
@@ -173,6 +187,49 @@ function plan(words, options) {
     }
     case 'login': return { action: 'loginFill', body: { ...tab, login: need(rest[0], 'a saved login: its site or id (canvas sites lists them)') } }
     case 'files': return { action: 'files', body: {} }
+    case 'explorer': {
+      const [op = 'state', ...more] = rest
+      const folder = given => { const path = resolve(given.replace(/^\/([A-Za-z])\//, '$1:/').replace(/^~(?=[\\/]|$)/, process.env.USERPROFILE ?? '~')); if (!existsSync(path) || !statSync(path).isDirectory()) fail(`there is no folder ${path}`); return path }
+      const max = options.max !== undefined ? { max: numOpt(options.max, 'max') } : {}
+      if (op === 'state') return { action: 'explorer', body: { op, ...max } }
+      if (op === 'open') return { action: 'explorer', body: { op, path: more.length ? folder(more.join(' ')) : '', ...(options.new ? { new: true } : {}), ...max } }
+      if (op === 'search') return { action: 'explorer', body: { op, query: need(more.join(' '), 'what to search for'), ...(options.in !== undefined ? { path: folder(options.in) } : {}), ...max } }
+      if (op === 'select') { need(more[0], 'one or more names'); return { action: 'explorer', body: { op, names: more } } }
+      if (op === 'propose') {
+        const file = need(more[0], 'a JSON file: { "why": "...", "changes": [{ "kind": "move|copy|trash|folder", "from": "C:/...", "to": "C:/..." }] }')
+        let given
+        try { given = JSON.parse(readFileSync(file, 'utf8')) } catch (error) { fail(`${file} could not be read as JSON: ${error.message}`) }
+        const changes = Array.isArray(given) ? given : given?.changes
+        if (!Array.isArray(changes) || !changes.length) fail('the file needs a list of changes')
+        const body = { op, why: String(given?.why ?? ''), changes }
+        if (JSON.stringify(body).length > 60_000) fail('this proposal is too long for one go (60 KB); split it')
+        return { action: 'explorer', body }
+      }
+      fail('explorer takes: state, open [folder] [--new], search <query> [--in <folder>], select <name>..., or propose <file.json>')
+    }
+    case 'kanban': {
+      const op = (rest[0] ?? '').toLowerCase()
+      if (op === 'board') return { action: 'kanban', body: { op: 'board', slug: need(rest[1], 'a board slug') } }
+      if (op === 'focus') return { action: 'kanban', body: { op: 'focus', taskId: options.clear ? '' : need(rest[1], 'a task id (or --clear)') } }
+      if (op === 'filter') {
+        return {
+          action: 'kanban',
+          body: {
+            op: 'filter',
+            ...(options.clear ? { clear: true } : {}),
+            ...(options.assignee !== undefined ? { assignee: options.assignee } : {}),
+            ...(options.tenant !== undefined ? { tenant: options.tenant } : {}),
+            ...(options.search !== undefined ? { search: options.search } : {}),
+            ...(options.sort !== undefined ? { sort: options.sort } : {}),
+            ...(options.active ? { active: true } : {}),
+            ...(options.archived ? { archived: true } : {}),
+          }
+        }
+      }
+      if (op === 'refresh') return { action: 'kanban', body: { op: 'refresh' } }
+      if (op === 'new') return { action: 'kanban', body: { op: 'new', ...(rest[1] ? { lane: rest[1] } : {}) } }
+      fail('kanban takes: board <slug>, focus <task_id>|--clear, filter [...], refresh, or new [lane]')
+    }
     default: fail(`unknown command ${command}; canvas --help`)
   }
 }
@@ -312,6 +369,19 @@ function print(command, r) {
       }
       return
     }
+    case 'explorer': {
+      const p = r.proposal
+      const said = p ? `proposal: ${p.state}, ${p.changes} changes${p.done !== undefined ? `, ${p.done} done` : ''}${p.failed?.length ? `, ${p.failed.length} failed: ${p.failed.map(f => `${f.path} (${f.why})`).join('; ')}` : ''}` : ''
+      if (r.waiting) { out(`waiting for the user in the explorer: ${r.sound} changes`); for (const l of r.left_out) out(`  left out: ${l.from ?? l.to}: ${l.why}`); return }
+      if (!r.open) return out(['no explorer window is open', said].filter(Boolean).join('\n'))
+      out(`${r.path}${r.query ? `  search "${r.query}"` : ''}${r.subfolders ? `  all subfolders, ${r.looked_at ?? 0} looked at${r.complete ? '' : ', not complete'}` : ''}  ${r.total} items${r.error ? `  ${r.error}` : ''}`)
+      if (r.selected.length) out(`selected: ${r.selected.join(', ')}`)
+      for (const e of r.items) out(`  ${e.path ?? e.name}  ${e.type}${e.size ? `, ${e.size}` : ''}, ${e.modified}`)
+      if (r.total > r.items.length) out(`  and ${r.total - r.items.length} more (--max N)`)
+      if (said) out(said)
+      return
+    }
+    case 'kanban': return out(r.message ?? 'done')
     default: return out(JSON.stringify(r))
   }
 }

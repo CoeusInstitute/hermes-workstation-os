@@ -3,7 +3,7 @@ import { Orb } from '../context/Orb'
 /**
  * System-wide Workstation loading and processing indicators built from Workstation's own design motifs:
  * live Thinking Orbs, rotating conic-gradient perimeter border, structured dot-matrix surface, and
- * a calm harmonic constellation rail. Zero literal colours; pauses automatically when unfocused or
+ * a calm two-strand wave bar. Zero literal colours; pauses automatically when unfocused or
  * when `prefers-reduced-motion` is enabled.
  */
 export type LoaderTone = 'accent' | 'danger' | 'info'
@@ -19,8 +19,6 @@ const ORB_TONE: Record<LoaderTone, 'normal' | 'alert' | 'info'> = {
   danger: 'alert',
   info: 'info'
 }
-
-const CONSTELLATION_NODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
 
 /** Picks a context-matched Thinking Orb pattern from the status label and tone. */
 export function inferLoaderOrb(label: string, tone: LoaderTone): string {
@@ -59,16 +57,19 @@ export function TerminalSpinner({
   )
 }
 
-/** Full-width Workstation orbital telemetry loader with a live Thinking Orb, rotating conic border, and harmonic constellation rail. */
+/**
+ * Full-width one-row loader: Thinking Orb, wave bar, pill. The pill holds the live metric; with none, it says what is happening
+ * (and then `label` is not repeated anywhere else on screen).
+ */
 export function TerminalLoader({
   label,
-  detail,
+  metric,
   tone = 'accent',
   loop,
   className = ''
 }: {
   label: string
-  detail?: string
+  metric?: string
   tone?: LoaderTone
   loop?: string
   className?: string
@@ -78,39 +79,26 @@ export function TerminalLoader({
     <div
       role="status"
       aria-live="polite"
+      title={label}
       data-term-loader
       data-tone={TONE_ATTR[tone]}
       className={`hw-loader ${className}`}
     >
-      <div className="relative z-[1] flex items-center gap-2.5">
-        <span className="hw-loader-orb" aria-hidden="true">
-          <Orb loop={orbLoop} size={24} speed={1} tone={ORB_TONE[tone]} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium tracking-[0.01em] text-tx">
-          {label}
-        </span>
-        {detail ? (
-          <span className="hw-loader-detail num shrink-0 text-xs text-tx2">
-            {detail}
-          </span>
-        ) : null}
-      </div>
-      <div className="hw-loader-rail relative z-[1]" aria-hidden="true">
+      <span className="hw-loader-orb relative z-[1]" aria-hidden="true">
+        <Orb loop={orbLoop} size={36} speed={1} tone={ORB_TONE[tone]} />
+      </span>
+      <div className="hw-loader-rail z-[1]" aria-hidden="true">
         <svg viewBox="0 0 240 12" preserveAspectRatio="none" className="hw-loader-wave">
-          <line x1="0" y1="6" x2="240" y2="6" className="hw-loader-axis" />
           <g className="hw-loader-strand hw-loader-strand-a">
-            <path d="M -120 6 Q -90 1.5 -60 6 T 0 6 T 60 6 T 120 6 T 180 6 T 240 6 T 300 6 T 360 6" />
+            <path d="M -120 6 Q -90 -3 -60 6 T 0 6 T 60 6 T 120 6 T 180 6 T 240 6 T 300 6 T 360 6" />
           </g>
           <g className="hw-loader-strand hw-loader-strand-b">
-            <path d="M -120 6 Q -90 10.5 -60 6 T 0 6 T 60 6 T 120 6 T 180 6 T 240 6 T 300 6 T 360 6" />
+            <path d="M -120 6 Q -90 15 -60 6 T 0 6 T 60 6 T 120 6 T 180 6 T 240 6 T 300 6 T 360 6" />
           </g>
         </svg>
-        <div className="hw-loader-nodes">
-          {CONSTELLATION_NODES.map(n => (
-            <span key={n} style={{ animationDelay: `${(n * 0.16).toFixed(2)}s` }} />
-          ))}
-        </div>
       </div>
+      {metric ? <span className="sr-only">{label}</span> : null}
+      <span className="hw-loader-pill num relative z-[1]">{metric ?? label}</span>
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { load } from 'js-yaml'
 
 const required = ['workflow-record', 'hermes-memory-ui', 'hermes-memory-wiki', 'hermes-security', 'obsidian-memory']
-const skills = ['workstation-canvas', 'hermes-workstation-doctor', 'hermes-workstation-shell', 'rapid-response']
+const skills = ['workstation-canvas', 'hermes-workstation-doctor', 'hermes-workstation-shell', 'rapid-response', 'kanban']
 const read = p => readFileSync(p, 'utf8')
 const cli = cmd => execSync(cmd, { encoding: 'utf8', windowsHide: true, timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 

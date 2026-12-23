@@ -74,7 +74,8 @@ describe('settings: documents become fields', () => {
   it('withholds a credential pasted into a setting with an innocent name', () => {
     const syntheticOr = ['sk', 'or', 'v1', '0123456789abcdef'].join('-')
     const syntheticGh = 'ghp' + '_Abcdefghij0123456789'
-    for (const value of [syntheticOr, 'sbp_0123456789abcdef0123', syntheticGh, 'eyJhbGciOiJIUzI1NiIsInR5cCI6', 'Bearer abc', 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0dF']) expect(isSecret('display.skin', value)).toBe(true)
+    const syntheticSbp = 'sbp' + '_0123456789abcdef0123'
+    for (const value of [syntheticOr, syntheticSbp, syntheticGh, 'eyJhbGciOiJIUzI1NiIsInR5cCI6', 'Bearer abc', 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0dF']) expect(isSecret('display.skin', value)).toBe(true)
     expect(isSecret('mcp.args', ['--flag', syntheticOr])).toBe(true)
     for (const value of ['default', 'anthropic/claude-fable-5.2', 'https://openrouter.ai/api/v1', 'C:\\Users\\user\\AppData\\Local\\hermes', '${OPENROUTER_API_KEY}', '']) expect(isSecret('display.skin', value)).toBe(false)
     const pasted = buildFields({}, {}, { display: { note: syntheticOr } })

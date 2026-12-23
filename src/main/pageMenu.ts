@@ -1,4 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
+import type { HostContextMenuPayload } from '../shared/types'
 import { isWebUrl, pageMenuModel, type PageMenuPayload, searchUrl, SPELL_SUGGESTIONS } from '../shared/pageMenu'
 
 /**
@@ -17,15 +18,32 @@ const MAX_SELECTION = 200 // what search and the menu label can use; Copy takes 
 /** What main recorded for the last right-click in each guest page, by contents id. It is exactly what the window was sent. */
 const recorded = new Map<number, PageMenuPayload>()
 const recordedProfile = new Map<number, 'work' | 'personal'>()
+/** The selection as Chromium reported it with the click, longer than the menu needs: "Ask in chat" takes it from here, so a frame's text is whole and no page can answer with another. */
+const recordedSelection = new Map<number, string>()
 
-export const forgetPageMenu = (contentsId: number): void => { recorded.delete(contentsId); recordedProfile.delete(contentsId) }
-export const clearPageMenus = (): void => { recorded.clear(); recordedProfile.clear() }
+export const forgetPageMenu = (contentsId: number): void => { recorded.delete(contentsId); recordedProfile.delete(contentsId); recordedSelection.delete(contentsId) }
+export const clearPageMenus = (): void => { recorded.clear(); recordedProfile.clear(); recordedSelection.clear() }
 
 const url = (raw: unknown) => (isWebUrl(raw) && raw.length <= MAX_URL ? raw : '')
 const text = (raw: unknown, max: number) => (typeof raw === 'string' ? raw.slice(0, max) : '')
 
 type Params = Pick<Electron.ContextMenuParams, 'x' | 'y' | 'linkURL' | 'linkText' | 'srcURL' | 'mediaType' | 'selectionText' | 'isEditable' | 'misspelledWord' | 'dictionarySuggestions'> & {
   editFlags: Pick<Electron.EditFlags, 'canCut' | 'canCopy' | 'canPaste' | 'canSelectAll'> & { canDelete?: boolean }
+}
+
+/** What the window's own text menu (`SpellMenu`) is told about a right-click in the window or in a file's page. `canCopy` is Chromium's own
+ *  answer, false for a password although its dots count as selected: the menu then offers no web search and no note. */
+export function hostMenuPayload(params: Pick<Params, 'x' | 'y' | 'selectionText' | 'isEditable' | 'misspelledWord' | 'dictionarySuggestions' | 'editFlags'>): HostContextMenuPayload {
+  const hasSpell = Boolean(params.isEditable && params.misspelledWord), f = params.editFlags
+  return {
+    x: params.x,
+    y: params.y,
+    word: hasSpell ? params.misspelledWord : '',
+    suggestions: hasSpell ? params.dictionarySuggestions.slice(0, 6) : [],
+    selectionText: params.selectionText ?? '',
+    isEditable: Boolean(params.isEditable),
+    editFlags: { canCut: Boolean(f?.canCut), canCopy: Boolean(f?.canCopy), canPaste: Boolean(f?.canPaste), canDelete: Boolean(f?.canDelete), canSelectAll: Boolean(f?.canSelectAll) }
+  }
 }
 
 type PageMenuPresenter = (host: Pick<WebContents, 'send'>, contents: Pick<WebContents, 'id' | 'navigationHistory'>, payload: PageMenuPayload) => void
@@ -58,11 +76,14 @@ export function recordPageMenu(win: { webContents: Pick<WebContents, 'send'> }, 
     canGoForward: contents.navigationHistory.canGoForward()
   }
   recorded.set(contents.id, payload)
+  recordedSelection.set(contents.id, text(params.selectionText, 8000))
   if (profile === 'personal') recordedProfile.set(contents.id, 'personal')
   else recordedProfile.delete(contents.id)
   if (presenter) presenter(win.webContents, contents, payload)
   else win.webContents.send('page:menu', payload)
 }
+
+export type PageMenuAskKind = 'selection' | 'link' | 'image' | 'page'
 
 interface Ctx {
   contents: WebContents
@@ -73,6 +94,7 @@ interface Ctx {
   write(value: string): void
   learnWord(target: WebContents, word: string): unknown
   clip(kind: 'selection' | 'link' | 'page'): unknown
+  ask(kind: PageMenuAskKind): unknown
 }
 
 // The fixed list of actions. A window-sent id that is not a key here is refused.
@@ -106,7 +128,11 @@ const ACTIONS: Record<string, (c: Ctx) => unknown> = {
   'page-forward': c => c.contents.navigationHistory.goForward(),
   'page-reload': c => c.contents.reload(),
   'page-copy-url': c => c.write(c.contents.getURL()),
-  'page-clip': c => c.clip('page')
+  'page-clip': c => c.clip('page'),
+  'selection-ask': c => c.ask('selection'),
+  'link-ask': c => c.ask('link'),
+  'image-ask': c => c.ask('image'),
+  'page-ask': c => c.ask('page')
 }
 
 const CLIPBOARD_ACTIONS = new Set([
@@ -130,6 +156,8 @@ export interface PageMenuDeps {
   openWindow?: (address: string, profile?: 'work' | 'personal') => unknown
   onClipboard?: () => void
   onClip?: (req: PageMenuClipRequest) => unknown
+  /** "Ask in chat": what was recorded for the click, for the Workstation's message field. */
+  onAsk?: (kind: PageMenuAskKind, contents: WebContents, rec: PageMenuPayload) => unknown
 }
 
 /** Runs one validated action recorded for `contents`. Used by both `page:menu-action` IPC and the zero-blur popup window. */
@@ -150,6 +178,7 @@ export function executePageMenuAction(host: WebContents, contents: WebContents, 
     openWindow: address => (isPersonal ? openWin(address, 'personal') : openWin(address)),
     write: value => { void deps.clipboard.writeText(value) },
     learnWord: deps.learnWord,
+    ask: kind => deps.onAsk?.(kind, contents, { ...rec, selectionText: recordedSelection.get(contents.id) ?? rec.selectionText }) ?? false,
     clip: kind => (deps.onClip
       ? deps.onClip({
           kind,
@@ -177,12 +206,13 @@ export function registerPageMenuIpc(
   /** Opens an address in a browser window of its own; false when no more can be opened. */
   openWindow: (address: string, profile?: 'work' | 'personal') => unknown = () => false,
   onClipboard?: () => void,
-  onClip?: (req: PageMenuClipRequest) => unknown
+  onClip?: (req: PageMenuClipRequest) => unknown,
+  onAsk?: PageMenuDeps['onAsk']
 ): void {
   ipcMain.handle('page:menu-action', (event: IpcMainInvokeEvent, contentsId: unknown, actionId: unknown) => {
     const host = event.sender
     if (!isHost(host)) throw new Error('the page menu is for a workstation window only')
     const contents = guestPage(contentsId, host)
-    return executePageMenuAction(host, contents, actionId, { clipboard, learnWord, openWindow, onClipboard, onClip })
+    return executePageMenuAction(host, contents, actionId, { clipboard, learnWord, openWindow, onClipboard, onClip, onAsk })
   })
 }

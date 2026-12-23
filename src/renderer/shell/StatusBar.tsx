@@ -1,6 +1,6 @@
 import {
   Activity, AlertCircle, AppWindow, AudioLines, Blocks, CalendarClock, Check, ClipboardList, ClipboardPaste, Command, Copy, Cpu, EyeOff, Flame, Folder, FolderOpen,
-  FolderTree, Gauge, Globe, Image as ImageIcon, Layers, LayoutGrid, LocateFixed, MicOff, Moon, PanelBottom, PanelLeft, PanelRight,
+  FolderTree, Gauge, Globe, Image as ImageIcon, KanbanSquare, Layers, LayoutGrid, LocateFixed, MicOff, Moon, PanelBottom, PanelLeft, PanelRight,
   Puzzle, Radio, RefreshCw, RotateCcw, Settings, Snowflake, Square, SquarePen, Sun, Terminal, Timer, Trash2, X, Zap,
   type LucideIcon
 } from 'lucide-react'
@@ -25,13 +25,16 @@ import { useSessions } from '../sessions/useSessions'
 import { useWatch } from '../sessions/watch'
 import { useTwoClick } from '../ui/twoClick'
 import { setAppearance, useAppearance } from '../ui/appearance'
+import { askAbout } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
 import { Menu, menuKeys } from '../ui/Menu'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { pasteClipboardEntry } from '../ui/pasteTarget'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
 import { remoteWindowCount, subscribeRemoteTabs } from '../viewport/bridgeHost'
 import { restoreLoadoutWindows, useLoadouts } from '../viewport/loadouts'
-import { activate, applyLoadout, openArtifacts, openCapabilities, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
+import { activate, applyLoadout, openArtifacts, openCapabilities, openKanban, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
+import { useKanbanStore } from '../kanban/useKanbanStore'
 import { useWorkflowRecord } from '../viewport/useWorkflowRecord'
 import { useConnection } from './ConnectionBanner'
 import { usePanelControl } from './panelControl'
@@ -57,6 +60,7 @@ const ITEM_ICONS: Record<StatusBarItemId, LucideIcon> = {
   agents: LocateFixed,
   'voice-control': AudioLines,
   canvas: LayoutGrid,
+  kanban: KanbanSquare,
   cron: CalendarClock,
   terminal: Terminal,
   globe: Globe,
@@ -308,6 +312,9 @@ function CanvasItem() {
           <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openArtifacts() }}>
             <Layers {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Artifacts</span>
           </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openKanban() }}>
+            <KanbanSquare {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Kanban</span>
+          </button>
           <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openCapabilities() }}>
             <Puzzle {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Capabilities</span>
           </button>
@@ -350,6 +357,35 @@ function CanvasItem() {
         </div>
       )}
     </Menu>
+  )
+}
+
+function KanbanStatusItem() {
+  const counts = useKanbanStore(s => s.counts)
+  const active = counts.running + counts.ready + counts.blocked + counts.review
+  if (active === 0) return null
+  const parts = [
+    counts.running ? `${counts.running} running` : '',
+    counts.ready ? `${counts.ready} ready` : '',
+    counts.blocked ? `${counts.blocked} blocked` : '',
+    counts.review ? `${counts.review} review` : ''
+  ].filter(Boolean)
+  const label = counts.blocked > 0
+    ? `${counts.blocked} blocked`
+    : counts.running > 0
+      ? `${counts.running} running`
+      : `${active} queued`
+  return (
+    <button
+      type="button"
+      className="sb-item"
+      data-statusbar-item="kanban"
+      title={`Open Kanban board (${parts.join(' · ')})`}
+      onClick={() => openKanban()}
+    >
+      <KanbanSquare {...ICON} className="shrink-0" />
+      <span className={counts.blocked > 0 ? 'text-rk' : counts.running > 0 ? 'text-ps' : 'text-tx2'}>{label}</span>
+    </button>
   )
 }
 
@@ -912,6 +948,7 @@ function StatusBarMenu({ at, onClose }: { at: { x: number; y: number }; onClose(
         </div>
         <div className="divider my-1 shrink-0" />
         <div className="shrink-0">
+          <AskRow text={askAbout('the Workstation status bar')} onClose={onClose} />
           <button type="button" role="menuitem" className="menu-item !py-1" disabled={isDefault}
             title={isDefault ? 'Status bar items are already set to their defaults' : 'Restore the default set of status bar items'}
             onClick={() => resetLayout()}>
@@ -1128,6 +1165,7 @@ export function StatusBar() {
           {shown('voice-control') ? <VoiceControlItem /> : null}
           <LiveVoiceRailChip />
           {shown('canvas') ? <CanvasItem /> : null}
+          {shown('kanban') ? <KanbanStatusItem /> : null}
           {shown('cron') ? <CronItem /> : null}
           {shown('terminal') ? (
             <button type="button" className="sb-item" data-statusbar-item="terminal" title="Open a new PowerShell terminal tab in the canvas" onClick={() => openTerminal()}>

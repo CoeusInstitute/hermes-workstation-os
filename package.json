@@ -1,6 +1,6 @@
 {
   "name": "hermes-workstation-os",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "Widescreen Electron command center for Hermes Agent on Windows 11 (optimized for OpenRouter and Nous)",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
@@ -61,6 +61,7 @@
     "electron-vite": "^6.0.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "gifenc": "1.0.3",
     "js-yaml": "^4.3.2",
     "jsdom": "^31.0.0",
     "lucide-react": "^1.72.0",

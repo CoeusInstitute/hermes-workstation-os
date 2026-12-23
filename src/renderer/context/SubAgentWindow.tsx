@@ -7,7 +7,8 @@ import { shortModel } from '../chat/ModelMenus'
 import type { SubEntry, SubRow } from '../chat/reduceTurn'
 import { StepIcon } from '../chat/stepIcon'
 import { useChat } from '../chat/useChat'
-import { clampFrame, type Frame, placeFrame, readFrame, saveFrame } from '../ui/frame'
+import { FloatButtons, useFloat } from '../ui/floatWindow'
+import { clampFrame, type Frame, placeFrame, readFrame, readPlace, saveFrame, savePlace } from '../ui/frame'
 import { safeMarkdownUrl } from '../ui/LinkContextMenu'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { openFile } from '../viewport/useTabs'
@@ -77,7 +78,7 @@ function SubToolRow({ entry, active, offset }: { entry: SubEntry; active: boolea
   return (
     <div
       data-step={active ? 'now' : undefined}
-      className={`proc tool-line flex items-start gap-2 rounded-sm px-2.5 py-1.5 transition-colors ${active ? 'bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'hover:bg-sf'}`}
+      className={`proc tool-line flex items-start gap-2 rounded-sm px-2.5 py-1.5 transition-colors ${active ? 'is-sel text-tx' : 'hover:bg-sf'}`}
     >
       <StepIcon name={tool} className={`mt-[2px] ${active ? 'animate-pulse text-ac' : 'text-tx2'}`} />
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-[16px]">
@@ -93,7 +94,7 @@ function SubThoughtRow({ entry, active, offset }: { entry: SubEntry; active: boo
   return (
     <div
       data-step={active ? 'now' : undefined}
-      className={`proc flex items-start gap-2 rounded-md px-2.5 py-2 text-xs leading-[18px] ${active ? 'border border-ac/50 bg-ac/15 text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'float-card-ac text-tx'}`}
+      className={`proc flex items-start gap-2 rounded-md px-2.5 py-2 text-xs leading-[18px] ${active ? 'border border-ac/50 bg-ac/15 text-tx' : 'float-card-ac text-tx'}`}
     >
       <StepIcon thought className={`mt-[3px] ${active ? 'animate-pulse text-ac' : 'text-ac'}`} />
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{entry.text}</span>
@@ -152,6 +153,7 @@ export function SubAgentWindow() {
   const sub = live ?? (kept?.id === id ? kept : null)
   const isOpen = Boolean(id && sub)
   const running = Boolean(sub && LIVE.has(sub.status))
+  const float = useFloat({ name: 'sub', title: sub ? `Sub-agent S${sub.index + 1}` : 'Sub-agent', open: isOpen, min: { w: SUB_MIN_W, h: SUB_MIN_H }, place: isOpen ? readPlace(FRAME_KEY) : null, onPlace: place => savePlace(FRAME_KEY, place), onClose: close })
 
   useEffect(() => {
     setGoalExpanded(false)
@@ -194,7 +196,7 @@ export function SubAgentWindow() {
   useEffect(() => {
     const el = log.current
     if (el && followingRef.current) el.scrollTop = el.scrollHeight
-  }, [filteredLog.length, id])
+  }, [filteredLog.length, id, float.ready])
 
   if (!id || !sub) return null
 
@@ -207,10 +209,18 @@ export function SubAgentWindow() {
   }
   const onMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (d) setFrame(clampFrame({ ...d.from, x: d.from.x + event.clientX - d.x, y: d.from.y + event.clientY - d.y }, view()))
+    if (!d) return
+    setFrame(clampFrame({ ...d.from, x: d.from.x + event.clientX - d.x, y: d.from.y + event.clientY - d.y }, view()))
+    float.dragged(event)
   }
-  const onDrop = () => { if (drag.current) { drag.current = null; saveFrame(FRAME_KEY, frame) } }
+  const onDrop = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d) return
+    drag.current = null
+    if (!float.dropped(event, { x: d.x - d.from.x, y: d.y - d.from.y })) saveFrame(FRAME_KEY, frame)
+  }
   const onSized = () => {
+    if (float.isOut || panel.current?.ownerDocument !== document) return // the release that moved it out ends here too, a moment later
     const box = panel.current?.getBoundingClientRect()
     if (box && (Math.round(box.width) !== frame.w || Math.round(box.height) !== frame.h)) keep({ ...frame, w: Math.round(box.width), h: Math.round(box.height) })
   }
@@ -254,7 +264,7 @@ export function SubAgentWindow() {
   const statusTone = failed ? 'bg-rk/15 text-rk' : running ? 'bg-ac/15 text-ac' : 'bg-ps/15 text-ps'
   const showMetaStrip = subs.length > 1 || Boolean(sub.model)
 
-  return (
+  return float.wrap(
     <div
       ref={panel}
       tabIndex={-1}
@@ -268,7 +278,7 @@ export function SubAgentWindow() {
     >
       <div
         className="modal-head shrink-0 cursor-move !gap-2.5 !px-4 !py-2.5"
-        title="Drag to move this window. Double-click to reset its size and position. Drag the bottom-right corner to resize."
+        title="Drag to move this window, also out to another screen. Double-click to reset its size and position. Drag the bottom-right corner to resize."
         data-sub-grab
         onPointerDown={onGrab}
         onPointerMove={onMove}
@@ -304,6 +314,7 @@ export function SubAgentWindow() {
         >
           {copiedKey === 'trace' ? <Check size={14} strokeWidth={1.6} className="text-ps" /> : <Copy size={14} strokeWidth={1.5} />}
         </button>
+        <FloatButtons />
         <button
           type="button"
           className="icon-btn icon-btn-close !h-7 !w-7 shrink-0"

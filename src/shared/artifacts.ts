@@ -45,7 +45,7 @@ const POSIX_PATH_RE = /(^|[\s("'`])((?:\/|~[\\/]|\\\\)[^\s"'`<>]+(?:\.[a-z0-9]{1
 const WINDOWS_PATH_RE = /(^|[\s("'`])([A-Za-z]:[\\/][^\r\n"'`<>|?*]+?\.[a-z0-9]{1,8})(?=$|[\s"'`),;.<>])/gi
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)(?:\?.*)?$/i
 const FILE_EXT_RE =
-  /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|pdf|txt|json|md|csv|tsv|xlsx?|docx?|pptx?|html?|zip|tar|gz|avi|flac|m4a|mkv|mp3|ogg|opus|wav|webm|mp4|mov|py|ts|tsx|js|jsx|css|yaml|yml|sql|log|sarif)(?:\?.*)?$/i
+  /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|pdf|txt|json|md|csv|tsv|xlsx?|docx?|pptx?|ppsx|html?|zip|tar|gz|avi|flac|m4a|mkv|mp3|ogg|opus|wav|webm|mp4|mov|py|ts|tsx|js|jsx|css|yaml|yml|sql|log|sarif)(?:\?.*)?$/i
 
 const ARTIFACT_PRODUCER_TOOL_RE =
   /(?:^|_)(?:creat(?:e|ion)|download|export|generat(?:e|ion)|render|save|speech|tts|write|patch)(?:_|$)/i

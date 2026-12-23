@@ -89,8 +89,8 @@ describe('revision 34, the conversation chord from anywhere, and a watcher that 
     expect(keyAction(t({ ctrlKey: true }), false)).toBe('app')
     expect(keyAction(t({ ctrlKey: true, shiftKey: true }), false)).toBe('app')
     expect(keyAction(t({}), false)).toBe('shell') // a plain Tab is the shell's completion
-    // The canvas takes only its own two chords from that channel, the strip takes the other two.
-    expect(readFileSync('src/renderer/viewport/Viewport.tsx', 'utf8')).toMatch(/onShortcut\(key => \{ if \(key === 't' \|\| key === 'w'\) shortcutRef\.current\(key\) \}\)/)
+    // The canvas takes only its own two chords from that channel (and none pressed in an explorer window), the strip takes the other two.
+    expect(readFileSync('src/renderer/viewport/Viewport.tsx', 'utf8')).toMatch(/onShortcut\(key => \{ if \(\(key === 't' \|\| key === 'w'\) && forCanvas\(\)\) shortcutRef\.current\(key\) \}\)/)
     expect(readFileSync('src/renderer/sessions/SessionTabs.tsx', 'utf8')).toMatch(/onShortcut\(key => \{ if \(shownRef\.current && \(key === 'tab' \|\| key === 'shift\+tab'\)\)/)
   })
 

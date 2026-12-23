@@ -399,7 +399,7 @@ describe('rev 36 X: the plumbing the other canvas tabs have', () => {
     expect(read('src/renderer/chat/useVoice.ts')).toContain('if (inert || !prefs.conversation) return')
     expect(composer).toMatch(/\{pane \? null : \(?\s*<>/)
     expect(composer).toContain('if (pane) return')
-    expect(composer).toContain("if (document.querySelector('[aria-modal=\"true\"]')) return")
+    expect(composer).toContain('if (dialogOpen()) return') // any dialog that holds the app; one parked on another screen does not (revision 120)
     expect(composer).toContain('if (!composesInto(useChat)) return')
     expect(composer).toContain('onFocus={() => focusCompose(useChat)}')
     const paneView = read('src/renderer/chat/ChatPane.tsx')

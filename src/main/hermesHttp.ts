@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { statSync } from 'node:fs'
+import { request } from 'node:http'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { cleanEnv, endpoint } from './attach'
@@ -212,6 +213,24 @@ export function safeApiPath(path: string): string {
   return path
 }
 
+/** Node's `fetch` gives up 300 s after a request when no answer has started, whatever its signal allows. A call that may
+ *  wait longer (a scheduled job's run, a plugin update) goes over `node:http`, which has no such limit, as Desktop's does. */
+const FETCH_LIMIT_MS = 300_000
+export function longFetch(url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    // Failures take fetch's shape, so the retry rules in `rawFetch` read both alike.
+    const fail = (cause: unknown) => reject(init.signal.aborted ? init.signal.reason : new TypeError('fetch failed', { cause }))
+    const req = request(url, { method: init.method, headers: init.headers, signal: init.signal, agent: false }, res => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('error', fail)
+      res.on('end', () => resolve(new Response(chunks.length ? new Uint8Array(Buffer.concat(chunks)) : null, { status: res.statusCode, headers: { 'content-type': res.headers['content-type'] ?? '' } })))
+    })
+    req.on('error', fail)
+    req.end(init.body)
+  })
+}
+
 async function rawFetch(path: string, opts: HermesHttpOptions = {}): Promise<Response> {
   const safe = safeApiPath(path)
   const method = opts.method ?? 'GET'
@@ -230,7 +249,8 @@ async function rawFetch(path: string, opts: HermesHttpOptions = {}): Promise<Res
         body = JSON.stringify(opts.body)
       }
       sent = true
-      answer = await fetch(`${origin}${safe}`, {
+      const send = timeoutMs > FETCH_LIMIT_MS ? longFetch : fetch
+      answer = await send(`${origin}${safe}`, {
         method,
         signal: AbortSignal.timeout(timeoutMs),
         headers,
@@ -351,6 +371,59 @@ export async function hermesFetchJson<T = unknown>(path: string, opts: HermesHtt
   return JSON.parse(text) as T
 }
 
+const MAX_BINARY_BYTES = 50 * 1024 * 1024
+
+export async function hermesFetchBuffer(path: string, timeoutMs = 30_000): Promise<{ buffer: Buffer; contentType: string }> {
+  const res = await rawFetch(path, { method: 'GET', timeoutMs })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`${res.status}: ${parseErrorDetail(res.status, text)}`)
+  }
+  const declared = Number(res.headers.get('content-length') ?? 0)
+  if (declared > MAX_BINARY_BYTES) throw new Error('attachment exceeds 50 MB download limit')
+  const ab = await res.arrayBuffer()
+  if (ab.byteLength > MAX_BINARY_BYTES) throw new Error('attachment exceeds 50 MB download limit')
+  return { buffer: Buffer.from(ab), contentType: res.headers.get('content-type') ?? 'application/octet-stream' }
+}
+
+export async function hermesUploadFile<T = unknown>(
+  path: string,
+  field: string,
+  data: Buffer,
+  filename: string,
+  contentType = 'application/octet-stream',
+  timeoutMs = 60_000
+): Promise<T> {
+  const safe = safeApiPath(path)
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    const origin = await current.ready
+    let answer: Response
+    try {
+      const ticket = await current.ticket()
+      const form = new FormData()
+      form.append(field, new Blob([new Uint8Array(data)], { type: contentType }), filename)
+      answer = await fetch(`${origin}${safe}`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'X-Hermes-Gateway-Ticket': ticket },
+        body: form
+      })
+    } catch (error) {
+      const timedOut = (error as { name?: string })?.name === 'TimeoutError'
+      if (attempt === 0 && !timedOut) { await restartTickets(current); continue }
+      throw error
+    }
+    if (answer.status === 401 && attempt === 0) {
+      await restartTickets(current)
+      continue
+    }
+    const text = await answer.text()
+    if (!answer.ok) throw new Error(`${answer.status}: ${parseErrorDetail(answer.status, text)}`)
+    return (text.trim() ? JSON.parse(text) : {}) as T
+  }
+}
+
 const AUDIO_WS_PATHS = new Set(['/api/audio/speak-stream', '/api/audio/transcribe-stream'])
 
 /** Mints a single-use `interactive` ticket and loopback WS target for main-process audio streaming; tickets stay in main. */
@@ -365,6 +438,31 @@ export async function mintAudioStreamDial(path: '/api/audio/speak-stream' | '/ap
       return {
         url: `${origin.replace(/^http/, 'ws')}${safe}`,
         protocols: ['hermes-gateway-v1', `hermes-gateway-ticket.${token}`]
+      }
+    } catch (error) {
+      if (attempt === 0) { await restartTickets(current); continue }
+      throw error
+    }
+  }
+}
+
+/** Mints a single-use `native-http` ticket for the Kanban `/api/plugins/kanban/events` WS stream.
+ *  Authenticated via the `X-Hermes-Gateway-Ticket` upgrade header (`authenticate_native_ws` in Hermes), keeping the ticket out of URLs. */
+export async function mintKanbanEventsDial(opts: { board?: string; since?: number } = {}): Promise<{ url: string; headers: Record<string, string> }> {
+  for (let attempt = 0; ; attempt += 1) {
+    const current = tickets()
+    try {
+      const origin = await current.ready
+      const token = await current.ticket('native-http')
+      const params = new URLSearchParams()
+      if (opts.board) params.set('board', opts.board)
+      if (typeof opts.since === 'number' && Number.isFinite(opts.since) && opts.since > 0) {
+        params.set('since', String(Math.floor(opts.since)))
+      }
+      const query = params.toString()
+      return {
+        url: `${origin.replace(/^http/, 'ws')}/api/plugins/kanban/events${query ? `?${query}` : ''}`,
+        headers: { 'X-Hermes-Gateway-Ticket': token }
       }
     } catch (error) {
       if (attempt === 0) { await restartTickets(current); continue }

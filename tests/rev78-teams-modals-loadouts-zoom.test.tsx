@@ -90,7 +90,7 @@ describe('Rev 78: Microsoft Teams fix, wider bookmarks, universal movable modals
     expect((screen.getByRole('button', { name: 'Keep it' }) as HTMLButtonElement).disabled).toBe(true)
 
     // Standalone TerminalLoader + TerminalSpinner render cleanly.
-    const { container: c2 } = render(<div><TerminalLoader label="Syncing" detail="12ms" /><TerminalSpinner tone="info" /></div>)
+    const { container: c2 } = render(<div><TerminalLoader label="Syncing" metric="12ms" /><TerminalSpinner tone="info" /></div>)
     expect(c2.querySelector('[data-term-loader]')?.textContent).toContain('Syncing')
   })
 

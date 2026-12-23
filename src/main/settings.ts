@@ -176,7 +176,7 @@ function buildPartialPatch(key: string, value: unknown): Record<string, unknown>
   return root
 }
 
-async function readStoredConfig(): Promise<Record<string, unknown>> {
+export async function readStoredConfig(): Promise<Record<string, unknown>> {
   const file = join(home(), 'config.yaml')
   const raw = parseYaml(await readFile(file, 'utf8')) ?? {}
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${file} is not a settings document`)

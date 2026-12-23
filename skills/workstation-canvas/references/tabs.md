@@ -15,6 +15,7 @@ Workstation supports clarify, secret, sudo and vault prompts natively. Do not re
 | `outlook`, `gmail-work`, `gmail` | Dedicated mailbox tabs: `outlook` (Work M365), `gmail-work` (Work Gmail), `gmail` (Personal Gmail) |
 | `terminal` / `powershell` | PowerShell, not the terminal tool's Git Bash |
 | `artifacts`, `project`, `capabilities` | Built-in workspace views: open/show only, not DOM driving or content reading |
+| `kanban`, `kanban:<board>` | Live Kanban board: supports structured `canvas read` + view commands (`canvas kanban board\|focus\|filter\|refresh\|new`); mutate cards via `hermes kanban` (`references/kanban.md`) |
 | `capabilities:skills`, `:plugins`, `:connectors`, `:toolsets` | Selects the initial section and updates an existing tab when its stored section changes; if the user manually changed the inner section, repeating the same stored request can leave that manual selection in place. `already open` alone does not establish which section is shown |
 | `memory`, `memory-wiki`, `security`, `obsidian` | Built-in plugin views, open/show only; opening does not prove backend installed or healthy |
 | `graph` | Permanent built-in graph, not drivable or closable |
@@ -30,6 +31,7 @@ Ordinary addresses default to HTTPS. Use explicit `http://localhost:5173/` or an
 - A background caller opens behind the user's view and acts only in its own drivable tabs, plus the shared mailbox exception. Its default target is its **last used/opened tab**, not necessarily the in-view tab. Prefer explicit `-t N`. When you need to navigate inside a signed-in site the user has open, open your own tab in the same profile (`canvas open <url> --new --bg --profile personal|work` — cookies are shared across tabs in that profile), inspect freely there, and close only your own tabs when done.
 - Reading is generally allowed across named tabs, subject to content/secret guards. It does not grant mutation rights. Foreground callers can act in the user's tabs only when the task covers it.
 - A changed tab is claimed for one minute. If another session owns that claim, open your own with `--new`; do not spin/retry or impersonate it.
+- **User Take Over is a hard stop.** When the user clicks a tab Hermes is driving and chooses **Take over**, `canvas` refuses further calls from your session on that tab (`Take over` refusal). Stop driving that tab immediately (never retry in a loop or bypass the refusal) and wait for the next instruction.
 - Limits are 40 tabs overall and 8 owned by a background session. Close only your completed tabs; never clear the user's workspace to make room.
 - Do not send subagents blind into the same tab. Pass surface, profile, exact owned tab and read/write scope explicitly; their permissions are not yours. Unattended jobs have no implied foreground access.
 

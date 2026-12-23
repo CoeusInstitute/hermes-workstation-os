@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, AudioLines, AudioWaveform, Check, ChevronDown, ChevronRight, Circle, CircleDot, File, Folder, Layers, ListStart, Mic, MicVocal, MicOff, Navigation, Pencil, Play, Plus, SlidersHorizontal, Sparkles, SpellCheck, Square, Terminal, Volume2, VolumeX, X, Zap } from 'lucide-react'
+import { ArrowUp, AtSign, AudioLines, AudioWaveform, Check, ChevronDown, ChevronRight, Circle, CircleDot, File, Folder, FolderOpen, Layers, ListStart, Mic, MicVocal, MicOff, Navigation, Paperclip, Pencil, Play, Plus, SlidersHorizontal, Sparkles, SpellCheck, Square, Terminal, Volume2, VolumeX, X, Zap } from 'lucide-react'
 import { acceptsPromptSuggestion, offeredPromptSuggestion } from '@hermes/shared/prompt-suggestion'
 import { type ClipboardEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { mediaUrl } from '../../shared/canvasFiles'
@@ -6,6 +6,8 @@ import { pickRecordableTab } from '../../shared/workflowRecord'
 import { useComposerAutopredict } from '../ui/appearance'
 import { HoverPreview } from '../ui/HoverPreview'
 import { Menu } from '../ui/Menu'
+import { explorerLine } from '../explorer/explorerBridge'
+import { openExplorer } from '../explorer/useExplorer'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import { ConnectionCard } from './ConnectionCard'
@@ -34,6 +36,7 @@ import { useWakeWord } from './useWakeWord'
 import { IDLE, parsePrefs, wordsOf } from './voiceLoop'
 import { audioConstraints, useVoicePrefs } from './voicePrefs'
 import { useVoiceControl } from './voiceControlEngine'
+import { dialogOpen } from '../ui/host'
 
 const RECOMMENDED_SUFFIX_RE = /\s*\(recommended\)\s*$/i
 
@@ -1131,7 +1134,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     prevFocusSession.current = sessionId
     if (pane) return
     if (prev === null && warm === sessionId) return
-    if (document.querySelector('[aria-modal="true"]')) return
+    if (dialogOpen()) return
     box.current?.focus()
   }, [pane, sessionId, warm])
   useEffect(() => {
@@ -1232,7 +1235,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     if (!typed && attachments.length === 0) return Promise.resolve(false)
     const plain = typed || (attachments.length > 0 ? 'See attached.' : '')
     // A prompt sent from the shell carries the window's tab context only when talking to the local workstation instance.
-    const tag = useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host)) : ''
+    const tag = useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host), explorerLine()) : ''
     const value = typed.startsWith('/') ? plain : plain + tag
     const originKey = draftKeyRef.current
     if (spoken === undefined) setText('')
@@ -1650,7 +1653,14 @@ export function Composer({ pane = false }: { pane?: boolean }) {
             {offeredSuggestion ? <kbd className="kbd pointer-events-none absolute right-2 top-1.5 opacity-75" aria-hidden>Tab</kbd> : null}
           </div>
           <div className="flex items-center justify-between gap-1">
-            <button type="button" className="icon-btn shrink-0" aria-label="Attach files" title="Attach files to this message. You can also drop files on the message field or paste an image." onClick={pick}><Plus size={16} strokeWidth={1.5} /></button>
+            <Menu bare up align="left" width={250} icon={<Plus size={16} strokeWidth={1.5} />} title="Attach files" tip="Attach files to this message, or open the file explorer. You can also drop files on the message field or paste an image.">
+              {close => (
+                <>
+                  <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); pick() }}><Paperclip size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Attach files</span></button>
+                  <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void openExplorer() }}><FolderOpen size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">File explorer</span><span className="text-xs text-tx3">Ctrl+Shift+E</span></button>
+                </>
+              )}
+            </Menu>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
               {talk.prefs.conversation ? (
                 <ConversationButton talk={talk} />

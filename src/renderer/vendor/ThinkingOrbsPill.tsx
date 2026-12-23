@@ -780,7 +780,7 @@ function start2D(canvas : HTMLCanvasElement, get : () => any, onError : (m: stri
     cssH = rect.height;
   };
   measure();
-  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+  const ro = typeof ResizeObserver !== "undefined" ? new (canvas.ownerDocument.defaultView as any ?? window).ResizeObserver(measure) : null;
   ro?.observe(canvas);
   let lastDotRef: any = null, lastAccRef: any = null, dotRgb = "", accRgb = "";
   const xyra = new Float32Array(MAX_DOTS * 4);
@@ -1093,7 +1093,7 @@ function startGallery(canvas : HTMLCanvasElement, get : () => any, onError : (m:
 
   let io : any = null;
   if (typeof IntersectionObserver !== "undefined") {
-    io = new IntersectionObserver((entries : any) => {
+    io = new (canvas.ownerDocument.defaultView as any ?? window).IntersectionObserver((entries : any) => {
       onScreen = entries[entries.length - 1].isIntersecting;
     }, { rootMargin: "200px" });
     io.observe(canvas);
@@ -1550,7 +1550,7 @@ export function ThinkingOrbsGallery({
             window.addEventListener("resize", read);
             return () => window.removeEventListener("resize", read);
         }
-        const ro = new ResizeObserver(read);
+        const ro = new (el.ownerDocument.defaultView as any ?? window).ResizeObserver(read);
         ro.observe(el);
         return () => ro.disconnect();
     }, []);

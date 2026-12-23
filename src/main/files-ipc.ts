@@ -52,11 +52,11 @@ export function registerFileIpc(
     fromAnyAppWindow(e)
     return readFilePreview(path, mode === 'full' ? 'full' : 'preview')
   })
-  ipcMain.handle('file:write', async (e, path: string, text: string, force?: boolean) => {
+  ipcMain.handle('file:write', async (e, path: string, text: string, force?: boolean, base?: unknown) => {
     fromAnyAppWindow(e)
     if (typeof text !== 'string') throw new Error('Text must be a string')
     try {
-      return await writeEdited(path, text, force === true)
+      return await writeEdited(path, text, force === true, typeof base === 'number' ? base : undefined)
     } catch (error) {
       // Custom error fields do not survive Electron IPC, so the message carries the code.
       if ((error as { code?: string }).code === 'CHANGED_ON_DISK') throw new Error('CHANGED_ON_DISK')

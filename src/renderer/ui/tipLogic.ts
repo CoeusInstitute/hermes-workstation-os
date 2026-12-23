@@ -52,8 +52,8 @@ const CONTROL = 'button, [role="button"], a[href], [role="tab"], [role="switch"]
 /** The control under the pointer that has something to say, and what: its `title` (or the one this layer is holding for it),
  *  or the name of a control that shows an icon only. Nothing for a text that only repeats what is already readable. */
 export function tipTarget(from: Element | null): { el: HTMLElement; text: string } | null {
-  if (from instanceof Element && from.closest('[data-no-tooltip]')) return null
-  for (let el = from as HTMLElement | null; el && el !== document.body; el = el.parentElement) {
+  if (from?.closest('[data-no-tooltip]')) return null
+  for (let el = from as HTMLElement | null; el && el !== el.ownerDocument.body; el = el.parentElement) {
     if (el.nodeType !== 1 || typeof el.getAttribute !== 'function') continue
     let text = clean(el.getAttribute('title') ?? el.getAttribute('data-tip'))
     if (!text && el.matches(CONTROL) && !clean(el.innerText ?? el.textContent)) text = clean(el.getAttribute('aria-label'))

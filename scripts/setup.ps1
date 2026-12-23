@@ -550,10 +550,10 @@ function Invoke-InstallSkills {
   if (-not (Test-Path $srcSkills)) { throw "Bundled skills folder not found at $srcSkills" }
   $destCategory = Join-Path $hermesHome 'skills\workstation'
   $hubs = @(Get-SkillHubs (Split-Path $destCategory -Parent))
-  if (Test-ExternalSkillDirs $hermesHome) { Write-Warning 'This profile lists external skill folders (skills.external_dirs). Confirm by hand that none of them holds a skill named like the three Workstation skills.' }
+  if (Test-ExternalSkillDirs $hermesHome) { Write-Warning 'This profile lists external skill folders (skills.external_dirs). Confirm by hand that none of them holds a skill named like the five Workstation skills.' }
 
   $dirs = @(Get-ChildItem -LiteralPath $srcSkills -Directory)
-  $expected = @('workstation-canvas','hermes-workstation-doctor','hermes-workstation-shell','rapid-response')
+  $expected = @('workstation-canvas','hermes-workstation-doctor','hermes-workstation-shell','rapid-response','kanban')
   if ($dirs.Count -ne $expected.Count -or (Compare-Object $expected $dirs.Name)) { throw 'Unexpected skill bundle. Compare with git ls-files skills.' }
   $pending = @()
   foreach ($dir in $dirs) {

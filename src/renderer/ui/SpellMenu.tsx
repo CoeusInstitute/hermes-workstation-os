@@ -1,9 +1,14 @@
-import { BookmarkPlus, BookPlus, ClipboardPaste, Copy, CornerDownLeft, FilePlus2, Scissors, TextSelect, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { BookmarkPlus, BookPlus, ClipboardPaste, Copy, CornerDownLeft, FilePlus2, Scissors, Search, TextSelect, Trash2 } from 'lucide-react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { askAbout, askQuote } from '../../shared/askText'
+import { searchUrl } from '../../shared/pageMenu'
 import type { HostContextMenuPayload } from '../../shared/types'
 import { usePromptLibrary } from '../chat/promptLibrary'
-import { POPOUT_SLOT } from '../viewport/useTabs'
-import { focusWebviewByContentsId } from '../viewport/webviews'
+import { openWeb, POPOUT_SLOT } from '../viewport/useTabs'
+import { focusWebviewByContentsId, webviewByContentsId } from '../viewport/webviews'
+import { referenceFor } from '../viewport/projectLogic'
+import { AskRow } from './ContextMenu'
+import { Here } from './host'
 import { menuKeys } from './Menu'
 import { subscribeWindowFocus } from './windowFocus'
 
@@ -13,7 +18,7 @@ const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast',
 type EditableField = HTMLTextAreaElement | HTMLInputElement
 
 const isEditableField = (node: Element | null): node is EditableField =>
-  Boolean(node && (node instanceof HTMLTextAreaElement || (node instanceof HTMLInputElement && !/^(button|checkbox|radio|submit|reset|file|image|range|color|hidden)$/i.test(node.type))))
+  Boolean(node && (node.tagName === 'TEXTAREA' || (node.tagName === 'INPUT' && !/^(button|checkbox|radio|submit|reset|file|image|range|color|hidden)$/i.test((node as HTMLInputElement).type))))
 
 const isWordChar = (ch: string | undefined) => Boolean(ch && /[\p{L}\p{N}_'-]/u.test(ch))
 
@@ -71,16 +76,16 @@ export function replaceHostTextRange(
   el.focus({ preventScroll: true })
   el.setSelectionRange(start, end)
   try {
-    if (typeof document.execCommand === 'function') {
-      document.execCommand('insertText', false, replacement)
+    const doc = el.ownerDocument // its own: it may stand in a popup's window
+    if (typeof doc.execCommand === 'function') {
+      doc.execCommand('insertText', false, replacement)
     }
   } catch { /* fall back to native setter below */ }
   if (el.value === expected) {
     try { el.setSelectionRange(nextCaret, nextCaret) } catch { /* ignore */ }
     return true
   }
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set
   if (setter) setter.call(el, expected)
   else el.value = expected
   try { el.setSelectionRange(nextCaret, nextCaret) } catch { /* ignore */ }
@@ -98,16 +103,19 @@ interface HostSpellTarget {
 /** Host window right-click context menu: spelling corrections on misspelled words, Cut/Copy/Paste/Select all + Save prompt
  *  to library in the message box, and Copy / Copy & insert in chat / Add to Notes-Vault for highlighted text everywhere. */
 export function SpellMenu() {
+  const { host, name } = useContext(Here) // one of these stands in every window; each answers for its own
   const [menu, setMenu] = useState<HostContextMenuPayload | null>(null)
   const [inComposer, setInComposer] = useState(false)
   const [inTranscript, setInTranscript] = useState(false)
+  const [file, setFile] = useState<string | undefined>() // the file the selected text is from
+  const [label, setLabel] = useState('') // what the field calls itself
   const panel = useRef<HTMLDivElement>(null)
   const lastContextField = useRef<{ el: EditableField; caretStart: number; caretEnd: number; at: number } | null>(null)
   const hostTarget = useRef<HostSpellTarget | null>(null)
 
   useEffect(() => {
     const onContext = (event: MouseEvent) => {
-      const node = event.target instanceof Element ? event.target : null
+      const node = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null
       const field = node?.closest('textarea, input') ?? null
       if (isEditableField(field)) {
         lastContextField.current = {
@@ -120,11 +128,18 @@ export function SpellMenu() {
         lastContextField.current = null
       }
     }
-    window.addEventListener('contextmenu', onContext, true)
-    return () => window.removeEventListener('contextmenu', onContext, true)
-  }, [])
+    host.addEventListener('contextmenu', onContext, true)
+    return () => host.removeEventListener('contextmenu', onContext, true)
+  }, [host])
 
   useEffect(() => window.shell.onSpellMenu(next => {
+    if ((next.float ?? '') !== name) return
+    const { document } = host
+    // A right-click on a file's page with nothing selected: whoever shows that page may have a menu for the file.
+    if (!next.word && !next.isEditable && !next.selectionText?.trim()) {
+      webviewByContentsId(next.contentsId)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: next.x, clientY: next.y }))
+      return
+    }
     let field: EditableField | null = null
     let caretStart = 0
     let caretEnd = 0
@@ -155,11 +170,13 @@ export function SpellMenu() {
 
     const active = (field ?? document.activeElement) as HTMLElement | null
     setInComposer(Boolean(active && (active.hasAttribute('data-composer-input') || active.closest('[data-composer-input]'))))
-    const selNode = window.getSelection()?.anchorNode
+    const selNode = host.getSelection()?.anchorNode
     const selEl = selNode?.nodeType === 1 ? selNode as HTMLElement : selNode?.parentElement
     setInTranscript(Boolean(selEl?.closest('[data-transcript]')))
+    setFile((webviewByContentsId(next.contentsId) ?? field ?? selEl)?.closest<HTMLElement>('[data-source-file]')?.dataset.sourceFile)
+    setLabel(field?.getAttribute('aria-label') || field?.getAttribute('placeholder') || '')
     setMenu(next)
-  }), [])
+  }), [host, name])
 
   useEffect(() => {
     if (!menu) return
@@ -167,13 +184,14 @@ export function SpellMenu() {
     const onDown = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) close() }
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } else if (event.key.length === 1 && menu.isEditable) close() }
     // Use real OS-window focus (not DOM `window.blur`) so right-clicking inside a `<webview>` does not dismiss the menu immediately.
-    const offFocus = subscribeWindowFocus(focused => { if (!focused) close() })
-    const offShortcut = window.viewportKeys?.onShortcut?.(key => { if (key === 'escape') close() }) ?? (() => {})
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey, true)
-    window.addEventListener('resize', close)
-    return () => { offFocus(); offShortcut(); window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', close) }
-  }, [menu])
+    // A popup's window has no such page of its own losing it the focus unseen: its own blur will do.
+    const offFocus = name ? (() => { const gone = () => { if (host.document.activeElement?.tagName !== 'WEBVIEW') close() }; host.addEventListener('blur', gone); return () => host.removeEventListener('blur', gone) })() : subscribeWindowFocus(focused => { if (!focused) close() })
+    const offShortcut = (name ? window.floats : window.viewportKeys)?.onShortcut?.((key: unknown) => { if (key === 'escape') close() }) ?? (() => {})
+    host.addEventListener('mousedown', onDown)
+    host.addEventListener('keydown', onKey, true)
+    host.addEventListener('resize', close)
+    return () => { offFocus(); offShortcut(); host.removeEventListener('mousedown', onDown); host.removeEventListener('keydown', onKey, true); host.removeEventListener('resize', close) }
+  }, [menu, host, name])
   if (!menu) return null
 
   const hasSpell = Boolean(menu.word)
@@ -181,9 +199,14 @@ export function SpellMenu() {
   const hasSelection = selectionText.trim().length > 0
   const isEditable = Boolean(menu.isEditable)
   const showInsertInChat = !isEditable && hasSelection && !POPOUT_SLOT
-  const showClipToVault = !isEditable && hasSelection && typeof window.vaultClip?.save === 'function'
+  // In a field too, so text in an open file can be looked up or kept; what may not be copied (a password) is offered neither.
+  const showSearch = hasSelection && (!isEditable || Boolean(menu.editFlags?.canCopy))
+  const showClipToVault = showSearch && typeof window.vaultClip?.save === 'function'
   const showSavePrompt = isEditable && hasSelection && !POPOUT_SLOT && inComposer
   if (!hasSpell && !isEditable && !hasSelection) return null
+
+  // Nothing selected (or a password): the file the field shows, else the field by its name. The message field itself has nothing to ask about.
+  const about = showSearch ? askQuote(selectionText, file) : file ? referenceFor(file, false) : label && !inComposer ? askAbout(`the "${label}" field`) : ''
 
   const editFlags = menu.editFlags ?? {}
   const canCut = Boolean(editFlags.canCut && hasSelection)
@@ -194,17 +217,18 @@ export function SpellMenu() {
 
   const spellRows = hasSpell ? Math.max(1, menu.suggestions.length) + 1 : 0
   const editRows = isEditable
-    ? (canDelete ? 5 : 4) + (showSavePrompt ? 1 : 0)
-    : hasSelection ? 1 + (showInsertInChat ? 1 : 0) + (showClipToVault ? 1 : 0) : 0
-  const dividers = (hasSpell ? 1 : 0) + (hasSpell && editRows > 0 ? 1 : 0) + (showSavePrompt ? 1 : 0)
+    ? (canDelete ? 5 : 4) + (showSavePrompt ? 1 : 0) + (about ? 1 : 0) + (showSearch ? 1 : 0) + (showClipToVault ? 1 : 0)
+    : hasSelection ? 1 + (showInsertInChat ? 1 : 0) + (showSearch ? 2 : 0) + (showClipToVault ? 1 : 0) : 0
+  const dividers = (hasSpell ? 1 : 0) + (hasSpell && editRows > 0 ? 1 : 0) + (showSavePrompt ? 1 : 0) + (isEditable && about ? 1 : 0)
   const width = 250
   const height = (spellRows + editRows) * 32 + dividers * 9 + 14
-  const left = Math.max(4, Math.min(menu.x, window.innerWidth - width - 8))
+  const left = Math.max(4, Math.min(menu.x, host.innerWidth - width - 8))
   // Under the pointer when there is room, otherwise above it, and never covering the target line.
-  const top = menu.y + 14 + height <= window.innerHeight - 4
+  const top = menu.y + 14 + height <= host.innerHeight - 4
     ? Math.max(4, menu.y + 14)
-    : Math.max(4, Math.min(menu.y - 14 - height, window.innerHeight - height - 4))
+    : Math.max(4, Math.min(menu.y - 14 - height, host.innerHeight - height - 4))
 
+  const inFloat = name || undefined // main acts on this window's page, not on the Workstation's
   const runOnTarget = (cid: number | undefined, fn: () => void) => {
     if (typeof cid === 'number') {
       focusWebviewByContentsId(cid)
@@ -232,7 +256,7 @@ export function SpellMenu() {
         return
       }
     }
-    runOnTarget(cid, () => { void window.shell.spellReplace(word, cid).catch(() => {}) })
+    runOnTarget(cid, () => { void window.shell.spellReplace(word, cid ?? inFloat).catch(() => {}) })
   }
   const learn = () => {
     const { word, contentsId } = menu
@@ -240,7 +264,7 @@ export function SpellMenu() {
     setMenu(null)
     focusWebviewByContentsId(contentsId)
     if (target?.el?.isConnected) target.el.focus({ preventScroll: true })
-    void window.shell.spellLearn(word, contentsId).catch(() => {})
+    void window.shell.spellLearn(word, contentsId ?? inFloat).catch(() => {})
   }
   const copySelection = () => {
     const { contentsId } = menu
@@ -249,7 +273,7 @@ export function SpellMenu() {
       void window.shell.copy(selectionText).then(ok => { if (ok) toast('Copied to clipboard') }).catch(() => {})
       return
     }
-    runOnTarget(contentsId, () => { void window.shell.editAction?.('copy', contentsId).catch(() => {}) })
+    runOnTarget(contentsId, () => { void window.shell.editAction?.('copy', contentsId ?? inFloat).catch(() => {}) })
   }
   const copyAndInsert = () => {
     const text = selectionText
@@ -263,7 +287,7 @@ export function SpellMenu() {
     const text = selectionText
     setMenu(null)
     if (!text.trim()) return
-    void window.vaultClip.save({ kind: inTranscript ? 'chat' : 'selection', text }).catch(err => toast(`Could not clip: ${String((err as Error)?.message ?? err)}`))
+    void window.vaultClip.save({ kind: inTranscript ? 'chat' : 'selection', text, ...(file ? { file } : {}) }).catch(err => toast(`Could not clip: ${String((err as Error)?.message ?? err)}`))
   }
   const savePromptToLibrary = () => {
     const text = selectionText
@@ -278,8 +302,26 @@ export function SpellMenu() {
       void window.shell.copy(selectionText).then(ok => { if (ok) toast('Copied to clipboard') }).catch(() => {})
       return
     }
-    runOnTarget(cid, () => { void window.shell.editAction?.(action, cid).catch(() => {}) })
+    runOnTarget(cid, () => { void window.shell.editAction?.(action, cid ?? inFloat).catch(() => {}) })
   }
+
+  const searchWeb = () => { const text = selectionText; setMenu(null); openWeb(searchUrl(text)) }
+  const shown = selectionText.trim().replace(/\s+/g, ' ')
+  const lookUp = (
+    <>
+      {about ? <AskRow text={about} onClose={() => setMenu(null)} /> : null}
+      {showSearch ? (
+        <button type="button" role="menuitem" className="menu-item" title="Open a web search for the highlighted text in a canvas tab" onClick={searchWeb}>
+          <Search {...ICON} /><span className="min-w-0 flex-1 truncate">Search the web for &ldquo;{shown.length > 40 ? `${shown.slice(0, 40)}\u2026` : shown}&rdquo;</span>
+        </button>
+      ) : null}
+      {showClipToVault ? (
+        <button type="button" role="menuitem" className="menu-item" title="Save the highlighted excerpt into your dynamic Notes-Vault" onClick={clipToNotesVault}>
+          <FilePlus2 {...ICON} className="shrink-0 text-ac" /><span className="flex-1">Add to Notes-Vault</span>
+        </button>
+      ) : null}
+    </>
+  )
 
   const ariaLabel = hasSpell ? `Spelling of ${menu.word}` : isEditable ? 'Text actions' : 'Selection actions'
 
@@ -323,6 +365,7 @@ export function SpellMenu() {
             <button type="button" role="menuitem" className="menu-item" disabled={!canSelectAll} onClick={() => editVerb('selectAll')}>
               <TextSelect {...ICON} /><span className="flex-1">Select all</span><span className="num text-xs text-tx3">Ctrl+A</span>
             </button>
+            {about ? <><div className="divider my-1" />{lookUp}</> : null}
             {showSavePrompt ? (
               <>
                 <div className="divider my-1" />
@@ -342,11 +385,7 @@ export function SpellMenu() {
                 <CornerDownLeft {...ICON} /><span className="flex-1">Copy &amp; insert in chat</span>
               </button>
             ) : null}
-            {showClipToVault ? (
-              <button type="button" role="menuitem" className="menu-item" title="Save the highlighted excerpt into your dynamic Notes-Vault" onClick={clipToNotesVault}>
-                <FilePlus2 {...ICON} className="shrink-0 text-ac" /><span className="flex-1">Add to Notes-Vault</span>
-              </button>
-            ) : null}
+            {lookUp}
           </>
         ) : null}
       </div>

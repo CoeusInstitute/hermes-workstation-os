@@ -10,7 +10,7 @@ describe('row actions', () => {
   const labels = (entries: ReturnType<typeof menuActions>) => entries.map(e => (e === 'divider' ? '-' : e.label))
 
   it('offers the terminal, then name and marks, then what to take from it, then the two that put it away', () => {
-    expect(labels(menuActions({ pinned: false }))).toEqual(['Open beside', 'Open in terminal', '-', 'Rename', 'Pin', 'Mark as unread', '-', 'Copy ID', 'Branch', 'Export', '-', 'Archive', 'Delete'])
+    expect(labels(menuActions({ pinned: false }))).toEqual(['Open beside', 'Open in terminal', 'Ask in chat', '-', 'Rename', 'Pin', 'Mark as unread', '-', 'Copy ID', 'Branch', 'Export', '-', 'Archive', 'Delete'])
   })
 
   it('offers Unpin for a pinned row and Mark as read for an unread one', () => {

@@ -5,11 +5,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { hermesHome } from './attach'
 import { fetchOpenRouterKeyForModelLab, hermesFetchJson, sanitizeDetail } from './hermesHttp'
 import { modelCatalog } from './openrouter'
+import type { JobUsage } from '../shared/modelLabRecord'
 import { opsPulse } from './opsPulse'
 
 export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const MAX_PROMPT_CHARS = 32_000
-const MAX_SYSTEM_CHARS = 8_000
+// A judge's prompt holds up to four whole answers; at the old 32,000 characters it was cut without a word.
+const MAX_PROMPT_CHARS = 400_000
+const MAX_SYSTEM_CHARS = 100_000
 const MAX_LANES = 4
 const MAX_CONCURRENT_RUNS = 6
 const STREAM_TIMEOUT_MS = 600_000
@@ -42,6 +44,9 @@ export interface ModelLabTelemetry {
   totalOutputTokens: number
   policyCount: number
   models: ModelLabModelStat[]
+  /** Which job used which model, and spend per day (by the day the session began), from this computer's ledger. */
+  jobs: JobUsage[]
+  daily: Array<{ day: string; model: string; costUsd: number }>
 }
 
 export interface ArenaLaneSpec {
@@ -147,6 +152,19 @@ export async function readOpenRouterKey(): Promise<string> {
     return val
   }
   return ''
+}
+
+/** The models the user's OpenRouter account may use, after account provider, privacy and spending settings. Null when that cannot be
+ *  read: then nothing is held back, and OpenRouter itself refuses what it must. */
+export async function readAllowedModels(): Promise<string[] | null> {
+  return opsPulse.read('model-lab:allowed', 600_000, async () => {
+    const key = await readOpenRouterKey()
+    if (!key) return null
+    const reply = await fetch('https://openrouter.ai/api/v1/models/user', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) })
+    if (!reply.ok) return null
+    const ids = (((await reply.json()) as { data?: Array<{ id?: unknown }> })?.data ?? []).flatMap(m => (typeof m?.id === 'string' ? [m.id] : []))
+    return ids.length ? ids : null
+  }, false, ids => ids !== null).catch(() => null) // a failed read is asked again, never remembered
 }
 
 export function redactArenaError(msg: string, apiKey: string): string {
@@ -271,6 +289,32 @@ export function readModelTelemetryFromDb(days: number, dbFile = join(hermesHome(
   }
 }
 
+/** Splits the ledger's use by job (main agent, sub-agents, each auxiliary task) and by day. Empty when it cannot be read. */
+export function readUsageDetail(days: number, dbFile = join(hermesHome(), 'state.db')): Pick<ModelLabTelemetry, 'jobs' | 'daily'> {
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(dbFile, { readOnly: true })
+    const cutoff = days > 0 ? Math.floor(Date.now() / 1000) - days * 86_400 : 0
+    const cost = 'SUM(CASE WHEN COALESCE(u.actual_cost_usd, 0) > 0 THEN u.actual_cost_usd ELSE COALESCE(u.estimated_cost_usd, 0) END)'
+    const from = 'FROM session_model_usage u JOIN sessions s ON s.id = u.session_id WHERE COALESCE(s.started_at, 0) >= ?'
+    const jobs = db.prepare(`
+      SELECT CASE WHEN COALESCE(u.task, '') <> '' THEN u.task WHEN s.source = 'subagent' THEN 'subagent' ELSE '' END AS job, u.model AS model,
+             SUM(COALESCE(u.api_call_count, 0)) AS calls, ${cost} AS costUsd, SUM(COALESCE(u.input_tokens, 0) + COALESCE(u.cache_read_tokens, 0)) AS tokensIn,
+             SUM(COALESCE(u.output_tokens, 0)) AS tokensOut, SUM(COALESCE(u.reasoning_tokens, 0)) AS tokensThinking
+      ${from} GROUP BY 1, 2 ORDER BY costUsd DESC`).all(cutoff) as Array<Record<string, unknown>>
+    const daily = db.prepare(`SELECT date(s.started_at, 'unixepoch', 'localtime') AS day, u.model AS model, ${cost} AS costUsd ${from} GROUP BY 1, 2 ORDER BY 1`).all(cutoff) as Array<Record<string, unknown>>
+    const num = (v: unknown) => Number(v) || 0
+    return {
+      jobs: jobs.map(r => ({ job: String(r.job ?? ''), model: String(r.model ?? 'unknown'), calls: num(r.calls), costUsd: num(r.costUsd), tokensIn: num(r.tokensIn), tokensOut: num(r.tokensOut), tokensThinking: num(r.tokensThinking) })),
+      daily: daily.filter(r => r.day).map(r => ({ day: String(r.day), model: String(r.model ?? 'unknown'), costUsd: num(r.costUsd) }))
+    }
+  } catch {
+    return { jobs: [], daily: [] }
+  } finally {
+    db?.close()
+  }
+}
+
 async function readModelTelemetryFromHttp(days: number): Promise<{
   rows: Array<{
     model: string; provider: string; calls: number; sessions: number
@@ -356,7 +400,8 @@ export async function loadModelLabTelemetry(days = 30, force = false): Promise<M
       totalInputTokens: models.reduce((s, m) => s + m.inputTokens, 0),
       totalOutputTokens: models.reduce((s, m) => s + m.outputTokens, 0),
       policyCount: policy.ids.size,
-      models
+      models,
+      ...readUsageDetail(cleanDays)
     }
   }, force)
 }
@@ -605,6 +650,8 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
     return loadOpenRouterBenchmarks(list, force === true)
   })
 
+  ipcMain.handle('model-lab:allowed', event => { fromWindow(event); return readAllowedModels() })
+
   ipcMain.handle('model-lab:cancel', (event, runId: unknown) => {
     fromWindow(event)
     if (typeof runId !== 'string') return false
@@ -619,13 +666,14 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
     fromWindow(event)
     const req = (raw ?? {}) as Partial<ArenaRunRequest>
     const runId = typeof req.runId === 'string' && req.runId.trim() ? req.runId.trim().slice(0, 64) : ''
-    const prompt = typeof req.prompt === 'string' ? req.prompt.trim().slice(0, MAX_PROMPT_CHARS) : ''
-    const system = typeof req.system === 'string' ? req.system.trim().slice(0, MAX_SYSTEM_CHARS) : ''
+    const prompt = typeof req.prompt === 'string' ? req.prompt.trim() : ''
+    const system = typeof req.system === 'string' ? req.system.trim() : ''
     const lanes = Array.isArray(req.lanes) ? req.lanes.slice(0, MAX_LANES) : []
     if (!runId || !prompt || lanes.length === 0) throw new Error('Prompt and at least one model are required')
 
-    const apiKey = await readOpenRouterKey()
-    if (!apiKey) throw new Error('OPENROUTER_API_KEY is not available from Hermes')
+    // Refused, never cut: a shortened question would be saved and judged as if it had been asked whole.
+    if (prompt.length > MAX_PROMPT_CHARS) throw new Error(`The prompt is longer than ${MAX_PROMPT_CHARS.toLocaleString('en-US')} characters`)
+    if (system.length > MAX_SYSTEM_CHARS) throw new Error(`The system instruction is longer than ${MAX_SYSTEM_CHARS.toLocaleString('en-US')} characters`)
 
     const existing = activeRuns.get(runId)
     if (existing) {
@@ -636,11 +684,13 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
       throw new Error('Too many Prompt Arena runs active at once. Stop an existing run first.')
     }
 
-    const policy = await readPolicyRouting()
-    const enforcePolicy = req.enforcePolicy !== false
+    // Registered before anything is waited for, so a stop that comes at once finds it.
     const controller = new AbortController()
     activeRuns.set(runId, controller)
-    const timeout = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
+    const timeout = setTimeout(() => controller.abort('timeout'), STREAM_TIMEOUT_MS)
+    const enforcePolicy = req.enforcePolicy !== false
+    let apiKey = ''
+    let policy: Awaited<ReturnType<typeof readPolicyRouting>>
 
     const messages: Array<{ role: 'system' | 'user'; content: string }> = [
       ...(system ? [{ role: 'system' as const, content: system }] : []),
@@ -801,12 +851,15 @@ export function registerModelLabIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
         emit({
           runId, laneId, model, type: 'error',
           elapsedMs: Date.now() - started,
-          error: aborted ? 'Stopped' : redactArenaError(String((err as Error)?.message ?? err), apiKey)
+          error: aborted ? (controller.signal.reason === 'timeout' ? `No finished answer within ${STREAM_TIMEOUT_MS / 60_000} minutes` : 'Stopped') : redactArenaError(String((err as Error)?.message ?? err), apiKey)
         })
       }
     }
 
     try {
+      apiKey = (await readOpenRouterKey()) || ''
+      if (!apiKey) throw new Error('OPENROUTER_API_KEY is not available from Hermes')
+      policy = await readPolicyRouting()
       await Promise.all(lanes.map((lane, idx) => runLane(lane, idx)))
       return { ok: true, runId }
     } finally {

@@ -11,6 +11,8 @@ import { watchStreamDeck } from './chat/streamdeck'
 import { VoiceControlOverlay } from './chat/VoiceControlOverlay'
 import { watchVoiceControl } from './chat/voiceControlEngine'
 import { RapidAskWindow } from './chat/RapidAskWindow'
+import { ExplorerWindows } from './explorer/Explorer'
+import { explorerLine } from './explorer/explorerBridge'
 import { useRapidAsk } from './chat/useRapidAsk'
 import { SubAgentWindow } from './context/SubAgentWindow'
 import { CronPanel } from './cron/CronPanel'
@@ -37,6 +39,8 @@ import { resetWatch, watchEvent } from './sessions/watch'
 import { useSettings } from './settings/useSettings'
 import { BrowserPrompts } from './ui/BrowserPrompts'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { askInChat } from './ui/askInChat'
+import { inEveryWindow } from './ui/host'
 import { PageMenu } from './ui/PageMenu'
 import { watchPasteTarget } from './ui/pasteTarget'
 import { SpellMenu } from './ui/SpellMenu'
@@ -50,7 +54,8 @@ import { opensBehind, watchBusy, watchFocusReload } from './shell/signals'
 import { watchDownloads } from './viewport/downloadNotice'
 import { watchLoginEvents } from './viewport/logins'
 import { watchTurns } from './viewport/projectTurn'
-import { openFile, openSettings, useTabs } from './viewport/useTabs'
+import { openFile, openKanban, openSettings, useTabs } from './viewport/useTabs'
+import { useKanbanStore } from './kanban/useKanbanStore'
 import { webviewFor } from './viewport/webviews'
 import { watchWorkflowRecord } from './viewport/useWorkflowRecord'
 import { Viewport } from './viewport/Viewport'
@@ -133,7 +138,7 @@ export function App() {
       window.dispatchEvent(new Event(PLUGINS_CHANGED))
     }
     void window.gw.status().then(status => {
-      if (status.state === 'ready') { wasReady = true; primeSettings(); useModelCatalog.getState().ensure(); void useSlashCatalog.getState().ensure() }
+      if (status.state === 'ready') { wasReady = true; primeSettings(); useModelCatalog.getState().ensure(); void useSlashCatalog.getState().ensure(); void useKanbanStore.getState().primeCounts() }
     })
     return window.gw.onStatus(status => {
       if (status.state === 'reconnecting' || status.state === 'down') { dropped = true; resetWatch() }
@@ -143,11 +148,13 @@ export function App() {
           dropped = false
           for (const store of liveStores()) void store.getState().recover()
           refreshCatalogs()
+          void useKanbanStore.getState().primeCounts()
         } else {
           wasReady = true
           primeSettings()
           useModelCatalog.getState().ensure()
           void useSlashCatalog.getState().ensure()
+          void useKanbanStore.getState().primeCounts()
           if (dropped) { dropped = false; for (const store of liveStores()) void store.getState().recover() }
         }
       }
@@ -168,7 +175,6 @@ export function App() {
         return
       }
       if (event.key.toLowerCase() === 'k') { event.preventDefault(); usePalette.getState().toggle() }
-      if (event.shiftKey && event.key.toLowerCase() === 'q') { event.preventDefault(); useRapidAsk.getState().toggleWindow() }
       if (event.key === ',') { event.preventDefault(); openSettings() }
       // Ctrl+\ opens the right column's conversation beside it, in the canvas.
       if (event.key === '\\') { const open = useChat.getState().sessionId; if (open) { event.preventDefault(); openBeside(open) } }
@@ -176,6 +182,12 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // Ctrl+Shift+Q opens or closes Rapid Response, from the windows of its own and of the explorer as well.
+  useEffect(() => inEveryWindow(host => {
+    const onKey = (event: KeyboardEvent) => { if (!event.repeat && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'q') { event.preventDefault(); useRapidAsk.getState().toggleWindow() } }
+    host.addEventListener('keydown', onKey)
+    return () => host.removeEventListener('keydown', onKey)
+  }), [])
   // Notifications: a reply or a scheduled job that finished while the window was out of sight; clicking one opens its session.
   useEffect(() => watchNotifications(), [])
   // Stream Deck bridge: streams focused conversation metadata to main and runs the deck's four key commands.
@@ -192,6 +204,7 @@ export function App() {
   useEffect(() => watchOps(), [])
   // Connected Hermes instances (local workstation, Nous Cloud machines, home-network peers).
   useEffect(() => watchInstances(), [])
+  useEffect(() => window.shell.onAskInChat?.(askInChat) ?? (() => {}), [])
   useEffect(() => window.shell.onNotifyOpen(id => { if (id) useSessions.getState().select(id) }), [])
   // Browser/mail downloads announce themselves with a quick button to open the file straight in the canvas (D2).
   useEffect(() => watchDownloads(), [])
@@ -236,8 +249,21 @@ export function App() {
   useEffect(() => window.tabs.onRequest(request => handleBridgeRequest(request)), [])
   // Expanded slash commands (/skill ...) also carry the Workstation surface tag when talking to the local workstation instance.
   useEffect(() => {
-    setWorkstationTagBuilder(() => (useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host)) : ''))
+    setWorkstationTagBuilder(() => (useInstances.getState().activeId === 'local' ? workstationTag(pilotTabs(), knownSites().map(site => site.host), explorerLine()) : ''))
     return () => setWorkstationTagBuilder(null)
+  }, [])
+
+  // Global Kanban quick-create shortcut (Ctrl+Alt+N, matching native Desktop parity).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        openKanban()
+        useKanbanStore.getState().requestNewTask('ready')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   // Sync dirty file tab count to main so closing the window asks before discarding unsaved edits (A4).
@@ -260,6 +286,7 @@ export function App() {
       <ErrorBoundary name="Scheduled jobs" resetKey={selected} quiet><CronPanel /></ErrorBoundary>
       <ErrorBoundary name="Maintenance" resetKey={selected} quiet><Maintenance /></ErrorBoundary>
       <ErrorBoundary name="Sub-agent window" resetKey={selected} quiet><SubAgentWindow /></ErrorBoundary>
+      <ErrorBoundary name="Explorer" quiet><ExplorerWindows /></ErrorBoundary>
       <ErrorBoundary name="Rapid response" quiet><RapidAskWindow /></ErrorBoundary>
       <ErrorBoundary name="Notices" resetKey={selected} quiet><Toast /></ErrorBoundary>
       <ErrorBoundary name="Voice control" quiet><VoiceControlOverlay /></ErrorBoundary>

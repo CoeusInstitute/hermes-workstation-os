@@ -1,4 +1,4 @@
-import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FlaskConical, FolderOpen, FolderTree, Globe, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
+import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FlaskConical, FolderOpen, FolderTree, Globe, KanbanSquare, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BROWSER_PROFILES } from '../../shared/browserProfiles'
 import { isRunnable } from '../../shared/canvasFiles'
@@ -10,8 +10,12 @@ import { IDLE_SLEEP_MS, MAX_HOT_FILE_TABS, MAX_HOT_PAGE_TABS, canSleepFileTab, c
 import { getAgentUseSnapshot, holdMovedTab, isTabPiloted, subscribeAgentUse } from './bridgeHost'
 import { BrowserTab } from './BrowserTab'
 import { FileIcon } from './fileIcon'
+import { openExplorer } from '../explorer/useExplorer'
 import { captureLoadoutItems, loadoutItemLabel, restoreLoadoutWindows, type TabLoadout, useLoadouts } from './loadouts'
 import { WindowButtons } from '../shell/WindowButtons'
+import { askAbout, askPage } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
+import { referenceFor } from './projectLogic'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { Menu, menuKeys } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
@@ -20,9 +24,9 @@ import { useTwoClick } from '../ui/twoClick'
 import { MAIL } from './mail'
 import { compactTabMeta } from './tabCompact'
 import { terminalFor } from './terminalRegistry'
-import { activate, applyLoadout, close, dropIndex, knownFavicon, openArtifacts, openCapabilities, openFile, openMail, openModelLab, openPlugin, openProject, openTerminal, openWeb, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
+import { activate, applyLoadout, close, dropIndex, knownFavicon, openArtifacts, openCapabilities, openFile, openKanban, openMail, openModelLab, openPlugin, openProject, openTerminal, openWeb, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
 import { useWorkflowRecord } from './useWorkflowRecord'
-import { isMediaPlaying, webviewFor } from './webviews'
+import { forCanvas, inExplorer, isMediaPlaying, webviewFor } from './webviews'
 
 // Lazy-load heavy optional canvas tabs so neither cold boot nor browser popout windows parse CodeMirror, xterm, settings, chat or plugin views until opened.
 const CapabilitiesTab = lazy(() => import('../plugins/CapabilitiesTab').then(m => ({ default: m.CapabilitiesTab })))
@@ -33,6 +37,7 @@ const ObsidianTab = lazy(() => import('../plugins/ObsidianTab').then(m => ({ def
 const SecurityTab = lazy(() => import('../plugins/SecurityTab').then(m => ({ default: m.SecurityTab })))
 const ArtifactsTab = lazy(() => import('./ArtifactsTab').then(m => ({ default: m.ArtifactsTab })))
 const ModelLabTab = lazy(() => import('./ModelLabTab').then(m => ({ default: m.ModelLabTab })))
+const KanbanTab = lazy(() => import('../kanban/KanbanTab'))
 const ChatPane = lazy(() => import('../chat/ChatPane').then(m => ({ default: m.ChatPane })))
 const LazyChatTabLabel = lazy(() => import('../chat/ChatPane').then(m => ({ default: m.ChatTabLabel })))
 const FileTab = lazy(() => import('./FileTab').then(m => ({ default: m.FileTab })))
@@ -90,7 +95,8 @@ function TabIcon({ tab, prominent = false, darkInvert = false, lightInvert = fal
                 : tab.kind === 'chat' ? <MessageSquare size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
                   : tab.kind === 'capabilities' ? <Puzzle size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
                     : tab.kind === 'model-lab' ? <FlaskConical size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
-                      : tab.kind === 'plugin' ? (() => { const P = pluginTabById(tab.pluginId)?.icon ?? Puzzle; return <P size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> })()
+                      : tab.kind === 'kanban' ? <KanbanSquare size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
+                        : tab.kind === 'plugin' ? (() => { const P = pluginTabById(tab.pluginId)?.icon ?? Puzzle; return <P size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> })()
                         : tab.kind === 'settings' ? <Settings size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> : null
 }
 
@@ -106,6 +112,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   // A popout window shows browser and file tabs only (its store still starts with the graph entry, which is never drawn there).
   const tabs = useMemo(() => (popout ? allTabs.filter(isPopoutableTab) : allTabs), [allTabs, popout])
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  useEffect(() => { if (tabMenu) document.querySelector<HTMLElement>('[data-tab-menu] [role=menuitem]')?.focus() }, [tabMenu]) // Escape and the arrows work at once, whatever row is first
   const loadouts = useLoadouts(s => s.loadouts)
   const saveLoadout = useLoadouts(s => s.save)
   const removeLoadout = useLoadouts(s => s.remove)
@@ -412,14 +419,14 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.altKey && e.key === 'Tab' && popout) { e.preventDefault(); stepPopoutRef.current(e.shiftKey ? -1 : 1); return }
-      if (e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); moveActiveRef.current(e.key === 'PageUp' ? -1 : 1); return }
+      if (e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); if (!inExplorer(e)) moveActiveRef.current(e.key === 'PageUp' ? -1 : 1); return }
       if (!e.ctrlKey || e.shiftKey || e.altKey) return
       const key = e.key.toLowerCase()
-      if (key === 't' || key === 'w') { e.preventDefault(); shortcutRef.current(key) }
+      if (key === 't' || key === 'w') { e.preventDefault(); if (!inExplorer(e)) shortcutRef.current(key) }
     }
     window.addEventListener('keydown', onKey)
-    const off = window.viewportKeys.onShortcut(key => { if (key === 't' || key === 'w') shortcutRef.current(key) }) // 'tab' is the conversation strip's in Workstation
-    const offMove = window.viewportKeys.onShortcut(key => { if (key === 'shift+pageup' || key === 'shift+pagedown') moveActiveRef.current(key === 'shift+pageup' ? -1 : 1) })
+    const off = window.viewportKeys.onShortcut(key => { if ((key === 't' || key === 'w') && forCanvas()) shortcutRef.current(key) }) // 'tab' is the conversation strip's in Workstation
+    const offMove = window.viewportKeys.onShortcut(key => { if ((key === 'shift+pageup' || key === 'shift+pagedown') && forCanvas()) moveActiveRef.current(key === 'shift+pageup' ? -1 : 1) })
     const offCycle = popout ? window.viewportKeys.onShortcut(key => { if (key === 'tab' || key === 'shift+tab') stepPopoutRef.current(key === 'shift+tab' ? -1 : 1) }) : () => {}
     return () => { window.removeEventListener('keydown', onKey); off(); offMove(); offCycle() }
   }, [popout])
@@ -555,7 +562,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 role="tab"
                 tabIndex={0}
                 aria-selected={isActive}
-                className={`canvas-tab group/tab no-drag ${compact ? 'shrink-0 gap-1.5' : tab.kind === 'graph' ? 'shrink-0 gap-2 !px-2.5' : 'min-w-[96px] max-w-[188px] flex-1 basis-[156px] gap-1.5 normal-case'} ${mark?.id === tab.id ? (mark.after ? 'shadow-[inset_-2px_0_0_var(--ac)]' : 'shadow-[inset_2px_0_0_var(--ac)]') : ''}`}
+                className={`canvas-tab group/tab no-drag ${compact ? 'shrink-0 gap-1.5' : tab.kind === 'graph' ? 'shrink-0 gap-2 !px-2.5' : 'min-w-[96px] max-w-[188px] flex-1 basis-[156px] gap-1.5 normal-case'} ${mark?.id === tab.id ? (mark.after ? '!rounded-none shadow-[inset_-2px_0_0_var(--ac)]' : '!rounded-none shadow-[inset_2px_0_0_var(--ac)]') : ''}`}
                 data-kind={tab.kind}
                 data-tab-id={tab.id}
                 data-compact-tab={compact ?? undefined}
@@ -613,7 +620,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                     void finishTabDrag(tab, outside)
                   }
                 }}
-                onContextMenu={e => { if (isPopoutableTab(tab)) { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: tab.id }) } }}
+                onContextMenu={e => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: tab.id }) }}
                 onClick={() => activate(tab.id)}
                 onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) activate(tab.id) }}
                 onMouseDown={e => { pressedButton.current = Boolean((e.target as HTMLElement).closest('button')); if (e.button === 1) e.preventDefault() }} // no autoscroll cursor
@@ -728,8 +735,10 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 {entry(close, <AppWindow {...ICON} />, 'Browser window', () => { void window.shell.popout.open(null).then(ok => { if (!ok) toast('No new browser window was opened. At most eight can be open.') }).catch(() => {}) }, 'its own window')}
                 {entry(close, <SquareTerminal {...ICON} />, 'PowerShell terminal', openTerminal)}
                 <div className="divider my-1" />
+                {entry(close, <FolderOpen {...ICON} />, 'File explorer', () => void openExplorer(), 'Ctrl+Shift+E')}
                 {entry(close, <Layers {...ICON} />, 'Artifacts', openArtifacts, 'files, images, links')}
                 {entry(close, <FolderTree {...ICON} />, 'Project', openProject, 'files, changes')}
+                {entry(close, <KanbanSquare {...ICON} />, 'Kanban', openKanban, 'tasks, agents, boards')}
                 {entry(close, <FlaskConical {...ICON} />, 'Model Lab', openModelLab, 'compare, telemetry')}
                 {entry(close, <Puzzle {...ICON} />, 'Capabilities', () => openCapabilities(), 'skills, plugins, MCP')}
                 {visiblePluginTabs.map(p => {
@@ -830,8 +839,8 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
         const canSleepThis = Boolean(tab && mounted(tab.id) && (canSleepTab(tab, manualSleepGuard) || canSleepFileTab(tab, fileSleepGuard)))
         const sleepableOthers = tabs.filter(t => mounted(t.id) && (canSleepTab(t, autoSleepGuard) || canSleepFileTab(t, fileSleepGuard)))
         const tabKeptAwake = Boolean(tab && isPageTab(tab) && isTabKeptAwake(tab))
-        const row = (icon: React.ReactNode, label: string, title: string, act: () => void, first = false) => (
-          <button type="button" role="menuitem" className="menu-item" autoFocus={first} title={title} onClick={() => { done(); act() }}>{icon}<span className="flex-1 whitespace-nowrap">{label}</span></button>
+        const row = (icon: React.ReactNode, label: string, title: string, act: () => void) => (
+          <button type="button" role="menuitem" className="menu-item" title={title} onClick={() => { done(); act() }}>{icon}<span className="flex-1 whitespace-nowrap">{label}</span></button>
         )
         return (
           <>
@@ -840,7 +849,8 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
             <div role="menu" aria-label="Tab actions" data-tab-menu className="menu-panel fixed z-50 w-60"
               style={{ left: Math.max(4, Math.min(tabMenu.x, window.innerWidth - 244)), top: Math.max(4, Math.min(tabMenu.y + 6, window.innerHeight - 280)) }}
               onKeyDown={e => menuKeys(e, done)}>
-              {row(<AppWindow {...ICON} />, 'Move to new window', 'Move this tab into a window of its own. Dragging the tab out of the window does the same.', () => void moveToWindow(tab), true)}
+              {isPopoutableTab(tab) ? row(<AppWindow {...ICON} />, 'Move to new window', 'Move this tab into a window of its own. Dragging the tab out of the window does the same.', () => void moveToWindow(tab)) : null}
+              {tab ? <AskRow text={tab.kind === 'web' && /^https?:/.test(tab.url) ? askPage(tabTitle(tab), tab.url) : tab.kind === 'file' ? referenceFor(tab.path, false) : askAbout(`the ${tabTitle(tab)} tab in the canvas`)} onClose={done} /> : null}
               {popout ? row(<SquareArrowOutDownLeft {...ICON} />, 'Move back into the canvas', "Move this tab back into the Workstation's canvas.", () => void moveToCanvas(tab)) : null}
               {tab?.kind === 'file' ? (
                 <>
@@ -872,8 +882,8 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
               ) : null}
               {canSleepThis && tab ? row(<Moon {...ICON} />, 'Sleep tab', 'Unload this background tab to free RAM while keeping it in your strip.', () => { sleepTabs([tab.id]); toast(`Slept ${tabTitle(tab)}`) }) : null}
               {sleepableOthers.length > 0 ? row(<Moon {...ICON} />, `Sleep inactive tabs (${sleepableOthers.length})`, 'Unload background tabs (excluding kept-awake, dirty, and playing tabs) to free RAM.', () => { sleepTabs(sleepableOthers.map(t => t.id)); toast(`Slept ${sleepableOthers.length} inactive ${sleepableOthers.length === 1 ? 'tab' : 'tabs'}`) }) : null}
-              <div className="divider my-1" />
-              {row(<X {...ICON} />, 'Close tab', 'Close this tab', () => requestClose(tabMenu.id))}
+              {tab?.kind === 'graph' ? null : <div className="divider my-1" />}
+              {tab?.kind === 'graph' ? null : row(<X {...ICON} />, 'Close tab', 'Close this tab', () => requestClose(tabMenu.id))}
             </div>
           </>
         )
@@ -893,6 +903,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 : tab.kind === 'chat' ? (mounted(tab.id) ? <ChatPane tab={tab} active={tab.id === active} /> : null)
                 : tab.kind === 'capabilities' ? (mounted(tab.id) ? <CapabilitiesTab initialTab={tab.section} /> : null)
                 : tab.kind === 'model-lab' ? (mounted(tab.id) ? <ModelLabTab /> : null)
+                : tab.kind === 'kanban' ? (mounted(tab.id) ? <KanbanTab active={tab.id === active} /> : null)
                 : tab.kind === 'plugin' ? (mounted(tab.id) ? (() => {
                   const def = pluginTabById(tab.pluginId)
                   const builtinView = tab.pluginId === 'memory-wiki' ? <MemoryWikiTab />
@@ -915,7 +926,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
       ))}
       {restoringLoadout ? (
         <div className="pointer-events-none absolute right-3 top-11 z-30 w-72">
-          <TerminalLoader label={`Restoring ${restoringLoadout}`} detail="Windows" />
+          <TerminalLoader label={`Restoring ${restoringLoadout}`} />
         </div>
       ) : null}
       {asking ? (
@@ -994,7 +1005,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
             disabled={capturingWindows}
             onChange={e => setLoadoutName(e.target.value)}
           />
-          {capturingWindows ? <TerminalLoader className="mt-3" label="Flushing sessions & capturing windows" detail="Profiles" /> : null}
+          {capturingWindows ? <TerminalLoader className="mt-3" label="Flushing sessions & capturing windows" /> : null}
           <div className="mt-3 rounded-lg border border-ln-soft bg-tx/[0.04] p-2.5">
             <p className="mb-1.5 text-xs text-tx3">
               {saveableItems.length} canvas {saveableItems.length === 1 ? 'tab' : 'tabs'} (exact rail order)

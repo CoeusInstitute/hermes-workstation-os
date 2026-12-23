@@ -12,6 +12,7 @@ import {
   type XlsxSheetUpdate
 } from '../../shared/fileObservation'
 import { SlideCanvas } from '../ui/FilePreviewBody'
+import { inEveryWindow, keysOf, useHost } from '../ui/host'
 import { invalidatePreview } from '../ui/previewCache'
 import { useTwoClick } from '../ui/twoClick'
 import { buffers, hermesOwned, savers, useTabs } from './useTabs'
@@ -102,16 +103,16 @@ const SLIDE_ZOOM = { min: 0.4, max: 3 }
 
 /** Native PowerPoint (.pptx) viewer: proportional 16:9/4:3 visual slide stage with zoom controls, collapsible rail, slide search, Outline mode, speaker notes, and slide/deck copy. */
 export function SlidesView({
-  id, path, turn, active, onReload, renderBar, renderFallback
+  id, path, turn, active, quick = false, onReload, renderBar, renderFallback
 }: {
-  id: string; path: string; turn: number; active: boolean; onReload(): void; renderBar: RenderBar; renderFallback: RenderFallback
+  id: string; path: string; turn: number; active: boolean; /** In the explorer's preview: narrow, and the wheel zooms without a key. */ quick?: boolean; onReload(): void; renderBar: RenderBar; renderFallback: RenderFallback
 }) {
   const { data, error, loading } = useFullPreview(path, turn)
   const stageRef = useRef<HTMLDivElement>(null)
   const [slideIdx, setSlideIdx] = useState(0)
   const [viewMode, setViewMode] = useState<'slides' | 'outline'>('slides')
   const [showNotes, setShowNotes] = useState(true)
-  const [showRail, setShowRail] = useState(true)
+  const [showRail, setShowRail] = useState(!quick)
   const [slideQuery, setSlideQuery] = useState('')
   const [zoom, setZoom] = useState<number | 'fit'>('fit')
   const [stageSize, setStageSize] = useState({ w: 960, h: 540 })
@@ -120,6 +121,7 @@ export function SlidesView({
   const total = data?.totalSlides ?? slides.length
   const safeIdx = Math.min(Math.max(0, slideIdx), Math.max(0, slides.length - 1))
   const current = slides[safeIdx]
+  const host = useHost()
   const hasAnyNotes = useMemo(() => slides.some(s => Boolean(s.notes)), [slides])
   const wPt = data?.slideWidth ?? 960
   const hPt = data?.slideHeight ?? 540
@@ -132,10 +134,10 @@ export function SlidesView({
     const update = () => { if (el.clientWidth > 40 && el.clientHeight > 40) setStageSize({ w: el.clientWidth, h: el.clientHeight }) }
     update()
     if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(update)
+    const ro = new host.ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [showRail, showNotes, viewMode, loading])
+  }, [showRail, showNotes, viewMode, loading, host])
 
   const fitScale = useMemo(() => {
     const pad = 48
@@ -150,6 +152,14 @@ export function SlidesView({
       return Math.min(SLIDE_ZOOM.max, Math.max(SLIDE_ZOOM.min, Math.round(base * (up ? 1.2 : 0.82) * 100) / 100))
     })
   }, [fitScale])
+  // Not React's onWheel: that one is passive, so the stage scrolled while it zoomed.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => { if (e.ctrlKey || quick) { e.preventDefault(); stepZoom(e.deltaY < 0) } }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [quick, stepZoom, viewMode, loading])
 
   const matchingSlides = useMemo(() => {
     const q = slideQuery.trim().toLowerCase()
@@ -205,8 +215,7 @@ export function SlidesView({
       if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); step(1) }
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1) }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return keysOf(stageRef, onKey, false)
   }, [active, viewMode, slides.length, step, stepZoom])
 
   if (error) return <>{renderFallback(error)}</>
@@ -387,7 +396,6 @@ export function SlidesView({
             <div
               ref={stageRef}
               className="flex min-h-0 flex-1 overflow-auto p-6"
-              onWheel={e => { if (e.ctrlKey) { e.preventDefault(); stepZoom(e.deltaY < 0) } }}
             >
               {current ? (
                 <div className="m-auto shrink-0" style={{ width: slideWidthPx }}>
@@ -500,8 +508,7 @@ export function SheetView({
   useEffect(() => { setPage(0); setSort(null); setSel(null); setEditing(null) }, [sheetIdx])
   useEffect(() => {
     const stopDrag = () => { dragging.current = false }
-    window.addEventListener('mouseup', stopDrag)
-    return () => window.removeEventListener('mouseup', stopDrag)
+    return inEveryWindow(host => { host.addEventListener('mouseup', stopDrag); return () => host.removeEventListener('mouseup', stopDrag) })
   }, [])
 
   const safeSheetIdx = Math.min(Math.max(0, sheetIdx), Math.max(0, sheets.length - 1))
@@ -584,6 +591,7 @@ export function SheetView({
         setBaseMtimeMs(res.mtimeMs)
       } else {
         // Ensure main's readForEdit baseline is initialized; never mark primed when a conflict is detected so a second Save cannot bypass CHANGED_ON_DISK.
+        let base = baseMtimeMs
         if (!csvReadPrimed.current) {
           const r = await window.files.read(path)
           if (!force && Math.abs(r.mtimeMs - baseMtimeMs) > 1) {
@@ -591,10 +599,11 @@ export function SheetView({
             return false
           }
           csvReadPrimed.current = true
+          base = r.mtimeMs
         }
         const sep = extension(path) === 'tsv' ? '\t' : ','
         const serialized = serializeDelimited(sheetsRef.current[0].rows, sep)
-        const res = await window.files.write(path, serialized, force)
+        const res = await window.files.write(path, serialized, force, base)
         setBaseMtimeMs(res.mtimeMs)
       }
       invalidatePreview(path)

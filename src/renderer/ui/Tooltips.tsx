@@ -1,6 +1,7 @@
 import { Ban } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useHost } from './host'
 import { type Held, holdTitle, parseTip, placeTip, releaseTitle, tipTarget } from './tipLogic'
 
 /** How long the pointer rests on a control before its tooltip shows. Desktop uses 200 ms; a little longer here keeps a sweep
@@ -16,11 +17,13 @@ interface Showing { text: string; anchor: DOMRect; x: number; off: boolean }
  *  shows that text as glass in the window's own type, with its keys as caps, and holds the `title` meanwhile so the system's
  *  grey box never appears. Mounted once in `App`. A page in a browser tab draws its own. */
 export function Tooltips() {
+  const host = useHost()
   const [showing, setShowing] = useState<Showing | null>(null)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const pop = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    const { document } = host
     let held: Held | null = null
     let timer = 0
     let frame = 0
@@ -31,7 +34,7 @@ export function Tooltips() {
     let described = false // this layer set aria-describedby on the control (one of its own is left alone)
     let at: DOMRect | null = null
     // The control went away or out of sight under a pointer that did not move (a reply ended, a list reloaded): so does its tooltip.
-    const sight = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => { if (entries.some(e => !e.isIntersecting)) drop() })
+    const sight = typeof host.IntersectionObserver === 'undefined' ? null : new host.IntersectionObserver(entries => { if (entries.some(e => !e.isIntersecting)) drop() })
 
     const show = (x: number) => {
       if (!held || !held.el.isConnected) return
@@ -71,7 +74,7 @@ export function Tooltips() {
       if (event.pointerType === 'touch') return
       keyboard = false
       last = { x: event.clientX, y: event.clientY }
-      if (!frame) frame = requestAnimationFrame(look)
+      if (!frame) frame = host.requestAnimationFrame(look)
     }
     // Pressing a control is acting on it, not reading about it.
     const press = () => { keyboard = false; quiet = held?.el ?? tipTarget(document.elementFromPoint(last.x, last.y))?.el ?? null; drop() }
@@ -91,34 +94,34 @@ export function Tooltips() {
     // Scrolling moves things under a pointer at rest (a reply being written scrolls all the time): only a control that moved loses its tooltip.
     const scrolled = () => { if (!held || !at) return; const now = held.el.getBoundingClientRect(); if (Math.abs(now.top - at.top) > 1 || Math.abs(now.left - at.left) > 1) drop() }
 
-    window.addEventListener('pointermove', move, { capture: true, passive: true })
-    window.addEventListener('pointerdown', press, true)
-    window.addEventListener('keydown', key, true)
-    window.addEventListener('focusin', focus, true)
-    window.addEventListener('focusout', drop, true)
-    window.addEventListener('pointerout', out, true)
-    window.addEventListener('scroll', scrolled, true)
-    window.addEventListener('blur', away)
+    host.addEventListener('pointermove', move, { capture: true, passive: true })
+    host.addEventListener('pointerdown', press, true)
+    host.addEventListener('keydown', key, true)
+    host.addEventListener('focusin', focus, true)
+    host.addEventListener('focusout', drop, true)
+    host.addEventListener('pointerout', out, true)
+    host.addEventListener('scroll', scrolled, true)
+    host.addEventListener('blur', away)
     return () => {
-      drop(); cancelAnimationFrame(frame); sight?.disconnect()
-      window.removeEventListener('pointermove', move, true)
-      window.removeEventListener('pointerdown', press, true)
-      window.removeEventListener('keydown', key, true)
-      window.removeEventListener('focusin', focus, true)
-      window.removeEventListener('focusout', drop, true)
-      window.removeEventListener('pointerout', out, true)
-      window.removeEventListener('scroll', scrolled, true)
-      window.removeEventListener('blur', away)
+      drop(); host.cancelAnimationFrame(frame); sight?.disconnect()
+      host.removeEventListener('pointermove', move, true)
+      host.removeEventListener('pointerdown', press, true)
+      host.removeEventListener('keydown', key, true)
+      host.removeEventListener('focusin', focus, true)
+      host.removeEventListener('focusout', drop, true)
+      host.removeEventListener('pointerout', out, true)
+      host.removeEventListener('scroll', scrolled, true)
+      host.removeEventListener('blur', away)
     }
-  }, [])
+  }, [host])
 
   // Measured once it is drawn, then placed: its size depends on its words.
   useLayoutEffect(() => {
     const box = pop.current
     if (!showing || !box) return
-    const at = placeTip(showing.anchor, { width: box.offsetWidth, height: box.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, showing.x)
+    const at = placeTip(showing.anchor, { width: box.offsetWidth, height: box.offsetHeight }, { width: host.innerWidth, height: host.innerHeight }, showing.x)
     setPlace({ left: at.left, top: at.top })
-  }, [showing])
+  }, [showing, host])
 
   if (!showing) return null
   const { lead, rest, keys } = parseTip(showing.text)
@@ -133,6 +136,6 @@ export function Tooltips() {
       ) : null}
       {rest ? <div className="tip-rest">{rest}</div> : null}
     </div>,
-    document.body
+    host.document.body
   )
 }

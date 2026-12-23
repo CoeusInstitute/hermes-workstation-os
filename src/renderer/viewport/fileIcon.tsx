@@ -4,7 +4,7 @@ import { isAudioExt, isVideoExt, viewerFor, type Viewer } from '../../shared/can
 export type FileTone = 'ac' | 'nu' | 'ps' | 'ng' | 'rk' | 'muted'
 
 const SHEET_EXT = new Set(['xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods'])
-const SLIDE_EXT = new Set(['ppt', 'pptx', 'key', 'odp'])
+const SLIDE_EXT = new Set(['ppt', 'pptx', 'ppsx', 'pps', 'pptm', 'key', 'odp'])
 const ARCHIVE_EXT = new Set(['zip', 'tar', 'gz', 'tgz', '7z', 'rar'])
 const JSON_EXT = new Set(['json', 'jsonl', 'yaml', 'yml', 'toml'])
 const DOC_EXT = new Set(['doc', 'docx', 'rtf', 'odt', 'md', 'markdown', 'mdx', 'txt', 'log'])

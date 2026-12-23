@@ -6,7 +6,7 @@
 
 **Widescreen Operating System for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) on Windows 11.**
 
-[![Version](https://img.shields.io/badge/version-1.1.5-3b82f6?style=for-the-badge)](package.json)
+[![Version](https://img.shields.io/badge/version-1.1.6-3b82f6?style=for-the-badge)](package.json)
 [![GitHub Stars](https://img.shields.io/github/stars/CoeusInstitute/hermes-workstation-os?style=for-the-badge&logo=github&color=c89b3c&label=Stars)](https://github.com/CoeusInstitute/hermes-workstation-os/stargazers)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0f172a?style=for-the-badge&logo=windows11&logoColor=white)](#requirements-and-caveats)
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-dc2626?style=for-the-badge)](LICENSE)
@@ -15,7 +15,7 @@
 <p>
   <a href="#easy-install">Easy Install</a> &bull;
   <a href="#walkthrough">Walkthrough</a> &bull;
-  <a href="#whats-new-in-v115">What's New (v1.1.5)</a> &bull;
+  <a href="#whats-new-in-v116">What's New (v1.1.6)</a> &bull;
   <a href="docs/FEATURES.md">Full Feature Catalog &amp; Desktop Comparison</a> &bull;
   <a href="CHANGELOG.md">Changelog</a> &bull;
   <a href="#visual-tour">Visual Tour</a> &bull;
@@ -27,7 +27,7 @@
 
 ---
 
-Hermes-Workstation replaces the narrow chat-first window of native `hermes-desktop` with a full 3-column desktop command center built for daily Windows 11 Hermes operators. Every part of your session stays visible and interactive in one frameless shell: sessions and navigation on the left, a multi-tab Chromium browser, 3D knowledge globe, Model Lab OpenRouter Arena, Obsidian vault explorer, native Office and media file viewers, and PowerShell terminals in the center, and live chat, Thinking Orbs, parallel subagents, 2x2 metrics, voice visualization, and floating session files on the right, anchored by a customizable bottom status bar.
+Hermes-Workstation is a widescreen alternative to the narrow chat-first window of native `hermes-desktop`, built as a full 3-column desktop command center built for daily Windows 11 Hermes operators. Every part of your session stays visible and interactive in one frameless shell: sessions and navigation on the left, a multi-tab Chromium browser, 3D knowledge globe, Model Lab OpenRouter Arena, Obsidian vault explorer, native Office and media file viewers, and PowerShell terminals in the center, and live chat, Thinking Orbs, parallel subagents, 2x2 metrics, voice visualization, and floating session files on the right, anchored by a customizable bottom status bar.
 
 ## Easy Install
 
@@ -47,23 +47,33 @@ Hermes-Workstation replaces the narrow chat-first window of native `hermes-deskt
 
 | Getting Started | Capabilities & Comparison | Ecosystem & Reference |
 |---|---|---|
-| [Easy Install](#easy-install) | [What's New in v1.1.5](#whats-new-in-v115) &amp; [Changelog](CHANGELOG.md) | [Skills and Plugins](#skills-and-plugins) |
+| [Easy Install](#easy-install) | [What's New in v1.1.6](#whats-new-in-v116) &amp; [Changelog](CHANGELOG.md) | [Skills and Plugins](#skills-and-plugins) |
 | [Requirements and Caveats](#requirements-and-caveats) | [Inside the 3-Column Command Center](#inside-the-3-column-command-center) | [Updating Hermes-Workstation](#updating-hermes-workstation) |
 | [Guided Agent Setup & Manual Install](#guided-agent-setup-and-manual-install) | [Master Feature Catalog &amp; Native Desktop Comparison](docs/FEATURES.md) | [Runtime Notes & Optional Backend Hooks](#runtime-notes-and-optional-backend-hooks) |
 | [What Hermes-Workstation Is Optimized For](#what-hermes-workstation-is-optimized-for) | [Visual Tour](#visual-tour) | [Documentation Index](#documentation-index) &amp; [License](#license) |
 
 ---
 
-<a id="whats-new-in-v115"></a>
+<a id="whats-new-in-v116"></a>
 
-## What's New in v1.1.5
+## What's New in v1.1.6
+
+- **Floating File Explorer & Workspaces (`Ctrl+Shift+E`):** Up to 6 floating explorer windows with folder tabs (including drag-over-tab switching), split panes, sidebar pins, drive cards, recursive search DSL (`*.pdf`, `type:image`, `size:>10mb`, `modified:7d`), named auto-updating Workspaces, inline editing, non-destructive image crop/resize/convert (`gifenc`), Recycle Bin undo, and human-approved `canvas explorer propose` agent proposals.
+- **Pop-Out Popups & Dialogs Across Monitors:** Rapid Response, File Explorer windows, the Sub-Agent inspector, Scheduled Jobs, Maintenance, Capabilities cards, and `Modal` dialogs can now drag or pop out onto any monitor while keeping typed drafts, scroll positions, and active state intact.
+- **Five-Column Kanban Workbench & `kanban` Skill:** Rebuilt multi-agent Kanban board (**Plan / Ready / In progress / Needs you / Done**) + list view with live WS auto-reconnect, one-click AI **Specify** & **Decompose**, dependency editor, Active Workers & Fleet Diagnostics, **Discuss with Hermes**, right-click menus, `canvas kanban` bridge commands, and the 5th bundled **`kanban`** agent skill.
+- **Model Lab 3-Zone Redesign & Persistent Standings:** Width-responsive `@container` layout with pixel-sized live charts, 7 `harness` prompt families, account-filtered `/api/v1/models/user` price map, blind JSON AI Judge with persisted thinking level, and auto-saved JSON / CSV / `SUMMARY.md` route standings.
+- **Ask in Chat Everywhere, Full Panel Voice, PDF Orb, `.ppsx` & Long-Job Fixes:** Right-click **Ask in chat** across files, folders, tabs, drives, pages, links, selections, sessions, bookmarks, Kanban, Model Lab, terminals, and status bar; Left Alt voice control across Explorer, Rapid Response, Kanban, and Model Lab; centred PDF loading orb with deferred `file:pdf-ready` zoom locking; `.ppsx` slides up to 300 MB; unframed 40 px orbital wave loaders & Rule 12 even-hairline selection marks; and `node:http` `longFetch` so `Run now` jobs over 5 minutes no longer report premature `fetch failed` timeouts.
+- **Full history:** See [`CHANGELOG.md`](CHANGELOG.md) for all releases (`v1.0.0` through `v1.1.6`, including `v1.1.5` highlights) and [`docs/FEATURES.md`](docs/FEATURES.md) for the complete version-tagged feature matrix.
+
+<details>
+<summary>Previous Release: What was added in v1.1.5</summary>
 
 - **Standalone Multi-Tab Rapid Response Window (`Ctrl+Shift+Q`):** Lightning button immediately right of Prompt Library opens a floating, resizable direct-OpenRouter side chat with its own saved multi-tab history, shared Model + Thinking selectors, Copy / To chat / Regenerate / Rename / Delete controls, a **Rapid Response** Settings card (`Settings -> Model -> Main`), and a new bundled **`rapid-response`** skill so Hermes agents can reference saved Q&As on demand — with zero impact on your main session cache or Sessions sidebar.
 - **Connected Hermes Instances Panel:** New **Instances** section directly above **Sessions** in the left sidebar discovering `This device`, **Nous Cloud** machines (on-demand WebSocket preserving scale-to-zero), and home-network LAN `bot_peers`, with 1-click session switching and inline **Quick Send**.
 - **Universal Elevated Solid Popup & Floating-Window Design Language:** Replaced translucent radial-gradient glass across all popups, menus, modals, tooltips, and floating windows with crisp, solid elevated surfaces (unified 6 px corners, real 1 px borders, thin accent border on Rapid Response), locked Model Picker price & policy-shield columns with recessed search, redesigned Hermes Status popover (Services grid + Disk bar + human-readable activity), and sharper Sub-Agent window hierarchy.
 - **Active Agent Robot Badge, Take Over Click-Blocker & Shadow DOM / Iframe Traversal:** Pulsing robot badge on agent-active tabs, click-blocking shield with **Take Over** handback whenever an agent drives a browser tab, and deep open Shadow DOM + same-origin iframe traversal across `canvas` piloting verbs.
 - **Starred OpenRouter & Nous Portal Providers, AI "Spell Check All", Deterministic `Ctrl+Z` & 10-Item Clipboard:** OpenRouter (#1) and Nous Portal (#2) pinned first on Providers with sign-up links and inline key editing; one-click **Spell check all** protecting code/URLs/paths/slash commands; reliable per-session `Ctrl+Z`/`Ctrl+Shift+Z`/`Ctrl+Y` undo/redo in the Composer; 10-item cycling right-aligned Clipboard History; Orbital Thinking Orb loaders; uncapped Model Lab runs + wide-table bars; Hermes 1.0.8 approval safety disclosures & inline Goal editing; hardened Hermes update handoff with auto Workstation Doctor; and a step-by-step guardrail-hardened **Update Hermes-Workstation** agent prompt.
-- **Full history:** See [`CHANGELOG.md`](CHANGELOG.md) for all releases (`v1.0.0` through `v1.1.5`) and [`docs/FEATURES.md`](docs/FEATURES.md) for the complete version-tagged feature matrix.
+</details>
 
 ---
 
@@ -97,18 +107,18 @@ Hermes-Workstation makes deliberate architectural tradeoffs instead of trying to
 
 ## Workstation vs. Native `hermes-desktop`
 
-Both apps connect to the exact same local Hermes backend and share your sessions, config, skills, and plugins. Native `hermes-desktop` excels as Nous Research's official cross-platform client (macOS, Windows, Linux, WebApp) with features like Quick Entry, Kanban boards, Starmap, Pet overlay, Radio, Messaging/Inbox, Routines, and Marketplace Themes. **Hermes-Workstation OS** is purpose-built for Windows 11 widescreen operators and leaves native `hermes-desktop` completely untouched alongside it as a fallback.
+Both apps connect to the exact same local Hermes backend and share your sessions, config, skills, and plugins. Native `hermes-desktop` excels as Nous Research's official cross-platform client (macOS, Windows, Linux, WebApp) with features like Quick Entry, Starmap, Pet overlay, Radio, Messaging/Inbox, Routines, and Marketplace Themes. **Hermes-Workstation OS** is purpose-built for Windows 11 widescreen operators and leaves native `hermes-desktop` completely untouched alongside it as a fallback.
 
-| Domain | Native `hermes-desktop` | Hermes-Workstation OS (`v1.1.5`) |
+| Domain | Native `hermes-desktop` | Hermes-Workstation OS (`v1.1.6`) |
 |---|---|---|
-| **Layout & Multi-Session** | Single-column chat focus + cross-platform support + Quick Entry / Kanban / Starmap / Pet / Radio / Inbox | 3-column widescreen command center, RAM-cached Session Tabs + Split Chat, up to 8 multi-monitor popouts + Tab Loadouts, **Connected Instances** panel (`v1.1.5`), and standalone **Rapid Response** window (`v1.1.5`) |
+| **Layout & Multi-Session** | Single-column chat focus + cross-platform support + Quick Entry / Starmap / Pet / Radio / Inbox | 3-column widescreen command center, RAM-cached Session Tabs + Split Chat, up to 8 multi-monitor popouts + Tab Loadouts, **Connected Instances** panel (`v1.1.5`), standalone **Rapid Response** window (`v1.1.5`), **Five-Column Kanban Workbench** (`v1.1.6`), and movable multi-monitor popups & dialogs (`v1.1.6`) |
 | **Embedded Browser & Agent Piloting** | Single-page preview pane & annotation | Multi-tab `Work`/`Personal` Chromium browser, DPAPI logins, Workbench Drawer, `canvas` CLI, Inspect & Annotate, Flow `/learn`, Notes-Vault clipping (`v1.1.4`), active agent badge + **Take Over** shield + Shadow DOM/iframe traversal (`v1.1.5`) |
-| **Office, Files & Terminals** | External apps / basic preview / terminal drawer | Native `.pptx`, editable `.xlsx`/`.csv`/`.docx`, CodeMirror 6, `.zip`, media players, Floating Session Files + Hover Preview, and embedded PowerShell 5.1 PTY tabs |
-| **Intelligence, Lab & Knowledge** | Inline progress, token/cost indicators, Markdown views | 3D Thinking Orbs & Orbital loaders (`v1.1.5`), Sub-Agent windows, 2x2 Metrics, **Model Lab Arena** (`v1.1.4`–`v1.1.5`), **3D Knowledge Globe 2.0** (`v1.1.4`), 10-item Clipboard History (`v1.1.5`), solid elevated popup design language (`v1.1.5`) |
+| **Office, Files & Terminals** | External apps / basic preview / terminal drawer | Native `.pptx`, editable `.xlsx`/`.csv`/`.docx`, CodeMirror 6, `.zip`, media players, Floating Session Files + Hover Preview, **Floating File Explorer & Workspaces** (`v1.1.6`), `.ppsx` + PDF loading orb (`v1.1.6`), and embedded PowerShell 5.1 PTY tabs |
+| **Intelligence, Lab & Knowledge** | Inline progress, token/cost indicators, Markdown views | 3D Thinking Orbs & Orbital loaders (`v1.1.5`), Sub-Agent windows, 2x2 Metrics, **Model Lab Arena** (`v1.1.4`–`v1.1.6`), **3D Knowledge Globe 2.0** (`v1.1.4`), 10-item Clipboard History (`v1.1.5`), solid elevated popup design language (`v1.1.5`) |
 | **Voice & Windows Control** | Standard voice dictation / TTS settings | Unified 4-stage pipeline, 5-lane `Left Alt` Fast Voice Control, Win32 (`koffi`) desktop app & monitor snapping, and 11.6k-point 3D Matrix Sphere visualizer |
-| **Settings, Skills & Updating** | Official Desktop settings & updater | 19-section Settings, starred OpenRouter & Nous providers (`v1.1.5`), 4 OKLCH themes, 4 bundled skills (including `rapid-response`), pinned 5-plugin pack, hardened Hermes update + auto Doctor (`v1.1.5`), and built-in Workstation UI updater |
+| **Settings, Skills & Updating** | Official Desktop settings & updater | 19-section Settings, starred OpenRouter & Nous providers (`v1.1.5`), 4 OKLCH themes, 5 bundled skills (including `rapid-response` and `kanban`), pinned 5-plugin pack, hardened Hermes update + auto Doctor (`v1.1.5`), and built-in Workstation UI updater |
 
-> **Full capability catalog & version log:** See the [**Master Feature, Component & Capability List (`docs/FEATURES.md`)**](docs/FEATURES.md) for the complete item-by-item comparison against native `hermes-desktop` with exact version-added tags (`v1.0.0`–`v1.1.5`), and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
+> **Full capability catalog & version log:** See the [**Master Feature, Component & Capability List (`docs/FEATURES.md`)**](docs/FEATURES.md) for the complete item-by-item comparison against native `hermes-desktop` with exact version-added tags (`v1.0.0`–`v1.1.6`), and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
 
 ---
 
@@ -190,6 +200,7 @@ Installed into `<HERMES_HOME>\skills\workstation\` by setup (never overwriting e
 | **`hermes-workstation-doctor`** | Automated triage, upstream gateway sync check, contract and `/api/*` route parity audit, plugin verification, and repair runbook |
 | **`hermes-workstation-shell`** | Full development and patching manual: architecture map, CDP probing guide, DOM/contrast/clip/tooltip audit scripts, plugin lifecycle contract, and topic-split lesson library |
 | **`rapid-response`** | Lets Hermes session agents read and reference saved standalone Rapid Response Q&A threads on demand (`v1.1.5`) |
+| **`kanban`** | Governs durable multi-step Kanban queues, safe `--initial-status blocked` staging, `hermes kanban` CLI usage, and live `canvas kanban` controls (`v1.1.6`) |
 
 ### Optional General Harness Skills (`harness-skills/`)
 
@@ -235,7 +246,7 @@ Clicking **Update Hermes-Workstation** expands the right conversation column if 
 
 ### Guided Agent Installation (Recommended)
 
-The fastest and safest setup path is to let **your own Hermes Agent** inspect your Windows 11 environment, install locked dependencies, install the 5 pinned plugins (disabled for you to enable), sync against your local Hermes gateway commit, run all 5 verification gates, and wire the `canvas` CLI and 4 bundled Workstation skills without touching your existing harness.
+The fastest and safest setup path is to let **your own Hermes Agent** inspect your Windows 11 environment, install locked dependencies, install the 5 pinned plugins (disabled for you to enable), sync against your local Hermes gateway commit, run all 5 verification gates, and wire the `canvas` CLI and 5 bundled Workstation skills without touching your existing harness.
 
 **1. Clone the repository** to a local non-OneDrive folder (for example `C:\Projects\hermes-workstation-os`):
 
@@ -261,7 +272,7 @@ Open a normal (non-admin) PowerShell window inside the cloned folder:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -All
 ```
 
-Use `-All` on a compatible fresh install after reviewing [the runbook](AGENT_INSTALL.md). It checks prerequisites and revision drift, installs locked dependencies, verifies, builds, wires the `canvas` CLI and four Workstation skills, creates the **Hermes Workstation OS** shortcut, and installs the pinned plugins disabled for you to enable. It never installs the optional harness skills or companion plugin, never hand-edits your Hermes config, and never overwrites an existing skill, launcher, or shortcut.
+Use `-All` on a compatible fresh install after reviewing [the runbook](AGENT_INSTALL.md). It checks prerequisites and revision drift, installs locked dependencies, verifies, builds, wires the `canvas` CLI and five Workstation skills, creates the **Hermes Workstation OS** shortcut, and installs the pinned plugins disabled for you to enable. It never installs the optional harness skills or companion plugin, never hand-edits your Hermes config, and never overwrites an existing skill, launcher, or shortcut.
 
 **Already installed?** Open the packaged app, run `node scripts/doctor.mjs --json`, then follow [the reconciliation and patch loop](AGENT_INSTALL.md#7-find-what-was-missed-then-patch-the-smallest-responsible-layer).
 
@@ -283,7 +294,7 @@ Optional Stream Deck hardware integration is off by default and activates only w
 |---|---|
 | [`AGENT_INSTALL.md`](AGENT_INSTALL.md) | Step-by-step installation, safe upgrading, personalization, plugin setup, sync, verification, and troubleshooting runbook |
 | [`docs/FEATURES.md`](docs/FEATURES.md) | Master feature, component, and capability catalog with version-added history and native `hermes-desktop` comparison |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release upgrade notes (`v1.0.0` through `v1.1.5`) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release upgrade notes (`v1.0.0` through `v1.1.6`) |
 | [`hermes-pack.yaml`](hermes-pack.yaml) | Five pinned Hermes integration plugins (optional; core shell runs without them) |
 | [`docs/PROMPTS.md`](docs/PROMPTS.md) | Copy-paste prompts for guided installation, quick install, customization, voice setup, and doctor runs |
 | [`docs/CHECKLIST.md`](docs/CHECKLIST.md) | Complete human and agent verification checklist |

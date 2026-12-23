@@ -22,6 +22,9 @@ describe('shapeModel', () => {
     expect(shapeModel({ id: 'a/b', supported_parameters: ['tools'], pricing: {} })?.efforts).toEqual([])
     expect(shapeModel({ id: 'a/c', supported_parameters: ['reasoning'], pricing: {} })?.efforts).toBeUndefined()
     expect(shapeModel({ name: 'no id' })).toBeNull()
+    // Published indexes: numbers only, and no field at all for a model without any.
+    expect(shapeModel({ id: 'a/d', benchmarks: { artificial_analysis: { intelligence_index: 59, legal_index: null, engineering_index: 0, coding_index: 12 } } })?.indexes).toEqual({ intelligence: 59, engineering: 0 })
+    expect(shapeModel({ id: 'a/e', benchmarks: { artificial_analysis: null } })).not.toHaveProperty('indexes')
   })
 })
 

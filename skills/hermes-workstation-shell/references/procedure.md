@@ -20,7 +20,7 @@ For missing components or mixed installations, use `AGENT_INSTALL.md` sections 6
 
 - Read-only page audits, run with the repo's `node scripts/cdp-run.mjs <file>`: `dom-audit.js` (defines `window.__audit(scope)`: contrast, font floor, hard clipping, unlabeled inputs, broken images, duplicate IDs, junk text), `dom-sweep.js` (click sweep over every canvas tab, Capabilities section and Settings subpage after loading `dom-audit.js`), `clip-check.js` (controls clipped by non-scrolling overflow ancestors; best at the minimum window size `1100 x 640`), `tooltip-audit.js` (icon-only controls, tooltip wording, keyboard shortcut hints).
 - Read-only Node probes: `idle-cost.mjs`, `leak-check.mjs`, `main-eval.mjs`, `hermes-http-probe.mjs` (GET unless a write is the test).
-- `fake-turn.mjs` plays synthetic gateway events from main without an agent turn.
+- `fake-turn.mjs` and `play-reply.mjs` plays synthetic gateway events from main without an agent turn.
 - `chat-probe.mjs`, `queue-probe.mjs`, `split-probe.mjs`, `gateway-events-probe.mjs` and `voice-probe.mjs` (with `probe-lib.mjs`) **send real turns** to the user's backend and create real conversations that a configured memory provider may capture. Run them only with the user's consent, then delete the sessions they print.
 
 Stop the development copy with repo `scripts/dev-restart.ps1 -Stop` and verify its `DEV STOPPED ... closed` output.

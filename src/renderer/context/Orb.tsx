@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import ThinkingOrbsPill from '../vendor/ThinkingOrbsPill'
 import { tokenHex, useAppearance } from '../ui/appearance'
+import { useHost } from '../ui/host'
 
 /** One thinking orb at an exact pixel size, drawn in the current appearance's ink. */
 export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { loop: string; size: number; speed?: number; opacity?: number; tone?: 'normal' | 'alert' | 'info' }) {
   const appearance = useAppearance()
+  const host = useHost()
   const [ink, setInk] = useState({ dot: '', accent: '' })
   // Rev 85: Canvas 2D orbs run at a steady 30 fps with cached layout bounds (~288 KB) while visible on screen.
   // Pause only when the window is hidden/minimized, off-screen, or reduced-motion.
@@ -34,11 +36,11 @@ export function Orb({ loop, size, speed = 1, opacity = 1, tone = 'normal' }: { l
   }, [])
   // A collapsed column, a clipped box or a hidden tab pane is not intersecting; the vendored loop would still draw frames there.
   useEffect(() => {
-    if (!box || typeof IntersectionObserver === 'undefined') return
-    const io = new IntersectionObserver(entries => setVisible(entries[entries.length - 1].intersectionRatio > 0), { threshold: [0, 0.01] })
+    if (!box || typeof host.IntersectionObserver === 'undefined') return
+    const io = new host.IntersectionObserver(entries => setVisible(entries[entries.length - 1].intersectionRatio > 0), { threshold: [0, 0.01] })
     io.observe(box)
     return () => io.disconnect()
-  }, [box])
+  }, [box, host])
   // When minimized/hidden, off-screen, reduced-motion, or Canvas 2D fails, render a resting disc with no rAF loop.
   if (!ink.dot || !pageVisible || !visible || reduced || failed) return <span ref={setBox} className="orb orb-still" aria-hidden="true" style={{ width: size, height: size, opacity, ['--orb-ink' as string]: tone === 'alert' ? 'var(--rk)' : tone === 'info' ? 'var(--g-new)' : 'var(--tx2)' }} />
   return (

@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react'
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useHost } from './host'
 import { menuKeys, panelPlace } from './Menu'
 
 export interface GlassSelectOption {
@@ -33,6 +34,7 @@ export function GlassSelect({
   placeholder?: string
   className?: string
 }) {
+  const host = useHost()
   const [place, setPlace] = useState<CSSProperties | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -40,7 +42,7 @@ export function GlassSelect({
   const open = place !== null
 
   const close = (returnFocus = false) => {
-    const inside = Boolean(panelRef.current?.contains(document.activeElement))
+    const inside = Boolean(panelRef.current?.contains(host.document.activeElement))
     setPlace(null)
     if (returnFocus || inside) triggerRef.current?.focus()
   }
@@ -48,7 +50,7 @@ export function GlassSelect({
     if (disabled) return
     if (open || !triggerRef.current) return close()
     const rect = triggerRef.current.getBoundingClientRect()
-    const view = { width: window.innerWidth, height: window.innerHeight }
+    const view = { width: host.innerWidth, height: host.innerHeight }
     const estHeight = Math.min(480, options.length * 36 + 72)
     const openUp = rect.bottom + estHeight > view.height && rect.top > view.height - rect.bottom
     setPlace(panelPlace(rect, view, Math.max(rect.width, 280), openUp, 'left'))
@@ -60,24 +62,24 @@ export function GlassSelect({
       ?? panelRef.current?.querySelector<HTMLElement>('[role=option]:not(:disabled)')
     if (byKey.current) target?.focus()
     byKey.current = false
-    requestAnimationFrame(() => target?.scrollIntoView?.({ block: 'nearest' }))
+    host.requestAnimationFrame(() => target?.scrollIntoView?.({ block: 'nearest' }))
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(true) } }
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node
       if (!triggerRef.current?.contains(t) && !panelRef.current?.contains(t)) close()
     }
     const onClose = () => close()
-    window.addEventListener('keydown', onKey, true)
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('resize', onClose)
-    window.addEventListener('blur', onClose)
+    host.addEventListener('keydown', onKey, true)
+    host.addEventListener('mousedown', onDown)
+    host.addEventListener('resize', onClose)
+    host.addEventListener('blur', onClose)
     return () => {
-      window.removeEventListener('keydown', onKey, true)
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('resize', onClose)
-      window.removeEventListener('blur', onClose)
+      host.removeEventListener('keydown', onKey, true)
+      host.removeEventListener('mousedown', onDown)
+      host.removeEventListener('resize', onClose)
+      host.removeEventListener('blur', onClose)
     }
-  }, [open])
+  }, [open, host])
 
   const selected = useMemo(() => options.find(o => o.value === value), [options, value])
 
@@ -156,7 +158,7 @@ export function GlassSelect({
             )
           })}
         </div>,
-        document.body
+        host.document.body
       ) : null}
     </>
   )

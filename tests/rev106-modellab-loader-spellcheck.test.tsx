@@ -5,8 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseOpenRouterSseLine } from '../src/main/modelLab'
 import { parseSpellcheckResponse, protectSpecialSpans, spellCheckAllText } from '../src/main/spellcheck'
-import { PostRunBenchmarkTable } from '../src/renderer/viewport/ModelLabCharts'
-import { computeArenaSummary, type ArenaMetricLane } from '../src/shared/modelLabUtils'
+import { Scorecard } from '../src/renderer/viewport/ModelLabCharts'
 import { findMisspelledRange, replaceHostTextRange, SpellMenu } from '../src/renderer/ui/SpellMenu'
 import { inferLoaderOrb, TerminalLoader, TerminalSpinner } from '../src/renderer/ui/TerminalLoader'
 
@@ -37,54 +36,29 @@ describe('rev 106: Model Lab uncapped tokens, table bars, Thinking Orb system lo
     expect(doneChunk).toMatchObject({ finishReason: 'stop', promptTokens: 10, completionTokens: 42 })
   })
 
-  it('2. renders equal-width model columns, column dividers, and inline proportional bars in PostRunBenchmarkTable', () => {
-    const lanes: ArenaMetricLane[] = [
-      {
-        laneId: 'lane-1',
-        model: 'google/gemini-4-neon',
-        status: 'done',
-        text: 'Answer 1',
-        ttftMs: 76_720,
-        elapsedMs: 76_720,
-        tokensPerSec: 106.8,
-        promptTokens: 87,
-        completionTokens: 8192,
-        reasoningTokens: 8192,
-        costUsd: 0.1231,
-        provider: 'Google'
-      },
-      {
-        laneId: 'lane-2',
-        model: 'google/gemini-helium',
-        status: 'done',
-        text: 'Answer 2',
-        ttftMs: 45_720,
-        elapsedMs: 45_720,
-        tokensPerSec: 179.2,
-        promptTokens: 87,
-        completionTokens: 8192,
-        reasoningTokens: 8192,
-        costUsd: 0.0616,
-        provider: 'Google'
-      }
-    ]
-    const summary = computeArenaSummary(lanes)
-    const { container } = render(
-      <PostRunBenchmarkTable
-        lanes={lanes}
-        summary={summary}
-        benchmarks={{
-          'google/gemini-4-neon': { model: 'google/gemini-4-neon', fetchedAt: Date.now(), intelligenceIndex: 62 },
-          'google/gemini-helium': { model: 'google/gemini-helium', fetchedAt: Date.now(), intelligenceIndex: 55 }
-        }}
-      />
-    )
-    const table = container.querySelector('table')
-    expect(table?.className).toContain('table-fixed')
-    expect(container.querySelectorAll('colgroup col')).toHaveLength(3)
-    // 7 numeric rows × 2 models = 14 inline comparison bar tracks (Served Provider has no bar).
-    expect(container.querySelectorAll('[data-table-bar]')).toHaveLength(14)
-    expect(container.querySelectorAll('[data-table-bar] svg rect').length).toBeGreaterThanOrEqual(14)
+  it('2. gives every model a row, marks the best of a column and says how far the others trail', () => {
+    const { container } = render(<Scorecard lanes={[
+      { key: 'a', name: 'Model A', color: 'var(--series-1)', totalMs: 10_000, costUsd: 0.00042, tokensPerSec: 50, provider: 'Google' },
+      { key: 'b', name: 'Model B', color: 'var(--series-2)', totalMs: 25_000, costUsd: 0.0084, tokensPerSec: 100 }
+    ]} />)
+    expect(readSrc('src/renderer/styles/base.css')).toMatch(/\.ml-board \{[^}]*table-layout: fixed/)
+    const heads = [...container.querySelectorAll('thead th')].map(h => h.textContent)
+    const rows = [...container.querySelectorAll('tbody tr')]
+    expect(rows.map(r => r.querySelector('th')?.textContent)).toEqual(['Model A', 'Model B'])
+    const cell = (row: number, head: string) => rows[row].children[heads.indexOf(head)]
+    expect(cell(0, 'Time').querySelector('.ml-best')?.textContent).toBe('10 s')
+    expect(cell(1, 'Time').textContent).toBe('2.5×25 s')
+    expect(cell(1, 'Tokens per second').querySelector('.ml-best')?.textContent).toBe('100')
+    // A small amount keeps its figures: never $0.00.
+    expect(cell(0, 'Cost').querySelector('.ml-best')?.textContent).toBe('$0.00042')
+    expect(cell(1, 'Cost').textContent).toContain('20×')
+    // Every measured figure has its bar, in proportion to the largest of the column.
+    expect(container.querySelectorAll('[data-table-bar]')).toHaveLength(6)
+    expect([0, 1].map(r => (cell(r, 'Time').querySelector('[data-table-bar] i') as HTMLElement).style.width)).toEqual(['40%', '100%'])
+    // Without scores there is no judge column; a missing figure is a dash and never the best.
+    expect(heads).not.toContain('Judge')
+    expect(cell(0, 'First word').textContent).toBe('—')
+    expect(cell(0, 'First word').querySelector('.ml-best')).toBeNull()
   })
 
   it('3. replaces legacy wave-bar and laser scan with Thinking Orb, rotating conic border, and harmonic constellation rail', () => {
@@ -102,7 +76,8 @@ describe('rev 106: Model Lab uncapped tokens, table bars, Thinking Orb system lo
 
     const { container } = render(
       <div>
-        <TerminalLoader label="Reasoning (691 chars)" detail="5.01s" />
+        <TerminalLoader label="Reasoning (691 chars)" metric="5.01s" />
+        <TerminalLoader label="Loading model telemetry" />
         <TerminalSpinner tone="info" />
       </div>
     )
@@ -110,7 +85,11 @@ describe('rev 106: Model Lab uncapped tokens, table bars, Thinking Orb system lo
     expect(loader).not.toBeNull()
     expect(loader?.querySelector('.orb')).not.toBeNull()
     expect(loader?.querySelector('.hw-loader-rail')).not.toBeNull()
-    expect(loader?.querySelectorAll('.hw-loader-nodes span')).toHaveLength(11)
+    expect(loader?.querySelector('.hw-loader-nodes')).toBeNull()
+    // One row, in order: orb, wave bar, pill. The pill holds the metric; with none it holds the label.
+    expect([...loader!.children].map(c => c.classList[0])).toEqual(['hw-loader-orb', 'hw-loader-rail', 'sr-only', 'hw-loader-pill'])
+    expect(loader?.querySelector('.hw-loader-pill')?.textContent).toBe('5.01s')
+    expect(container.querySelectorAll('.hw-loader-pill')[1]?.textContent).toBe('Loading model telemetry')
     expect(loader?.textContent).toContain('Reasoning (691 chars)')
     expect(loader?.textContent).toContain('5.01s')
     expect(container.querySelector('[data-term-spinner] .orb')).not.toBeNull()

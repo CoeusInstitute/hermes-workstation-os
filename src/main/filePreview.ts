@@ -20,17 +20,19 @@ export type { FilePreviewData, FilePreviewKind, FilePreviewMode }
 const MAX_TEXT_PREVIEW_BYTES = 32 * 1024
 const MAX_CSV_FULL_BYTES = 5 * 1024 * 1024
 const MAX_OFFICE_ZIP_BYTES = 35 * 1024 * 1024
+const MAX_SLIDES_ZIP_BYTES = 300 * 1024 * 1024 // a deck is large by its pictures, and those are read one at a time when shown
 const MAX_PREVIEW_ENTRY_BYTES = 2 * 1024 * 1024
 const MAX_FULL_ENTRY_BYTES = 12 * 1024 * 1024
 const MAX_PREVIEW_TOTAL_BYTES = 6 * 1024 * 1024
 const MAX_FULL_TOTAL_BYTES = 24 * 1024 * 1024
-const MAX_ARCHIVE_MEDIA_BYTES = 4 * 1024 * 1024
+const MAX_ARCHIVE_MEDIA_BYTES = 40 * 1024 * 1024
 const MAX_ZIP_CD_BYTES = 4 * 1024 * 1024
 const EMU_PER_PT = 12_700
 
 const MD_EXT = new Set(['md', 'mdx', 'markdown'])
 const CSV_EXT = new Set(['csv', 'tsv'])
-const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx'])
+const OFFICE_EXT = new Set(['docx', 'pptx', 'ppsx', 'xlsx'])
+const maxZip = (ext: string): number => (viewerFor(`x.${ext}`) === 'slides' ? MAX_SLIDES_ZIP_BYTES : MAX_OFFICE_ZIP_BYTES)
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 const openedOfficeFiles = new Set<string>()
@@ -107,6 +109,45 @@ function readZipEntries(buf: Buffer, match: (name: string) => boolean, maxEntryB
   const out = new Map<string, string>()
   for (const [k, v] of raw) out.set(k, v.toString('utf8'))
   return out
+}
+
+/** A deck without its pictures: the slide text through the file handle, packed as a small ZIP that lists every entry, so a deck of hundreds of MB is never read whole. */
+async function readDeck(real: string, size: number): Promise<Buffer> {
+  const none = Buffer.alloc(0)
+  if (size < 22) return none
+  const fh = await open(real, 'r')
+  try {
+    const tail = Buffer.alloc(Math.min(size, 65_557))
+    await fh.read(tail, 0, tail.length, size - tail.length)
+    const at = findEocd(tail)
+    if (at < 0) return none
+    const cdSize = tail.readUInt32LE(at + 12), cdOffset = tail.readUInt32LE(at + 16)
+    if (!cdSize || cdSize > MAX_ZIP_CD_BYTES || cdOffset + cdSize > size) return none
+    const cd = Buffer.alloc(cdSize), parts: Buffer[] = []
+    await fh.read(cd, 0, cdSize, cdOffset)
+    let length = 0
+    for (let pos = 0; pos + 46 <= cd.length && cd.readUInt32LE(pos) === 0x02014b50;) {
+      const comp = cd.readUInt32LE(pos + 20), nameLen = cd.readUInt16LE(pos + 28), local = cd.readUInt32LE(pos + 42), here = pos
+      const name = cd.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
+      pos += 46 + nameLen + cd.readUInt16LE(pos + 30) + cd.readUInt16LE(pos + 32)
+      cd.writeUInt32LE(0xffffffff, here + 42) // named only, unless it is packed below
+      if (!/^ppt\/(?:presentation\.xml|_rels\/|slides\/|notesSlides\/)/i.test(name) || comp > MAX_FULL_ENTRY_BYTES || length + comp > MAX_FULL_TOTAL_BYTES || local + 30 > size) continue
+      const head = Buffer.alloc(30)
+      await fh.read(head, 0, 30, local)
+      const from = local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28)
+      if (head.readUInt32LE(0) !== 0x04034b50 || from + comp > size) continue
+      const data = Buffer.alloc(comp)
+      if (comp) await fh.read(data, 0, comp, from)
+      head.writeUInt32LE(0, 26) // no name and no extra field in front of the data
+      cd.writeUInt32LE(length, here + 42)
+      parts.push(head, data)
+      length += 30 + comp
+    }
+    const end = Buffer.from(tail.subarray(at, at + 22))
+    end.writeUInt32LE(length, 16)
+    end.writeUInt16LE(0, 20)
+    return Buffer.concat([...parts, cd, end])
+  } finally { await fh.close() }
 }
 
 function listZipNames(buf: Buffer): string[] {
@@ -766,7 +807,7 @@ export async function readZipBinaryEntry(rawPath: unknown, entryName: string): P
   const ext = extension(real)
   if (!OFFICE_EXT.has(ext)) return null
   const info = await stat(real)
-  if (!info.isFile() || info.size < 22 || info.size > MAX_OFFICE_ZIP_BYTES) return null
+  if (!info.isFile() || info.size < 22 || info.size > maxZip(ext)) return null
   const fh = await open(real, 'r')
   try {
     const tailLen = Math.min(info.size, 65_557)
@@ -838,16 +879,16 @@ export async function readFilePreview(rawPath: unknown, mode: FilePreviewMode = 
   if (isVideoExt(ext)) return { ...base, kind: 'video' }
 
   if (OFFICE_EXT.has(ext)) {
-    if (info.size > MAX_OFFICE_ZIP_BYTES) {
-      throw new Error('This Office file is larger than 35 MB. Open it in its desktop app.')
+    if (info.size > maxZip(ext)) {
+      throw new Error(`This Office file is larger than ${maxZip(ext) / 1024 / 1024} MB. Open it in its desktop app.`)
     }
-    const buf = await readFile(real)
+    const buf = viewer === 'slides' ? await readDeck(real, info.size) : await readFile(real)
     if (ext === 'docx') {
       if (safeMode === 'full' && !hermesOwned) openedOfficeFiles.add(officeKey(real))
       const parsed = parseDocx(buf, safeMode)
       return { ...base, kind: 'docx', blocks: parsed.blocks, truncated: parsed.truncated }
     }
-    if (ext === 'pptx') {
+    if (viewer === 'slides') {
       const parsed = parsePptx(buf, safeMode)
       return {
         ...base,

@@ -250,10 +250,10 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
           {!selectedId ? (
             loading && graph.nodes.length === 0 ? (
               <div className="flex h-full items-center justify-center p-6">
-                <div className="w-[300px]"><TerminalLoader label="Mapping 3D vault graph" detail={vault || 'vault'} /></div>
+                <div className="w-[360px]"><TerminalLoader label="Mapping 3D vault graph" /></div>
               </div>
             ) : graphMounted ? (
-              <Suspense fallback={<div className="flex h-full items-center justify-center p-6"><div className="w-[300px]"><TerminalLoader label="Initializing 3D graph" detail={vault || 'vault'} /></div></div>}>
+              <Suspense fallback={<div className="flex h-full items-center justify-center p-6"><div className="w-[360px]"><TerminalLoader label="Initializing 3D graph" /></div></div>}>
                 <VaultGraph3D
                   key={vault}
                   vaultName={vault || 'Vault'}
@@ -266,7 +266,7 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
             ) : null
           ) : loadingNote ? (
             <div className="mx-auto max-w-[360px] py-10">
-              <TerminalLoader label="Reading note" detail={selectedId} />
+              <TerminalLoader label="Reading note" />
             </div>
           ) : detail ? (
             <article className="mx-auto max-w-[820px] space-y-4">

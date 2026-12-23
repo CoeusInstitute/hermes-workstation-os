@@ -1,7 +1,9 @@
 import { app, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { IPty } from 'node-pty'
 import { cleanEnv } from './attach'
+import { assertSafeLocalPath } from './files'
 
 /**
  * The shells behind the window's terminal tabs: one Windows PowerShell per tab, on a real console (ConPTY through node-pty),
@@ -33,6 +35,8 @@ export const clampSize = (value: unknown, fallback: number, max: number): number
 
 const MAX_TERMINALS = 8
 const live = new Map<string, IPty>()
+/** The folder a terminal was asked to start in, or the home folder when that is not one. */
+const startIn = (cwd: unknown): string => { try { const dir = assertSafeLocalPath(cwd); if (statSync(dir).isDirectory()) return dir } catch { /* none given, or gone since */ } return app.getPath('home') }
 
 const stop = (id: string) => {
   const pty = live.get(id)
@@ -52,14 +56,14 @@ export function registerTerminalIpc(ipcMain: IpcMain, getWindow: () => BrowserWi
     if (win && !win.isDestroyed()) win.webContents.send(channel, value)
   }
 
-  ipcMain.handle('term:start', (event, id: unknown, cols: unknown, rows: unknown) => {
+  ipcMain.handle('term:start', (event, id: unknown, cols: unknown, rows: unknown, cwd: unknown) => {
     if (!fromWindow(event) || typeof id !== 'string' || !id) throw new Error('a terminal is started by the workstation window only')
     stop(id) // a restart in the same tab replaces the shell that was there
     if (live.size >= MAX_TERMINALS) throw new Error(`At most ${MAX_TERMINALS} terminal tabs can run at once. Close an existing terminal first.`)
     // Loaded on first use: the native module costs nothing for someone who never opens a terminal.
     const { spawn } = require('node-pty') as typeof import('node-pty')
     const pty = spawn(powershellPath(process.env), ['-NoLogo'], {
-      name: 'xterm-256color', cols: clampSize(cols, 100, 500), rows: clampSize(rows, 30, 300), cwd: app.getPath('home'), env: terminalEnv(process.env)
+      name: 'xterm-256color', cols: clampSize(cols, 100, 500), rows: clampSize(rows, 30, 300), cwd: startIn(cwd), env: terminalEnv(process.env)
     })
     live.set(id, pty)
     // shortcut: every chunk is one IPC message with no flow control; batch per frame if a command printing megabytes makes the window stutter.

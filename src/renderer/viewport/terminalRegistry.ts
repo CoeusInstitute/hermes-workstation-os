@@ -9,6 +9,7 @@ export interface LiveTerminal {
   /** Types text exactly as given (no Enter is added), the way keys arrive from the keyboard. */
   type(text: string): { typed: number }
   hasSelection(): boolean
+  selection(): string
   copy(): void
   paste(): void
   selectAll(): void

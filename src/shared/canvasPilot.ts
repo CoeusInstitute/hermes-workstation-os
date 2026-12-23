@@ -34,7 +34,7 @@ export interface Caller { session: string | null; foreground: boolean }
 export const drivable = (kind: string): boolean => kind === 'web' || kind === 'mail' || kind === 'file' || kind === 'terminal'
 /** Tabs Hermes is told about in the prompt tag and `canvas tabs`. Settings is NEVER visible or reachable. */
 export const visibleInTag = (kind: string): boolean =>
-  kind === 'graph' || kind === 'artifacts' || kind === 'project' || kind === 'chat' || kind === 'capabilities' || kind === 'model-lab' || kind === 'plugin' || drivable(kind)
+  kind === 'graph' || kind === 'artifacts' || kind === 'project' || kind === 'chat' || kind === 'capabilities' || kind === 'model-lab' || kind === 'kanban' || kind === 'plugin' || drivable(kind)
 
 /** The name a session goes by in the lock table: a call that names no session is the open conversation. */
 export const callerKey = (caller: Caller): string => caller.session ?? 'open'
@@ -44,6 +44,14 @@ export function refusal(tab: Pick<PilotTab, 'kind' | 'owner'>, caller: Caller, p
   if (!drivable(tab.kind)) return `the ${tab.kind} tab is the window's own and cannot be driven`
   if (pilot && pilot.session !== callerKey(caller) && now - pilot.at < LOCK_MS) return 'another Hermes session is working in this tab right now; open a tab of your own (canvas open <address> --new) or try again in a minute'
   if (!caller.foreground && tab.kind !== 'mail' && tab.owner !== caller.session) return 'this tab belongs to the user or to another session; a session that is not the open conversation works in tabs it opened itself (canvas open <address>)'
+  return null
+}
+
+/** View-control permission check for `canvas kanban ...` on the Kanban canvas tab (board switch, task focus, filter, refresh). */
+export function kanbanRefusal(tab: Pick<PilotTab, 'kind' | 'owner'>, caller: Caller, pilot: { session: string; at: number } | undefined, now: number): string | null {
+  if (tab.kind !== 'kanban') return `tab is ${tab.kind}, not the Kanban tab; open it first with canvas open kanban`
+  if (pilot && pilot.session !== callerKey(caller) && now - pilot.at < LOCK_MS) return 'another Hermes session is using the Kanban tab right now; try again in a minute'
+  if (!caller.foreground && tab.owner !== caller.session) return 'only the open conversation (or the session that opened the Kanban tab) may change what the Kanban view shows'
   return null
 }
 
@@ -124,7 +132,7 @@ const MAX_SITES = 12
 
 /** Compact per-prompt router: identify Workstation, load task guidance on demand, and report bounded tab/site state.
  *  Keep the active named tab within the cap; Settings is never named. This snapshot does not grant foreground authority. */
-export function workstationTag(tabs: PilotTab[], sites: string[]): string {
+export function workstationTag(tabs: PilotTab[], sites: string[], explorer = ''): string {
   const named = tabs.filter(t => visibleInTag(t.kind))
   const active = tabs.find(t => t.active)
   const view = active && visibleInTag(active.kind) ? `tab ${active.n}` : 'a private tab'
@@ -133,6 +141,7 @@ export function workstationTag(tabs: PilotTab[], sites: string[]): string {
   if (active && visibleInTag(active.kind) && !included.includes(active)) included[included.length - 1] = active
   const lines = included.map(tabLine)
   if (named.length > MAX_TABS) lines.push(`and ${named.length - MAX_TABS} more (canvas tabs)`)
+  if (explorer) lines.push(`${explorer} (canvas explorer)`)
   const used = sites.slice(0, MAX_SITES).map(site => clean(site, 40))
   return `\n\n[workstation-ui: surface=hermes-workstation (NOT native Hermes Desktop). Visible or signed-in work: use \`canvas\`; load workstation-canvas for tab controls, comments and recordings. Not desktop_ui. Bulk research: web tools. In view: ${view}.\n${lines.join('\n')}${used.length ? `\nsites used in this browser: ${used.join(', ')}${sites.length > MAX_SITES ? ', more with canvas sites' : ''}` : ''}]`
 }

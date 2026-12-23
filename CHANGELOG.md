@@ -6,6 +6,206 @@ For a complete side-by-side capability comparison against native `hermes-desktop
 
 ---
 
+## v1.1.6 (2026-12-22)
+
+### Major Feature Additions
+- **Floating File Explorer & Workspaces (`Ctrl+Shift+E`, `src/main/explorer.ts`, `fxHelper.ts`, `fxOps.ts`, `src/renderer/explorer/*`):** Up to six independent floating explorer windows with folder tabs (including drag-over-tab switching), split panes, sidebar pins/saved searches/folders/drive health cards, three views (details, scaled thumbnails, columns), recursive search DSL (`*.pdf`, `type:image`, `size:>10mb`, `modified:7d`, `-word`), named auto-updating Workspaces, inline file editing with mtime conflict checks, non-destructive image crop/resize/rotate/flip/format conversion (PNG/JPEG/WebP/GIF/BMP/ICO via `gifenc`), safe temporary-file copying & Recycle Bin undo, and human-in-the-loop `canvas explorer propose` agent proposals (`docs/areas/explorer.md`).
+- **Move Popups & Dialogs Across Monitors (`src/main/floats.ts`, `src/renderer/ui/floatWindow.tsx`, `src/renderer/ui/host.ts`):** Drag or pop out Rapid Response, File Explorer windows, the Sub-Agent inspector, Scheduled Jobs, Maintenance, Capabilities cards, or any `Modal` dialog onto any display with preserved typed drafts, scroll positions, CodeEditor state, and clean dock-back (`docs/areas/popup-windows.md`).
+- **Five-Column Kanban Workbench & `kanban` Bundled Skill (`src/main/kanban.ts`, `src/renderer/kanban/*`, `skills/kanban/SKILL.md`):** Rebuilt multi-agent Kanban workbench (Plan / Ready / In progress / Needs you / Done) with live `/api/plugins/kanban/events` WS auto-reconnect, one-click AI **Specify** & **Decompose**, dependency linking, subtask progress rollups, Active Workers & Fleet Diagnostics, **Discuss with Hermes**, right-click menus, live `canvas kanban` bridge controls, and the 5th bundled **`kanban`** agent skill.
+- **Model Lab 3-Zone Redesign & Saved Route Standings (`src/renderer/viewport/ModelLab*.tsx`, `src/main/modelLabRuns.ts`):** Width-responsive `@container` layout with Models -> Judge -> Prompt setup rail, pixel-sized `ResizeObserver` charts, blind JSON AI Judge with persisted thinking effort, 7 `harness` prompt families mirroring Hermes background routes, account-filtered `/api/v1/models/user` price map, and persistent JSON / CSV / `SUMMARY.md` run standings.
+
+### Enhancements & Bug Fixes
+- **"Ask in chat" Everywhere & Full Panel Voice Control:** Added **Ask in chat** across files, folders, tabs, drives, pages, links, selections, sessions, bookmarks, Kanban, Model Lab, terminals, and the status bar, plus Left Alt voice routing for Explorer (`"Windows Explorer"` explicitly targets Windows), Rapid Response, Kanban, and Model Lab.
+- **Unframed 40 px Orbital Loader, Rule 12 Selection Marks & PDF Loading Orb:** Removed curved one-sided accent stripes in favor of soft tints and even hairlines (`design-system.md` rule 12), rebuilt `TerminalLoader` to a 40 px unframed two-strand wave, added a centred PDF Loading Orb with deferred `file:pdf-ready` zoom locking, added `.ppsx` slide viewing up to 300 MB, unified resize bars on `ui/DragBar.tsx`, and switched `longFetch` (>300 s `Run now` and plugin installs) to `node:http` to prevent premature `fetch failed` timeouts.
+- **Automatic Recovery for Waking Cloud Pages & Instances Polish:** Added bounded post-load DOM/asset inspection (`PAGE_LOAD_INSPECT_SCRIPT`) to recover scale-to-zero SPA shell `503` failures automatically, aligned `.inst-acts` metadata badges in the Instances panel, and added right-click wake/connect menus.
+
+---
+
+<details>
+<summary>Detailed Revision Log (Revisions 110–122)</summary>
+
+---
+
+## Revision 122 (2026-12-22): Run now no longer reports "fetch failed" on long jobs
+
+- A scheduled job started with Run now that took more than five minutes was reported as "<job>: fetch failed" while it was still running and went on to finish. Node's `fetch` stops waiting for an answer after 300 s, whatever time limit it is given. Calls allowed to wait longer now go over `node:http`, as native Desktop's do.
+- The same limit no longer cuts plugin installs and updates that are allowed more than five minutes.
+
+---
+
+## Revision 121 (2026-12-22): Ask in chat everywhere, and voice for every panel
+
+- Every right-click menu has "Ask in chat": files, folders, folder tabs, drives, canvas tabs, web pages, links, selected text, sessions, bookmarks, Kanban cards, lanes and boards, Model Lab answers, the terminal and the status bar. What was clicked goes into the message field, ready for a typed or spoken question. Nothing is sent by itself.
+- Slide shows (.ppsx) open and preview like .pptx, and decks up to 300 MB are shown instead of 35 MB. Pictures inside a deck may be up to 40 MB.
+- Files can be dropped on a folder tab. Held over it for a moment, the tab opens, to drop into a folder further in.
+- Folder tabs have a right-click menu: duplicate, new window, the other pane, reopen, paste, pin, copy path, terminal, close, close others.
+- Voice drives the Workstation's file explorer (open a folder, search, tabs, views, preview, panes), Rapid Response (open, ask, new chat), Kanban (a new card, search, refresh) and Model Lab (prompt, run, stop, results, usage). "Open downloads" now opens the Workstation's explorer; say "Windows Explorer" for the one of Windows.
+- A robot in the header of an explorer window shows that Hermes is driving it, for as long as its turn runs.
+- Popups in windows of their own show their border on all four sides. Windows drew its own line over the top one, and at 125 % and 150 % the right or lower one could fall outside.
+- In a narrow explorer window the sidebar makes room for the preview, so file names stay readable.
+
+## Revision 120 (2026-12-22): Popups on any monitor
+
+- Rapid Response, file explorer windows, the sub-agent window and dialogs can stand on any screen, as browser windows can. Drag one past the Workstation's edge and let go, or press the arrow button in its header. Another button brings it back.
+- Nothing in it is lost on the way: text being typed, unsaved edits, scroll position and running answers go along. Minimising the Workstation leaves these windows open.
+- Rapid Response, the sub-agent window and the explorer open again on the screen where they last stood. If that screen is gone, they open over the Workstation.
+- A dialog that waits for an answer still holds the Workstation, and a click there brings it forward. Scheduled jobs, Maintenance and other dialogs to read can stay open beside the work.
+- Ctrl+Shift+Q and Ctrl+Shift+E bring a window that is behind others forward instead of closing it or doing nothing, and work from these windows too.
+- A question the explorer asks (a name that is taken) appears in the explorer window it is about.
+- Copy buttons on Kanban cards and in Model Lab say so when the clipboard did not take the text; they said "Copied" either way.
+
+---
+
+## Revision 119 (2026-12-22): Loading orb for PDFs
+
+- A PDF that is loading, in the explorer's preview or in a canvas tab, shows the centred thinking orb of the browser tabs instead of the loader bar. It comes in after a quarter second, so small files do not flash it.
+
+---
+
+## Revision 118 (2026-12-22): File explorer, second pass review
+
+- **PDF zoom:** a zoom made while a PDF was still loading was undone when it finished, so large files seemed to ignore it. The page is now covered by "Loading PDF" until it can be zoomed. The second zoom bar, which said 100% over a page at 42%, is gone; the PDF's own shows the true value. It opens fitted to the width, without the page rail.
+- **Dividers:** the preview and the sidebar have the Workstation's drag bar with the grip. Double-click for the automatic width.
+- **Sidebar:** any shortcut can be unpinned (with Undo) and dragged to another place, Desktop and Downloads too. Saved searches can be dragged as well.
+- **Drives:** a right-click menu, and a card on hover with the type, model, format and space.
+- **Preview:** the mouse wheel zooms pictures, video and slides where the pointer is; drag to move, double-click for real size. Right-click copies the file or the picture. Transparent pictures show on a checkerboard.
+- **Crop:** drag the part and press Enter; saved beside the original as `<name>-cropped`.
+- **Selected text** in any open file, PDFs included, offers "Search the web" and "Add to Notes-Vault". The note names its file.
+- **Fixed:** a drag that crossed a PDF or web page stopped there; Ctrl+R, Ctrl+T and Ctrl+W pressed in the preview acted on the canvas tab behind it; a PDF without a thumbnail opened tiny.
+- Tests: `tests/explorer-panel.test.tsx`, `tests/explorer.test.ts`.
+
+---
+
+## Revision 117 (2026-12-22): File explorer
+
+- **Floating file explorer**, to replace the Windows File Explorer windows: from the canvas `+`, the message field's `+`, or Ctrl+Shift+E. Up to six windows, each with folder tabs, one or two panes, a sidebar (pins, saved searches, folders, drives with free space) and three views: details, thumbnails in any size, and columns.
+- **Workspaces** remember folders, tabs, panes and views under a name, keep themselves up to date and come back with one click.
+- **Preview** slides out sized to the file. Text, tables and Word files are edited in it. Pictures: resize, rotate, mirror, invert, greyscale, and save a copy as PNG, JPEG, WebP, GIF, BMP or icon. The original is never changed. A folder shows its size and what is inside.
+- **Search** narrows the folder as you type; Enter searches everything below. `*.pdf`, `type:image`, `size:>10mb`, `modified:7d`, `-word`. A search can be kept in the sidebar.
+- **Files:** copy, cut and paste with Windows' own clipboard, drag and drop, rename, new, Recycle Bin (second click or second Delete), undo. A taken name asks first. Right-click for everything, including terminal here, add to chat and pin.
+- **Hermes** knows the folder and the selection, and can open, search and select (`canvas explorer`). Changes to files it can only propose, line by line, for the user to apply.
+- **Fixed:** two editors on one file (a canvas tab and the new preview, or a tab and a browser window) each save against the version they loaded, so neither overwrites newer text unasked.
+- Terminals can start in a folder. The message field's `+` is now a menu (Attach files, File explorer).
+- New development dependency: `gifenc` 1.0.3 (MIT), for GIF. Rules and measurements: `docs/areas/explorer.md`. Tests: `tests/explorer.test.ts`.
+
+---
+
+## Revision 116 (2026-12-21): Model Lab, second pass review
+
+- **Setup:** models, then judge, then prompt; the prompt is a fixed, resizable box that scrolls inside; Run sits right under it, recent comparisons under that. The judge has a thinking level, saved with every comparison. The tab opens with three models.
+- **Adding a model:** a row under the models that opens the list at once, the same row in the models table, and a click on any other model in the price map. Right-click on a model or an answer for everything that can be done with it, including a second copy to compare thinking levels.
+- **Start page:** no more sparse 2 by 2 grid. A models table with one row per model, intelligence against price among all models the account may use, every field with the rest of the market behind it, and the Hermes jobs with the score of what is set now beside the best tested. Larger type, plotted fields, filled curves, guides to the axes.
+- **After a run:** the figures are a table with one row per model across the full width; the judge's scores by criterion are a chart of their own.
+- **One drag bar for the whole window** (`ui/DragBar.tsx`): columns, globe, setup, answers and analysis. Setup and analysis can be hidden by the grip.
+- **Repaired:** hidden side columns, setup and analysis were still reachable with the Tab key; names in charts could cover marks or run out of the plot; an answer OpenRouter refused because of the account's provider list counted as the model's failure; the divider of the old layout was remembered and hid the last row.
+- Tests: `tests/model-lab.test.tsx`, `tests/rev106-modellab-loader-spellcheck.test.tsx`, `tests/pass6.test.ts`.
+
+---
+
+## Revision 115 (2026-12-21): Model Lab redesigned, results kept for routing reviews
+
+- **Layout:** built for the width the tab really has. Setup rail (prompt, route, models, judge), answers side by side, one band of analysis under them; folds to two columns and to one as the tab narrows. The stacked prompt and model-comparison zones are gone; Compare, Results and Usage are the three views.
+- **Charts:** output over time (waiting, thinking, answer, live while models write), quality against cost with the best-value line, published indexes as dots on one scale, one scorecard with every exact figure, spend by day, and each job's spend split by model. A sentence above them says who won and what it cost. Four series colours that are neither accent nor status, checked for red-green colour blindness.
+- **Results save themselves** to `HERMES_WORKSTATION_MODEL_LAB_DIR` (default `OneDrive/Documents/Hermes-Workstation/Model-Lab` or `Documents/Hermes-Workstation/Model-Lab`): one JSON file per comparison, `results.csv` and `SUMMARY.md` rebuilt from them. Sorted by the Hermes route a test stands for, next to what is set now and what the route really ran on. Results view with standings, reopening a comparison and a button that asks Hermes to review the routes.
+- **Hermes jobs:** seven tests with Hermes's own instructions for titles, approval, memory lookup, goal check, task specifier, task splitting and compression; one click adds the model set now, thinking level included.
+- **Judge:** blind (letters in random order, no names, prices or times), scores four criteria in a fixed format, runs by itself after each comparison (can be turned off), and says when it judged its own answer.
+- **Repaired:** the judge's prompt was cut at 32,000 characters and system instructions at 8,000 without a word (too long is now refused); a stop pressed at once was lost and the model ran on; a ten-minute timeout was reported as a stop; costs under $0.00005 were shown as $0.0000; `canvas read` on this tab gave only a stub and now names the files.
+- Tests: `tests/model-lab.test.tsx` (new), `tests/platform-suite.test.ts`, `tests/rev106-modellab-loader-spellcheck.test.tsx`.
+
+---
+
+## Revision 114 (2026-12-21) — Kanban rebuilt for use
+
+- **Board:** eight narrow lanes became five columns that fill the canvas (Plan, Ready, In progress, Needs you, Done) with Hermes's lanes inside them. Each card says in one line what is happening to it, a blocked card shows the agent's whole question with an Answer button, and a ready card without an agent says that it will not start. A narrow canvas flows the columns into rows. The empty board explains the path of a card and offers two ways to start. The list view wraps instead of cutting titles.
+- **Card window:** state and question first, a note field that is always in view (Answer and continue, Send to the agent, Send back), the next step as the primary button, properties at the right, history in plain words without process noise. Unsent notes survive closing.
+- **Right-click** on cards (one or all picked), lanes, the list, boards and pinned boards; styled, kept inside the window, with keyboard support and two clicks to delete. New: hold a card until a time, stop and hold, restart, select a lane, archive all done.
+- **New card** asks how it starts (now, plan it first, hold it) instead of naming a lane; **Agents** replaces the Fleet strip with who is at work, what is wrong with buttons that fix it, and the automation settings.
+- **Repaired:** giving a card to another agent (403 every time); moving a card to Done (refused without a summary); archiving the board on screen (Windows file lock); attachment sizes (always 0 B) and titles of linked archived cards; notes sent with a requeue the backend ignored; the dispatch message, which read a list as a number; cards of the previous board staying up after a switch; an approval replacing the agent's result; live updates and notifications that stopped when the tab closed; menu rows without any style.
+- **Agents:** a session that opened the tab may now drive it (it was always refused); commands on boards, cards, agents or sorts that do not exist are errors, not successes; the prompt tag names the open card and board; `canvas read` adds the open card in full, the picked cards and the state of each card. The `kanban` skill told agents to stage work in lanes that start by themselves, and three of its commands were wrong; both corrected against the live CLI.
+- **Board switcher** reads the boards again when it opens, so one an agent made on the command line is there.
+- **After a gateway restart** the event stream is dialled again from the last event seen; it used to stay stopped.
+- Tests: `tests/kanban-bridge.test.ts` and `tests/kanban-main.test.ts` (new), `tests/kanban.test.ts`.
+
+---
+
+## Revision 113 (2026-12-21) — Open, taller loader wave
+
+- **Loader wave (`ui/TerminalLoader.tsx`):** no fill, outline or centre line behind it; 40 px tall (was 20) with larger crests; both ends fade to transparent.
+
+---
+
+## Revision 112 (2026-12-21) — One selection mark, one-row loader
+
+- **No more curved accent bars:** chosen menu, palette, folder and sub-agent rows, status cards, markdown callouts and pinned messages wear a soft tint with an even hairline; a changed setting shows a small accent square; Kanban cards lose the left stripe (the lane head carries status); drag insertion carets are square. Rule 12 of `docs/areas/design-system.md`.
+- **Loader (`ui/TerminalLoader.tsx`):** one row of larger Thinking Orb, taller wave bar in the accent (warm or cool) and the text colour (white in dark, ink in light), then a pill. The pulsing dots are gone. The pill holds the live metric (`metric`, Model Lab) or else the label.
+
+---
+
+## Revision 111 (2026-12-21) — First-Class Workstation Kanban Workbench & Live Canvas Bridge
+
+### Enhancements
+- **Workstation Kanban Workbench (`src/main/kanban.ts`, `src/shared/kanban.ts`, `src/renderer/kanban/*`, `src/main/hermesHttp.ts`):**
+  - Ported and substantially upgraded native Hermes Desktop's Kanban multi-agent task board into a Graphite + Brass first-class Canvas tab (`kind: 'kanban'`) added to the Canvas `+` menu, Left Sidebar main nav (with live running/blocked/ready counts), Command Palette (`Kanban` & `Kanban: New task` / `Ctrl+Alt+N`), Status Bar (`kanban` queue item, hidden when idle), Saved Loadouts, and Left Alt Voice Control (`"open kanban"`).
+  - Mediated every `/api/plugins/kanban/*` route and a live `/api/plugins/kanban/events` WebSocket stream strictly inside main process (`src/main/kanban.ts`, single-use `native-http` and `interactive` tickets never exposed to the renderer; native save/open dialogs for board `.tar.gz` export/import and attachment upload/save; completion/blocker/crash notifications via `hw:toast` with one-click card jump + OS notify when away).
+  - **Major improvements over native Desktop:**
+    - Full Elevated Solid Surface Language, zero colour literals, >=12 px typography floor, semantic left-edge stripes, rotating running/stale arc perimeters (auto-pausing unfocused & reduced-motion), and `.prose-hw` Markdown rendering.
+    - Exposes backend superpowers omitted in native Desktop: one-click AI **Specify** & **Decompose** on Triage cards, interactive **Dependency Link/Unlink** editor, **`child_results` Subtask Rollup** with progress bar, **Attachments Open in Canvas / Save / two-click Delete**, **Live Active Workers** (`psutil` CPU/RAM/threads Inspect + two-click Terminate), **Fleet Diagnostics** panel, **Kanban Chat Toolset 1-click readiness toggle**, **`auto_promote_children`**, **Home-Channel notification subscriptions**, inline **Title** & **Priority** editing, and **"Discuss with Hermes"** (staging full task context into the right-column Composer via `hw:compose`).
+    - Widescreen **Board + Compact Table/List** view modes, **Focus Active** quick filter (`Ready/Running/Blocked/Review`), **Card Density**, **Column Sort**, **Inline Quick-Add** directly on lanes, horizontal grab-to-pan, auto-collapsing empty rails with drag-drop onto collapsed rails, group-by-profile Running swimlanes, and universal `useTwoClick` / `<Modal tone="danger">` destructive guards.
+- **Live Agent Canvas Integration & Skills (`cli/canvas.mjs`, `src/main/tabBridge.ts`, `src/renderer/viewport/bridgeHost.ts`, `src/shared/canvasPilot.ts`):**
+  - Added `canvas open kanban[:board]`, structured `canvas read` snapshots for the Kanban tab, and `canvas kanban board|focus|filter|refresh|new` view controls governed by `kanbanRefusal` foreground/owner/claim rules (keeping task data mutations cleanly on `hermes kanban` CLI / `kanban_*` tools).
+  - Created consolidated `productivity/kanban` skill and updated `workstation-canvas` (`references/kanban.md`, `references/tabs.md`), `hermes-workstation-shell`, and `hermes-environment-ops` so session agents know when to use Kanban vs `todo_list`/`delegate_task`/`cronjob` and how to drive the live Canvas Kanban tab.
+
+---
+
+## Revision 110 (2026-12-21) — Automatic Canvas Recovery for Waking Cloud Apps & Instances Row Alignment / Connected Status Accent
+
+### Enhancements
+- **Instances panel alignment, accent-blue connected states, reliable LAN detection & right-click context menu (`instances.ts`, `Sidebar.tsx`, `useInstances.ts`, `base.css`):**
+  - Swapped per-row remote action buttons (`Quick Send`, `Open dashboard`) to `.inst-acts` (hidden at rest, revealed on hover/keyboard-focus/open Quick Send without changing row height), aligning every status badge (`Local`, `Awake`, `Offline`, `Online`) on one exact right edge, and styled connected states (`Local`, `Awake`, `Online`) in house accent blue (`var(--g-new)`).
+  - Raised the parallel LAN `/health` probe cap from `1.5 s` to `4.0 s` so cold Windows `.local` mDNS lookups no longer falsely report online peers as `Offline`, and propagated live liveness (`rec.reachable = true` / `rec.asleep = false` + `broadcast()`) immediately after successful `Quick Send`, `Wake`, or `Connect`.
+  - Added right-click / `Shift+F10` context menu (`InstanceMenu`) on every instance row with `Connect` / `Wake & connect` / `Disconnect (back to Local)`, `Wake up` (Nous Cloud, without switching away from Local) / `Check connection` (dedicated 6 s LAN probe), `Quick message (Bot Chat)`, `Open cloud dashboard`, and `Refresh all instances` backed by main-window-only `instances:wake` IPC.
+
+### Bug Fixes
+- **Automatic recovery for blank SPA shells & waking scale-to-zero pages (`src/renderer/viewport/pageLoad.ts`, `BrowserTab.tsx`):** Diagnosed why `scale-to-zero cloud instances` (and similar scale-to-zero cloud SPAs on Fly.io, Render, Railway, Cloud Run, and Nous Cloud) stranded tabs on a silent blank dark screen: `GET /` woke the container and returned HTTP `200` with `index.html`, then immediate parallel subresource fetches hit cold-wake HTTP `503` / transport `0` on the entry `<script type="module">` and stylesheets, leaving `<div id="root">` permanently unhydrated while `did-fail-load` never fired. Added a read-only DOM + `PerformanceResourceTiming` post-load inspector (`PAGE_LOAD_INSPECT_SCRIPT`, `decidePostLoadAction`) at `did-finish-load` plus one bounded 1.2 s recheck for late dynamic `import()` failures:
+  - Automatically retries transient blank-SPA critical asset failures (`502`/`503`/`504`/`429` or same-origin transport `0`) and transient non-scripted main-frame `502`/`503`/`504` wake errors with escalating backoff (`1.5 s`, `3 s`, `5 s`, cache-bypass on the final attempt), displaying the Thinking Orb with live attempt status, `Retry now` (preserving `#hash` SPA routes via `wv.reload()`), and `Stop`.
+  - Never touches Cloudflare `503` challenges (which include scripts and visible text), healthy rendered pages, or custom error pages; permanently failed assets (`404`/`500`) or exhausted retries surface the scrollable canvas failure card (`Page assets failed to load` / `Page returned HTTP 503`) with `Try again`, `Go back`, and `Open in browser`.
+
+---
+
+## Revision 109 (2026-12-21) — Universal Elevated Solid Popup & Floating-Window Design Language
+
+### Enhancements
+- **Universal Elevated Solid Surface Language (`shell-tokens.css`, `base.css`):** Replaced the legacy 50%-translucent dual-radial-gradient `.glass` fill and top-left glare `.glass-menu` / `.menu-panel` gradients with crisp, solid elevated surfaces (`--float-bg`, `--float-chrome`, `--float-card`, `--float-well`, `--float-border`, `--menu-bg`, `--float-shadow`, `--menu-shadow`) calibrated across Dark Warm, Dark Cool, Light Warm, and Light Cool appearances. Eliminated background text bleed-through and uneven glare across all popups, menus, tooltips, modals, and floating windows, and upgraded `.menu-item[aria-current='true']` with an accent-tinted fill and 2 px left accent bar.
+- **Rapid Response Window Polish (`RapidAskWindow.tsx`):** Fixed invalid `border-ln-soft/80` and `border-ln-soft/60` opacity-modifier fallbacks (which rendered stark pure-white borders), aligned user questions and assistant answers on a unified full-width left gutter with role headers and left accent bar, upgraded answers to Workstation's `.prose-hw` Markdown styling, widened tab pills when few tabs are open, replaced duplicate arrow icons with `MessageSquarePlus`, and tightened default height.
+- **Model Picker Alignment & Legibility (`ModelMenus.tsx`):** Placed search inside a real recessed `.input` well with focus ring, widened default width to 440 px, reserved fixed-width shield and checkmark columns on every row so selected rows never shift right-aligned prices, and raised price/heading/footer contrast.
+- **Hermes Status Popover Clarity (`Backend.tsx`):** Rebuilt around a clean status hero (`Connected` + `Idle`/`N working` pill), a structured 2-column Services card with a visual Disk usage progress bar, balanced Update controls, single-line human-readable Recent Activity summaries (`formatBackendLogLine`) with full raw hover text and clean bottom padding, singular/plural `1 hit` grammar fix on Ops Pulse, and pill badges on Maintenance.
+- **Sub-Agent Window Hierarchy (`SubAgentWindow.tsx`):** Adopted the solid elevated window chrome, structured `Asked to` and `Handed back` cards (accented with green/red outcome stripe), crisp `bg-bg` process log well with higher-contrast tool badges and left-accented thought cards, and a clean bottom metrics chrome strip.
+
+---
+
+## Revision 108 (2026-12-21) — Standalone Multi-Tab Rapid Response Chat Window & Settings
+
+### Enhancements
+- **Rapid Response button & floating multi-tab chat window:** Added a lightning-bolt **Rapid Response** button (`data-rapid-ask-btn`, also `Ctrl+Shift+Q`) immediately to the right of `PromptLibraryButton` in `Composer.tsx`, opening a draggable, resizable floating glass window (`RapidAskWindow.tsx`, `useRapidAsk.ts`, `src/main/rapidAsk.ts`). Streams directly from OpenRouter (`readOpenRouterKey`, `parseOpenRouterSseLine`, `policy.json` native-provider pinning, automatic `low` effort fallback for mandatory-reasoning endpoints) completely isolated from the main Hermes session cache, skills, tools, and left Sessions sidebar.
+- **Per-tab lightweight session cache, persistence & Hermes agent access:** Each Rapid Response tab maintains its own bounded multi-turn conversation history, auto-titles from its first question (with inline rename), persists atomically across close/reopen and app restarts at `%LOCALAPPDATA%\hermes\workstation\rapid-ask.json`, and offers per-message **Copy**, **To chat** (`hw:compose` handoff), **Regenerate**, header **Copy thread** / **Send thread to Hermes** / **Clear**, `+` New tab, two-click guarded Delete, and `Ctrl+Z`/`Ctrl+Y` input undo. Created skill `rapid-response` so real Hermes session agents can read and reference saved Rapid Response Q&As on demand.
+- **Shared Model & Thinking controls + Settings integration:** Exported reusable `ThinkingPicker` alongside `ModelPicker` in `ModelMenus.tsx` so Rapid Response uses the exact same searchable OpenRouter model picker and thinking-effort ladder found throughout Workstation, and added a dedicated **Rapid Response** card in `Settings -> Model -> Main` (`DesktopModelPages.tsx`) for default model, thinking level, OpenRouter routing policy toggle, and system prompt.
+
+---
+
+## Revision 107 (2026-12-21) — Starred OpenRouter & Nous Providers, Left-Sidebar Instances Panel, Reliable Composer Ctrl+Z & 10-Item Right-Aligned Clipboard
+
+### Enhancements
+- **Starred OpenRouter & Nous Portal on Settings -> Providers:** Added **OpenRouter** first and starred (`Primary`) and **Nous Portal** second and starred (`Featured`) on both `Settings -> Providers -> Accounts` and `API Keys` (`DesktopExtraPages.tsx`). Both rows include clickable account/sign-up links (`https://openrouter.ai/keys` and `https://portal.nousresearch.com`, opened in a Canvas browser tab) and OpenRouter includes an inline `Manage key` / `Set API key` editor (`OPENROUTER_API_KEY`) directly on the Accounts view while keeping `provider_primary` visible ahead of Advanced options on API Keys.
+- **Left-sidebar "Instances" section above Sessions (Nous Cloud + Home Network LAN):** Added `src/main/instances.ts`, `src/renderer/sessions/useInstances.ts`, and `InstancesSection` in `Sidebar.tsx` right above `Sessions` with live discovery of `This device` (`local`), Nous Cloud instances via local `/api/cloud/machines` (e.g., cloud agents, waking automatically on click via `/api/cloud/agents/{id}/token` + `/api/auth/ws-ticket` with cold-boot retry and disconnecting immediately when switching back to `This device` so scale-to-zero is preserved), and Home Network LAN peers from `config.yaml` `bot_peers` (probed via bounded 1.5 s `/health` checks and bridged over `api_server` `/api/sessions` + SSE `/chat/stream` with main-only `fetchPeerKeyForInstances`). Includes inline **Quick Send** to any remote instance's `Bot Chat`, 1-click Nous Cloud dashboard open, `Sessions · <Instance>` header with `Local` return button, per-instance open-tab snapshots, and strict local-only gating for `stats:*` and `workstationTag`.
+- **10-item cycling Clipboard history & flush-right row buttons:** Raised `MAX_CLIPBOARD_HISTORY` from `5` to `10` (`src/shared/types.ts`, `src/main/clipboardHistory.ts`, `StatusBar.tsx`) so the 11th copied item evicts the oldest entry cleanly (`10 / 10`), and aligned every clipboard row's remove (`X`) and `Copy` / `Paste` action controls strictly to the right edge regardless of snippet length (`0 px` delta across short and long entries).
+
+### Bug Fixes
+- **Deterministic Composer `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` Undo & Redo:** Added an in-memory per-draft undo/redo history stack in `src/renderer/chat/drafts.ts` (word-burst coalescing for typed edits, discrete checkpoints for programmatic edits like `Spell check all`, `Prompt Library`, `/slash`, `@mention`, dictation, `hw:compose`, and clipboard paste, full-clear rescue after `Ctrl+A` + `Backspace`, and warm-session graduation preservation) wired into `Composer.tsx`'s `onKey` handler so `Ctrl+Z` never fails or corrupts text after React-controlled value updates or session tab switches.
+
+</details>
+
+---
+
 ## v1.1.5 (2026-12-21)
 
 ### Major Feature Additions

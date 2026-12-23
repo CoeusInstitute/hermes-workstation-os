@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { raiseFloat } from '../ui/host'
 import type {
   RapidAskDeltaEvent, RapidAskSettings, RapidAskState, RapidAskTab
 } from '../../shared/types'
@@ -148,7 +149,7 @@ export const useRapidAsk = create<RapidAskStore>((set, get) => ({
   },
   closeWindow: () => set({ open: false }),
   toggleWindow: () => {
-    if (get().open) get().closeWindow()
+    if (get().open) { if (!raiseFloat('rapid')) get().closeWindow() } // behind something on another screen it comes up instead
     else get().openWindow()
   },
   load: async () => {

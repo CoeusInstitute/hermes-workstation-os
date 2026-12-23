@@ -133,8 +133,9 @@ export async function readForEdit(path: string): Promise<{ text: string; mtimeMs
   return { text: split.text, mtimeMs: info.mtimeMs, ...(readOnly || why ? { readOnly: true } : {}), ...(why && !readOnly ? { why } : {}) }
 }
 
-/** Writes only a file this window read (never under Hermes's home), with the line endings and byte order mark it had, checking disk mtime. */
-export async function writeEdited(path: string, text: string, force = false): Promise<{ mtimeMs: number }> {
+/** Writes only a file this window read (never under Hermes's home), with the line endings and byte order mark it had, checking disk mtime.
+ *  `base` is the mtime the calling editor itself loaded: the last read of the file may have been another viewer's, of a newer version. */
+export async function writeEdited(path: string, text: string, force = false, base?: number): Promise<{ mtimeMs: number }> {
   const full = assertSafeLocalPath(path)
   if (isInsideHermesHome(full)) throw new Error('Hermes-managed files are read-only in this editor. Change them through Settings or Hermes itself.')
   const key = keyFor(full)
@@ -151,7 +152,7 @@ export async function writeEdited(path: string, text: string, force = false): Pr
     },
     (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e }
   )
-  if (!force && current !== known.mtimeMs) throw Object.assign(new Error('The file changed on disk'), { code: 'CHANGED_ON_DISK' })
+  if (!force && current !== (base ?? known.mtimeMs)) throw Object.assign(new Error('The file changed on disk'), { code: 'CHANGED_ON_DISK' })
   const body = joinEol(text, known.eol)
   const temp = join(dirname(dest), `.${randomUUID()}.tmp`)
   try {

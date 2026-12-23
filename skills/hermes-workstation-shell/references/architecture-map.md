@@ -5,7 +5,11 @@ Check current repo contracts and source before changing a module. Repo paths bel
 - **Main process (`src/main/`):**
   - `attach.ts`: `defaultHermesHome()` (`HERMES_HOME`, else `%LOCALAPPDATA%\hermes`), `hermesHome()` (the home the gateway reports, so profile switches propagate), `cleanEnv()` for the gateway it may start, and the `hermes gateway attach --json` ticket bootstrap with its loopback-only origin check.
   - `gateway.ts`: WebSocket client, `USED_METHODS` allowlist enforcement, reconnect loop, events forwarded to the window on `gw:event`, and server-to-client human prompt routing (`openRequests`).
-  - `hermesHttp.ts`: loopback `native-http` ticket client (`hermes gateway tickets --serve --json`) with single-flight 401 refresh.
+  - `hermesHttp.ts`: loopback `native-http` ticket client (`hermes gateway tickets --serve --json`) with single-flight 401 refresh, binary upload/download, `longFetch` (`node:http` for >300 s calls), and Kanban WS dial.
+  - `kanban.ts`: typed zero-trust IPC + live `/api/plugins/kanban/events` WebSocket stream for the Kanban workbench.
+  - `explorer.ts`, `fxHelper.ts` (utilityProcess), `fxOps.ts`: floating file explorer IPCs, thumbnail server (`hw-file://thumb/`), search/listing helpers, and guarded file operations/undo.
+  - `floats.ts`: standalone popup `BrowserWindow` lifecycle, placement, and `hw-float:*` bounds.
+  - `modelLabRuns.ts`: persistent Model Lab run JSON, `results.csv`, and `SUMMARY.md` standings.
   - `hermesApi.ts`: allowlisted HTTP handlers for Artifacts, Skills/Plugins/MCP, Updates, Gateway, Analytics, Profiles, Checkpoints, OAuth, and Plugin REST (`ALLOWED_PLUGINS`, `PLUGIN_ROUTES`, `plugins:status`; `memory-wiki`, `hermes-memory-ui`, `hermes-security`, `obsidian-memory`).
   - `settings.ts`: config, `.env` presence/set/delete, model catalog, MoA, delegation, curator, and voice engine IPCs.
   - `voice.ts`: speech and transcription IPCs (`voice:speak` unary clips, `voice:stream-*` PCM streaming, `voice:listen-*`, `voice:transcribe`).
@@ -26,16 +30,18 @@ Check current repo contracts and source before changing a module. Repo paths bel
   - `src/preload/index.ts`: sandboxed `contextBridge` API for Workstation windows (`window.gw`, `window.graph`, `window.files`, `window.voice`, `window.ops`, ...).
   - `src/preload/guest.ts`: zero-global sandboxed preload for browser guest tabs (password-form/submit observation, WebAuthn conditional-mediation suppression via `webFrame.executeJavaScript`, `Alt + Scroll` zoom forwarding).
   - `src/shared/used-contract.ts`: OpenRPC method and event allowlist verified by `tests/contract.test.ts`.
-  - `src/shared/types.ts`; `settings.ts` (`EXTRA_FIELDS`, field parsing); `canvasPilot.ts` (surface prompt tag and tab permissions); `canvasFiles.ts` (`mediaUrl`, viewers); `artifacts.ts`; `workflowRecord.ts` (version 1 recording model, two-layer secret masking, recorder script); `favicon.ts` (allowlisted favicon URL validator and picker); `loginFill.ts` (HTTPS/localhost host matching, `disableConditionalPasskeyScript`); `loginCsv.ts` (RFC-4180 multi-browser CSV import parser); `pluginOutcome.ts` (the wording of every plugin notice); `browserProfiles.ts`, `sessionFiles.ts`, `annotate.ts`, `popout.ts`, `pageMenu.ts`.
+  - `src/shared/types.ts`; `settings.ts` (`EXTRA_FIELDS`, field parsing); `canvasPilot.ts` (surface prompt tag and tab permissions); `canvasFiles.ts` (`mediaUrl`, viewers); `artifacts.ts`; `workflowRecord.ts` (version 1 recording model, two-layer secret masking, recorder script); `favicon.ts` (allowlisted favicon URL validator and picker); `loginFill.ts` (HTTPS/localhost host matching, `disableConditionalPasskeyScript`); `loginCsv.ts` (RFC-4180 multi-browser CSV import parser); `pluginOutcome.ts` (the wording of every plugin notice); `browserProfiles.ts`, `sessionFiles.ts`, `annotate.ts`, `popout.ts`, `pageMenu.ts`, `explorer.ts`, `float.ts`, `kanban.ts`, `askText.ts`, `modelLabRecord.ts`.
 - **Renderer (`src/renderer/`):**
-  - `viewport/`: `Viewport.tsx`, `useTabs.ts`, `loadouts.ts`, `tabCompact.ts`, `mail.ts`, `bridgeHost.ts`, `pageMarks.ts`, `useWorkflowRecord.ts`, `browserHistory.ts`, `logins.ts`, `BrowserTab.tsx`, `BookmarksBar.tsx`, `BrowserDock.tsx`, `FileTab.tsx`, `TerminalTab.tsx`, `ArtifactsTab.tsx`, `ProjectTab.tsx`, `AnnotateUI.tsx`.
+  - `explorer/`: `useExplorer.ts`, `Explorer.tsx`, `Places.tsx`, `ExplorerPane.tsx`, `ExplorerPreview.tsx`, `CropBox.tsx`, `imageTools.ts`, `explorerBridge.ts`.
+  - `kanban/`: `useKanbanStore.ts`, `actions.ts`, `KanbanTab.tsx`, `KanbanMenus.tsx`, `TaskModal.tsx`, `KanbanDialogs.tsx`, `AgentsModal.tsx`.
+  - `viewport/`: `Viewport.tsx`, `useTabs.ts`, `loadouts.ts`, `tabCompact.ts`, `mail.ts`, `bridgeHost.ts`, `pageMarks.ts`, `useWorkflowRecord.ts`, `browserHistory.ts`, `logins.ts`, `BrowserTab.tsx`, `BookmarksBar.tsx`, `BrowserDock.tsx`, `FileTab.tsx`, `TerminalTab.tsx`, `ArtifactsTab.tsx`, `ProjectTab.tsx`, `AnnotateUI.tsx`, `ModelLabTab.tsx`, `ModelLabSetup.tsx`, `ModelLabModels.tsx`, `ModelLabViews.tsx`, `ModelLabCharts.tsx`, `useModelLab.ts`.
   - `graph/`: `GraphTab.tsx`, `Globe.tsx`, `GlobeOverlay.tsx` (the Labels toggle), `KnowledgePanel.tsx` (the Sources pane), `colours.ts`, `view.ts`, `layout.ts`, `activity.ts`, `touches.ts`.
   - `plugins/`: `registry.ts`, `CapabilitiesTab.tsx`, `CapCards.tsx` (its cards, shelves, slider and detail modal), `PluginGate.tsx`, `MemoryTab.tsx`, `MemoryWikiTab.tsx`, `SecurityTab.tsx`, `ObsidianTab.tsx`, `VaultGraph3D.tsx`.
   - `settings/`: `SettingsTab.tsx`, `VoiceSettings.tsx`, `DesktopModelPages.tsx`, `DesktopExtraPages.tsx`, `SettingRow.tsx`.
   - `chat/`: `useChat.ts`, `reduceTurn.ts`, `Transcript.tsx` (with the strip that says what Hermes does now), `nowLine.ts` (that strip's line), `Composer.tsx` (message field, queue strip, Listening menu), `ChatPane.tsx` (a conversation beside the right column), `queue.ts`, `busySend.ts`, `speech.ts`, `useVoice.ts`, `voiceLoop.ts`, `voicePrefs.ts`, `SessionFilesPanel.tsx`, `StandingWork.tsx`.
   - `context/`: `ContextBreakdown.tsx`, `Orb.tsx`, `matrixSphere.ts`, `VoiceVisualizer.tsx`.
   - `sessions/`: `Sidebar.tsx`, `SessionTabs.tsx`, `RowMenu.tsx`, `groupSessions.ts`.
-  - `ui/`: `Menu.tsx`, `Modal.tsx`, `PageMenu.tsx`, `twoClick.ts`.
+  - `ui/`: `Menu.tsx`, `Modal.tsx`, `PageMenu.tsx`, `ContextMenu.tsx`, `DragBar.tsx`, `Stage.tsx`, `askInChat.ts`, `floatWindow.tsx`, `host.ts`, `twoClick.ts`.
   - `backend/` (`ops.ts`, `Backend.tsx`, `Maintenance.tsx`) and `cron/CronPanel.tsx`.
   - `PopoutApp.tsx`: the renderer's browser-only mode for a browser window of its own (`Viewport` with `popout`).
   - `styles/`: `tokens.css` (OKLCH graphite + brass and cool slate tokens), `shell-tokens.css` (graph and surface tuning), `base.css`.

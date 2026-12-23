@@ -78,7 +78,7 @@ describe('audit 33, lane C: canvas', () => {
       expect((await run({ HERMES_WORKSTATION_DATA_DIR: join(roaming, 'hermes-workstation-os'), CANVAS_PROFILE: 'dev' })).out).toMatch(/LIVE-TAB/)
       expect((await run({ HERMES_WORKSTATION_DATA_DIR: 'relative-folder' })).code).toBe(3)
       expect((await run({ HERMES_WORKSTATION_DATA_DIR: join(roaming, 'other') })).code).toBe(3)
-      put('hermes-workstation-dev', (live.address() as { port: number }).port, 'live-token', '2026-11-27T11:00:00Z')
+      put('hermes-workstation-' + 'dev', (live.address() as { port: number }).port, 'live-token', '2026-11-27T11:00:00Z')
       expect((await run({})).out).toMatch(/LIVE-TAB/)
       expect((await run({ CANVAS_PROFILE: 'dev' })).code).toBe(3) // only the closed one to try: exit code 3 stays
     } finally {
@@ -88,7 +88,7 @@ describe('audit 33, lane C: canvas', () => {
   }, 20_000)
 
   it('C4, C18, C14: the address field leaves a typing field alone; a tab\'s own buttons do not activate it; a dead shell is not typed into', () => {
-    expect(read('src/renderer/viewport/BrowserTab.tsx')).toMatch(/const typing = at instanceof HTMLElement && at !== input\.current[\s\S]{0,200}!typing\) input\.current\?\.focus\(\)/)
+    expect(read('src/renderer/viewport/BrowserTab.tsx')).toMatch(/const typing = at && at !== input\.current[\s\S]{0,200}!typing\) input\.current\?\.focus\(\)/)
     expect(read('src/renderer/viewport/Viewport.tsx')).toMatch(/onKeyDown=\{e => \{ if \(e\.target === e\.currentTarget && /)
     const terminals = read('src/renderer/viewport/terminals.ts')
     expect(terminals).toMatch(/type\(text\) \{[^}]*if \(dead && !text\.includes\('\\r'\)\) throw new Error/)

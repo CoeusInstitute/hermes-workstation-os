@@ -81,7 +81,7 @@ export function bridgeArgs(action: string, sent: Record<string, unknown>): Recor
   return { ...rest, items: readBookmarksFile(path).items }
 }
 
-const shotsDir = () => join(app.getPath('temp'), app.isPackaged ? 'hermes-workstation-shots' : 'hermes-workstation-dev-shots')
+const shotsDir = () => join(app.getPath('temp'), app.isPackaged ? 'hermes-workstation-os-shots' : 'hermes-workstation-os-dev-shots')
 
 /** What only main can add to an answer: a picture is written to a file (Hermes gets a path, never megabytes of text), and
  *  each site is marked with whether the canvas's browser holds cookies for it, the nearest thing to "signed in" that can
@@ -160,8 +160,8 @@ export function startTabBridge(getWindow: () => BrowserWindow | null): void {
     const session = named === undefined ? {} : { session: String(named) }
     if (req.method === 'GET' && url.pathname === '/state') return json(res, 200, await run(getWindow, 'state', session))
     const action = url.pathname.replace(/^\/+/, '')
-    if (req.method !== 'POST' || !['state', 'open', 'close', 'activate', 'read', 'act', 'batch', 'sites', 'logins', 'loginFill', 'bookmarks', 'files'].includes(action)) {
-      return json(res, 404, { ok: false, error: 'unknown endpoint; use GET /state or POST /open, /close, /activate, /read, /act, /batch, /sites, /bookmarks, /files' })
+    if (req.method !== 'POST' || !['state', 'open', 'close', 'activate', 'read', 'act', 'batch', 'sites', 'logins', 'loginFill', 'bookmarks', 'files', 'kanban', 'explorer'].includes(action)) {
+      return json(res, 404, { ok: false, error: 'unknown endpoint; use GET /state or POST /open, /close, /activate, /read, /act, /batch, /sites, /bookmarks, /files, /kanban, /explorer' })
     }
     try {
       json(res, 200, await finish(action, await run(getWindow, action, { ...bridgeArgs(action, await body(req)), ...session })))

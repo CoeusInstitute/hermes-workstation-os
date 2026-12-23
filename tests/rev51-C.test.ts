@@ -224,7 +224,9 @@ describe('revision 51: which channels a browser window reaches (source)', () => 
     // Annotate works in a browser window since revision 52, on a page that window holds itself: never on another window's.
     expect(main).toContain('capturePreviewContents(guestPage(id, event.sender)')
     expect(main).toContain('probeAnnotateFrame(guestPage(id, event.sender)')
-    expect(main).toContain("!host || page.hostWebContents !== host) throw new Error('that page is not open')")
+    // The Workstation also reaches the pages in its own popup windows (revision 120); nobody else does.
+    expect(main).toContain('(page.hostWebContents === host || (host === win?.webContents && floats.nameOf(page.hostWebContents)))')
+    expect(main).toContain("!host || !own) throw new Error('that page is not open')")
   })
   it('everything else stays with the Workstation window', () => {
     for (const channel of ['app:open-native', 'attach:pick', 'attach:paths', 'popout:ask', 'popout:tabs-all']) {

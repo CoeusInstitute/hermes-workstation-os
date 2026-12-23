@@ -13,7 +13,7 @@ const KINDS: Record<Exclude<Viewer, 'text'>, readonly string[]> = {
   pdf: ['pdf'],
   page: ['html', 'htm', 'xhtml'],
   media: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS],
-  slides: ['pptx'],
+  slides: ['pptx', 'ppsx'], // a .ppsx is the same file, saved to open as a slide show
   sheet: ['xlsx', 'csv', 'tsv'],
   docx: ['docx'],
   archive: ['zip'],
@@ -66,7 +66,7 @@ export function decodeMediaUrl(rawUrl: string): string | null {
   } catch { return null }
 }
 
-/** Strict allowlist for image assets served out of an Office Open XML archive (.pptx/.docx/.xlsx). */
+/** Strict allowlist for image assets served out of an Office Open XML archive (.pptx/.ppsx/.docx/.xlsx). */
 export const ARCHIVE_MEDIA_ENTRY_RE = /^(?:(?:ppt|word|xl)\/media\/[^/\\?%*:|"<>^\x00-\x1f]+\.(?:png|jpe?g|gif|webp|bmp|svg|avif)|docProps\/thumbnail\.(?:jpe?g|png))$/i
 
 /** URL for an embedded image inside a local Office ZIP (.pptx/.docx/.xlsx), served on demand by main without base64 bloat. */

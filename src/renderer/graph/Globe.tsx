@@ -15,6 +15,7 @@ import { type Bridge, GlobeOverlay, nodeHasAuditIssue } from './GlobeOverlay'
 import { dot, layoutGlobe, norm, type Vec3 } from './layout'
 import { birth, exit, flare, grow, lit, MAX_SEGMENTS, reveal, ring, SETTLE, T, tracePaths, wave, type Trace, type TraceEntry, type TracePath } from './trace'
 import { isPrivateSource, isShown, redrawOnRestore, sourceKey, spins, useGraphView } from './view'
+import { dialogOpen } from '../ui/host'
 
 const DAY = 24 * 3600 * 1000
 const MAX_RINGS = 64
@@ -549,7 +550,7 @@ export default function Globe({ data, health, onOpenNote }: { data: GraphData; h
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
-      if (document.querySelector('[aria-modal="true"], [data-sub-window], [data-menu]')) return
+      if (dialogOpen('[aria-modal="true"], [data-sub-window], [data-menu]')) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable)

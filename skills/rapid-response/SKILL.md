@@ -48,3 +48,4 @@ Then read only the matching tab's `messages` (or read `rapid-ask.json` directly 
 - **Read-only by default:** Never modify or delete `rapid-ask.json` unless the user explicitly asks you to clear, prune, or export threads; Workstation owns writes to this file.
 - **Unverified model answers:** Rapid Response calls OpenRouter directly without Hermes tools, files, or web search. Treat assistant answers stored there as unverified model drafts until verified against primary sources or local files when accuracy matters.
 - **Scope discipline:** Only pull Rapid Response content into a main Hermes session when the user asks or when it directly resolves the active task.
+- **Send a Rapid Response question only on an explicit ask.** Why: each send is a paid model call, and a plain statement of intent is not a request to send. Fix: confirm the ask is explicit, then send; otherwise just read.

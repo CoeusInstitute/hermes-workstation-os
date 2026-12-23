@@ -755,7 +755,7 @@ const ReplyRow = memo(function ReplyRow({ row, index }: { row: Row; index: numbe
     task().catch(e => setError(String((e as Error)?.message ?? e))).finally(() => setWorking(false))
   }
   return (
-    <div data-pin-key={pinKey || undefined} className={`group/msg space-y-1 ${row.text ? '' : 'proc'} ${isPinned ? 'pl-2.5 shadow-[inset_2px_0_0_var(--ac)]' : ''}`}>
+    <div data-pin-key={pinKey || undefined} className={`group/msg space-y-1 ${row.text ? '' : 'proc'} ${isPinned ? 'float-card-ac rounded-md px-2.5 py-1.5' : ''}`}>
       {row.reasoning ? <Thought text={row.reasoning} /> : null}
       {row.text ? (
         <>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { subCounts } from '../src/renderer/sessions/groupSessions'
-import { clampFrame, MIN_H, MIN_W, placeFrame } from '../src/renderer/ui/frame'
+import { clampFrame, MIN_H, MIN_W, placeFrame, rim } from '../src/renderer/ui/frame'
 
 describe('sessions whose sub-agents are still working', () => {
   it('counts the live sub-agents by the session they work for', () => {
@@ -34,7 +34,7 @@ describe('where a floating window stands', () => {
 
   it('never lets the title bar leave the app window while it is dragged', () => {
     const frame = { x: 0, y: 0, w: 720, h: 500 }
-    expect(clampFrame({ ...frame, x: -5000, y: -300 }, view)).toMatchObject({ x: 120 - 720, y: 0 })
+    expect(clampFrame({ ...frame, x: -5000, y: -300 }, view)).toMatchObject({ x: 120 - 720, y: 2 })
     expect(clampFrame({ ...frame, x: 5000, y: 5000 }, view)).toMatchObject({ x: 1700 - 120, y: 950 - 44 })
   })
 
@@ -58,5 +58,13 @@ describe('the sub-agents shown for the open conversation', () => {
     const rows = [row('sa-0-aaaa', 'completed')]
     expect(withLiveSubs(rows, [{ subagent_id: 'sa-0-aaaa' }])).toBe(rows)
     expect(withLiveSubs(rows, [])).toBe(rows)
+  })
+})
+
+describe('the edge of a popup in a window of its own', () => {
+  it('stands clear of Windows\' border by whole screen pixels at every scale', () => {
+    expect(rim(1)).toEqual({ top: 1, far: 0 })
+    for (const scale of [1.25, 1.5, 1.75]) for (const v of Object.values(rim(scale))) expect(v * scale).toBeCloseTo(Math.round(v * scale))
+    expect(rim(1.5).top * 1.5).toBeCloseTo(2)
   })
 })

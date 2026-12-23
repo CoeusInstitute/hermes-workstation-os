@@ -360,7 +360,7 @@ async function rootOf(raw: unknown): Promise<string> {
 }
 const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false)
 /** Nothing is renamed, moved or recycled in Hermes's own folder, nor a folder that holds it (AGENTS.md hard rule 1). */
-function guardHome(full: string): void {
+export function guardHome(full: string): void {
   if (isInsideHermesHome(full)) throw new Error("This is inside Hermes's own folder: its files are changed by Hermes only")
   if (holdsHome(full)) throw new Error("Hermes's own folder is inside this one: it is not changed from here")
 }

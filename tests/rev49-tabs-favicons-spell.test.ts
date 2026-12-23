@@ -91,7 +91,7 @@ describe('rev 49: browser tab favicons, far-right tab closing, and guest webview
 
     const spell = readSrc('src/renderer/ui/SpellMenu.tsx')
     expect(spell).toContain('subscribeWindowFocus')
-    expect(spell).toContain('spellReplace(word, cid)')
-    expect(spell).toContain('spellLearn(word, contentsId)')
+    expect(spell).toContain('spellReplace(word, cid ?? inFloat)') // a page, a popup window of its own, or this window
+    expect(spell).toContain('spellLearn(word, contentsId ?? inFloat)')
   })
 })

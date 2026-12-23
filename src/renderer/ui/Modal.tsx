@@ -1,6 +1,8 @@
 import { GripHorizontal, X } from 'lucide-react'
-import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { FloatButtons, useFloat } from './floatWindow'
+import { hostOf, keysOf, useHost } from './host'
 import { restoreFocus } from './restoreFocus'
 
 export interface DragOffset { x: number; y: number }
@@ -12,11 +14,11 @@ export function useModalFocus(panelRef: RefObject<HTMLElement | null>, open: boo
   const fromRef = useRef<Element | null>(null)
   useEffect(() => {
     if (!open) return
-    fromRef.current = document.activeElement
     const el = panelRef.current
-    if (el && !el.contains(document.activeElement)) {
+    fromRef.current = hostOf(el).document.activeElement
+    if (el && !el.contains(fromRef.current)) {
       const target = el.querySelector<HTMLElement>('[autofocus], input:not(:disabled), textarea:not(:disabled)')
-        ?? el.querySelector<HTMLElement>(FOCUSABLE)
+        ?? [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].find(b => !b.hasAttribute('data-float-button')) // Enter on a dialog that just opened never moves it
         ?? el
       target.focus()
     }
@@ -24,18 +26,19 @@ export function useModalFocus(panelRef: RefObject<HTMLElement | null>, open: boo
       if (e.key !== 'Tab') return
       const box = panelRef.current
       if (!box) return
+      const now = box.ownerDocument.activeElement
       const list = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(n => n.offsetParent !== null || n.getClientRects().length > 0)
       if (!list.length) return
       const first = list[0], last = list[list.length - 1]
       if (e.shiftKey) {
-        if (document.activeElement === first || !box.contains(document.activeElement)) { e.preventDefault(); last.focus() }
-      } else if (document.activeElement === last || !box.contains(document.activeElement)) {
+        if (now === first || !box.contains(now)) { e.preventDefault(); last.focus() }
+      } else if (now === last || !box.contains(now)) {
         e.preventDefault(); first.focus()
       }
     }
-    window.addEventListener('keydown', onKey, true)
+    const off = keysOf(panelRef, onKey)
     return () => {
-      window.removeEventListener('keydown', onKey, true)
+      off()
       restoreFocus(fromRef.current)
       fromRef.current = null
     }
@@ -82,8 +85,12 @@ export function clampDragOffset(
  * Attach `panelRef` to the floating card and spread `handleProps` onto its header / drag bar.
  * Pass `within: 'parent'` for an element positioned inside an `overflow-hidden` column so it never drags out of view.
  * Double-clicking the header resets the modal back to its starting position.
+ * With `out` it can also leave for a window of its own, on any screen: draw the card through `wrap`, with `<FloatButtons>` in its header.
  */
-export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'window') {
+export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'window', out?: { title: string; /** For one that is opened from several places, to bring it up again (`raiseFloat`). */ name?: string; onClose(): void; /** It waits for an answer. */ holds?: boolean }) {
+  const ownName = useId().replace(/\W/g, '')
+  const float = useFloat({ name: out?.name ?? `dialog${ownName}`, title: out?.title ?? '', open: enabled && Boolean(out), min: { w: 320, h: 160 }, onClose: () => out?.onClose(), holds: out?.holds })
+  const host = useHost()
   const panelRef = useRef<HTMLDivElement>(null)
   const [offset, setOffset] = useState<DragOffset>({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
@@ -94,8 +101,8 @@ export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'wind
       const pr = el.parentElement.getBoundingClientRect()
       if (pr.width > 0 && pr.height > 0) return { left: pr.left, top: pr.top, width: pr.width, height: pr.height }
     }
-    return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-  }, [within])
+    return { left: 0, top: 0, width: host.innerWidth, height: host.innerHeight }
+  }, [within, host])
 
   const margin = within === 'parent' ? 8 : 16
   const reset = useCallback(() => setOffset({ x: 0, y: 0 }), [])
@@ -112,7 +119,7 @@ export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'wind
         return clampDragOffset(base, cur, boundsOf(el), margin)
       })
     }
-    window.addEventListener('resize', reclamp)
+    host.addEventListener('resize', reclamp)
     let ro: ResizeObserver | null = null
     if (within === 'parent' && typeof ResizeObserver !== 'undefined') {
       const el = panelRef.current
@@ -122,8 +129,8 @@ export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'wind
         if (el.parentElement) ro.observe(el.parentElement)
       }
     }
-    return () => { window.removeEventListener('resize', reclamp); ro?.disconnect() }
-  }, [enabled, within, boundsOf, margin])
+    return () => { host.removeEventListener('resize', reclamp); ro?.disconnect() }
+  }, [enabled, within, boundsOf, margin, host])
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (!enabled || event.button !== 0) return
@@ -142,13 +149,16 @@ export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'wind
     if (!d) return
     const raw = { x: d.from.x + event.clientX - d.startX, y: d.from.y + event.clientY - d.startY }
     setOffset(clampDragOffset(d.base, raw, boundsOf(panelRef.current), margin))
+    if (out) float.dragged(event)
   }
 
   const onPointerEnd = (event: ReactPointerEvent<HTMLElement>) => {
-    if (!drag.current) return
+    const d = drag.current
+    if (!d) return
     drag.current = null
     setDragging(false)
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* jsdom */ }
+    if (out && float.dropped(event, { x: d.startX - d.base.left - d.from.x, y: d.startY - d.base.top - d.from.y })) reset() // back in the Workstation it opens where dialogs open
   }
 
   const style: CSSProperties | undefined = offset.x || offset.y ? { transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` } : undefined
@@ -159,6 +169,7 @@ export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'wind
     dragging,
     style,
     reset,
+    wrap: (node: ReactNode): ReactNode => (out ? float.wrap(node) : node),
     handleProps: {
       'data-modal-drag': 'true',
       onPointerDown,
@@ -211,14 +222,16 @@ export function Modal({
   dataAttr?: Record<string, string | boolean | undefined>
   children: ReactNode
 }) {
-  const drag = useModalDrag(true)
+  const host = useHost() // opened from a popup's own window, it stands there
+  const free = closeOnBackdrop && !closeDisabled
+  const drag = useModalDrag(true, 'window', { title, onClose: () => { if (!closeDisabled) onClose() }, holds: !free })
   useModalFocus(drag.panelRef, true)
-  const scrimHandlers = useScrimClose(onClose, closeOnBackdrop && !closeDisabled)
+  const scrimHandlers = useScrimClose(onClose, free)
   const content = (
     <>
       <div
         className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-        title="Drag to move this dialog. Double-click to re-center."
+        title="Drag to move this dialog, also out to another screen. Double-click to re-center."
         {...drag.handleProps}
       >
         {icon ? <span className={`modal-icon ${tone === 'danger' ? 'modal-icon-danger' : ''}`} aria-hidden="true">{icon}</span> : null}
@@ -227,6 +240,7 @@ export function Modal({
           {subtitle ? <p className="mt-0.5 truncate text-xs text-tx3">{subtitle}</p> : null}
         </div>
         <GripHorizontal size={14} strokeWidth={1.5} className="modal-grip shrink-0" aria-hidden="true" />
+        <FloatButtons />
         <button
           type="button"
           className="icon-btn !h-7 !w-7 shrink-0"
@@ -255,7 +269,7 @@ export function Modal({
         }
       }}
     >
-      <div
+      {drag.wrap(<div
         ref={drag.panelRef}
         tabIndex={-1}
         style={drag.style}
@@ -278,9 +292,9 @@ export function Modal({
             {content}
           </div>
         )}
-      </div>
+      </div>)}
     </div>
   )
   // Portal onto document.body so fixed dialogs escape ancestor stacking contexts (e.g. SessionTabs z-[11] / column overflow).
-  return scrimClass.includes('fixed') && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog
+  return scrimClass.includes('fixed') && typeof document !== 'undefined' ? createPortal(dialog, host.document.body) : dialog
 }

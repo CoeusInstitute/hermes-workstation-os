@@ -30,6 +30,22 @@ function App {
 }
 function Kill-App { App | ForEach-Object { cmd /c "taskkill /PID $($_.Id) /T /F >nul 2>&1" }; Start-Sleep -Milliseconds 800 }  # the tree, so a terminal tab's console host does not keep files locked
 function Start-App { Start-Process -FilePath $exe -WorkingDirectory $live }  # retain selected profile and vault overrides
+# The Workstation window itself, by its exact title. CloseMainWindow takes whichever of the app's windows is in front, which may be a
+# browser window or a popup in a window of its own: that one closed, the app stayed, and the release waited for nothing.
+Add-Type -Namespace Hw -Name Win -UsingNamespace System.Text -MemberDefinition @'
+public delegate bool Each(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumWindows(Each e, IntPtr l);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+public static IntPtr Find(uint[] pids, string title) {
+  IntPtr found = IntPtr.Zero;
+  EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); var s = new StringBuilder(200); if (Array.IndexOf(pids, p) >= 0 && GetWindowTextW(h, s, 200) > 0 && s.ToString() == title) { found = h; return false; } return true; }, IntPtr.Zero);
+  return found;
+}
+'@
+function App-Window { $ids = [uint32[]]@(App | ForEach-Object { $_.Id }); if ($ids.Count) { [Hw.Win]::Find($ids, 'Hermes Workstation') } else { [IntPtr]::Zero } }
+function Close-App { $h = App-Window; if ($h -ne [IntPtr]::Zero) { [void][Hw.Win]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }  # WM_CLOSE, as its close button
 function Retry([scriptblock]$step) { for ($i = 0; $i -lt 6; $i++) { try { & $step; return $true } catch { Start-Sleep -Seconds 1 } }; return $false }
 # The app writes its tab-bridge file at start with its own pid: a fresh one whose process lives proves the window came up.
 function Came-Up([datetime]$since) {
@@ -69,7 +85,7 @@ $hadPrevious = Test-Path -LiteralPath $live
 
 # 2. Close the running app the normal way (that saves the window position and ends its terminals).
 $wasOpen = (App).Count -gt 0
-App | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void]$_.CloseMainWindow() }
+Close-App
 for ($i = 0; $i -lt 20 -and (App).Count; $i++) { Start-Sleep -Milliseconds 500 }
 if ((App).Count) {
   if (-not $Force) { Write-Output 'RELEASE WAITING: the app did not close, most likely because it asks about unsaved edits in a file tab. Answer it, then run the release again (or pass -Force to close it anyway).'; exit 2 }
@@ -109,8 +125,8 @@ if ($wasOpen -or $Verify) {
   }
   if (-not $wasOpen) {
     # The window's handle exists a moment after the bridge file: wait for it, close the normal way, and say so if it stayed.
-    for ($i = 0; $i -lt 30 -and -not (App | Where-Object { $_.MainWindowHandle -ne 0 }); $i++) { Start-Sleep -Milliseconds 500 }
-    App | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void]$_.CloseMainWindow() }
+    for ($i = 0; $i -lt 30 -and (App-Window) -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500 }
+    Close-App
     for ($i = 0; $i -lt 30 -and (App).Count; $i++) { Start-Sleep -Milliseconds 500 }
     $leftOpen = (App).Count -gt 0
   }

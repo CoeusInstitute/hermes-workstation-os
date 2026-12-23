@@ -6,7 +6,9 @@ import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, 
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { RapidAskMessage, RapidAskTab } from '../../shared/types'
-import { clampFrame, type Frame, placeFrame, readFrame, saveFrame } from '../ui/frame'
+import { FloatButtons, useFloat } from '../ui/floatWindow'
+import { clampFrame, type Frame, placeFrame, readFrame, readPlace, saveFrame, savePlace } from '../ui/frame'
+import { bringHome } from '../ui/host'
 import { safeMarkdownUrl } from '../ui/LinkContextMenu'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
@@ -111,6 +113,7 @@ export function RapidAskWindow() {
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const followingRef = useRef(true)
   const two = useTwoClick()
+  const float = useFloat({ name: 'rapid', title: 'Rapid Response', open, min: { w: RAPID_MIN_W, h: RAPID_MIN_H }, place: open ? readPlace(FRAME_KEY) : null, onPlace: place => savePlace(FRAME_KEY, place), onClose: closeWindow })
 
   const activeStream = activeTab ? streamingByTab[activeTab.id] : undefined
   const activeError = activeTab ? errorByTab[activeTab.id] : null
@@ -135,7 +138,7 @@ export function RapidAskWindow() {
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 40), 6 * 20)}px`
-  }, [input, open, activeTabId])
+  }, [input, open, activeTabId, float.ready])
 
   useEffect(() => {
     if (caretTo.current !== null && boxRef.current) {
@@ -149,7 +152,7 @@ export function RapidAskWindow() {
     if (!open) return
     const el = scrollerRef.current
     if (el && followingRef.current) el.scrollTop = el.scrollHeight
-  }, [open, activeTab?.messages.length, activeStream?.content, activeStream?.reasoning])
+  }, [open, activeTab?.messages.length, activeStream?.content, activeStream?.reasoning, float.ready])
 
   if (!open) return null
 
@@ -162,10 +165,18 @@ export function RapidAskWindow() {
   }
   const onMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (d) setFrame(clampFrame({ ...d.from, x: d.from.x + event.clientX - d.x, y: d.from.y + event.clientY - d.y }, view()))
+    if (!d) return
+    setFrame(clampFrame({ ...d.from, x: d.from.x + event.clientX - d.x, y: d.from.y + event.clientY - d.y }, view()))
+    float.dragged(event)
   }
-  const onDrop = () => { if (drag.current) { drag.current = null; saveFrame(FRAME_KEY, frame) } }
+  const onDrop = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d) return
+    drag.current = null
+    if (!float.dropped(event, { x: d.x - d.from.x, y: d.y - d.from.y })) saveFrame(FRAME_KEY, frame)
+  }
   const onSized = () => {
+    if (float.isOut || panelRef.current?.ownerDocument !== document) return // the release that moved it out ends here too, a moment later
     const rect = panelRef.current?.getBoundingClientRect()
     if (rect && (Math.round(rect.width) !== frame.w || Math.round(rect.height) !== frame.h)) {
       keepFrame({ ...frame, w: Math.round(rect.width), h: Math.round(rect.height) })
@@ -246,7 +257,7 @@ export function RapidAskWindow() {
     return -1
   })()
 
-  return (
+  return float.wrap(
     <div
       ref={panelRef}
       tabIndex={-1}
@@ -271,7 +282,7 @@ export function RapidAskWindow() {
       {/* Draggable Title Bar */}
       <div
         className="modal-head shrink-0 cursor-move !gap-2.5 !px-4 !py-2.5"
-        title="Drag to move Rapid Response. Double-click to reset size and position. Drag bottom-right corner to resize."
+        title="Drag to move Rapid Response, also out to another screen. Double-click to reset size and position. Drag bottom-right corner to resize."
         data-rapid-ask-grab
         onPointerDown={onGrab}
         onPointerMove={onMove}
@@ -328,11 +339,12 @@ export function RapidAskWindow() {
             className="icon-btn !h-7 !w-7 text-tx2 hover:text-tx"
             aria-label="Rapid Response model settings"
             title="Configure default Rapid Response model, thinking level, and system prompt in Settings -> Model"
-            onClick={() => openSettings('model', 'main')}
+            onClick={() => { openSettings('model', 'main'); bringHome() }}
           >
             <Settings size={14} strokeWidth={1.5} />
           </button>
           <span className="mx-0.5 h-4 w-px bg-ln" aria-hidden="true" />
+          <FloatButtons />
           <button
             type="button"
             className="icon-btn icon-btn-close !h-7 !w-7 text-tx2"

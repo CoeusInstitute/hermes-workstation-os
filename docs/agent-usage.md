@@ -64,6 +64,8 @@ Pass global flags (`-t N`, `--json`, `--plan`) **before** free-text payloads.
 | PPTX / ZIP file | Structured slides/notes (with `[IN VIEW]` slide) or ZIP directory | Native read-only canvas viewers; edit disk with authorized file tools |
 | Image/PDF/media file | Viewer status, dimensions/duration, file size, and path + native tool hints (`vision_analyze`, `video_analyze`, `read_file`) | No bridge page actions; inspect pixels/video frames/PDF text with native tools |
 | Terminal | Screen/scrollback tail; `--max`/`--from` ignored | `run` / `type`; Windows PowerShell 5.1, not Git Bash; `close` refused while a command is still running |
+| Kanban | Fresh board: lanes, what is happening to each card, active filters and selected cards, and the open card in full | `open kanban[:board]`, `canvas kanban board|focus|filter|refresh|new` change the view only; cards change through `hermes kanban` |
+| File explorer (`canvas explorer`) | Open folder, active search, rows in view, selected paths, and proposal status | `open [folder]`, `search <query>`, `select <name>`, and `propose <file.json>` (user confirms before anything changes) |
 | Graph/workspace/plugin | Limited status stub | open/show; close only when allowed; no DOM driving |
 | Conversation (`chat`) | Never conversation content | Named only, not opened, driven or closed by the bridge |
 | Settings | Not named or reachable | Use supported backend operations or the user's UI |

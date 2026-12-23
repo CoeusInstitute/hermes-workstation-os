@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { useSessions } from '../sessions/useSessions'
 import { useGatewayEpoch } from '../shell/ConnectionBanner'
+import { FloatButtons } from '../ui/floatWindow'
+import { keysOf, raiseFloat } from '../ui/host'
 import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
 import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
@@ -10,7 +12,7 @@ import type { CronRun } from '../../shared/types'
 import { cronProblem, formNewJob, formOf, formUpdates, humanSchedule, isFinished, isPaused, latestRunFor, NEW_JOB, nextRunLabel, runLabel, statusTone, statusWord, type CronJob, type JobForm } from './cronLogic'
 
 interface CronPanelState { open: boolean; setOpen(open: boolean): void }
-export const useCronPanel = create<CronPanelState>(set => ({ open: false, setOpen: open => set({ open }) }))
+export const useCronPanel = create<CronPanelState>(set => ({ open: false, setOpen: open => { if (open) raiseFloat('cron'); set({ open }) } }))
 
 const dot: Record<string, string> = { ok: 'bg-ps', failed: 'bg-rk', running: 'bg-ac', never: 'bg-n2', paused: 'bg-ng', stopped: 'bg-n2' }
 const dotTip: Record<string, string> = { ok: 'The last run succeeded', failed: 'The last run failed', running: 'Running now', never: 'Has not run yet', paused: 'Paused: it does not run on its schedule', stopped: 'The last run was stopped by you. That is not a failure.' }
@@ -47,7 +49,7 @@ export function CronPanel() {
   const gatewayEpoch = useGatewayEpoch()
   const twoClick = useTwoClick()
   const confirmDelete = twoClick.armed
-  const drag = useModalDrag(open)
+  const drag = useModalDrag(open, 'window', { title: 'Scheduled jobs', name: 'cron', onClose: () => setOpen(false) })
   useModalFocus(drag.panelRef, open)
   const scrimHandlers = useScrimClose(() => setOpen(false), open)
 
@@ -89,9 +91,9 @@ export function CronPanel() {
       if (editorRef.current && !formLockedRef.current) setEditor(null)
       else setOpen(false)
     }
-    window.addEventListener('keydown', onKey, true)
-    return () => { off(); offDone(); clearInterval(timer); window.removeEventListener('keydown', onKey, true) }
-  }, [open, setOpen])
+    const offKeys = keysOf(drag.panelRef, onKey)
+    return () => { off(); offDone(); clearInterval(timer); offKeys() }
+  }, [open, setOpen, drag.panelRef])
 
   // Run history follows the jobs: read again when a job's last run or status moves (the route reads a database, so not at every list load).
   const stamp = jobs.map(j => `${j.job_id}|${j.last_run_at ?? ''}|${j.last_status ?? ''}`).join(';')
@@ -204,19 +206,20 @@ export function CronPanel() {
   if (!open) return null
   return (
     <div className="scrim fixed inset-0 z-[95] flex items-start justify-center pt-[10vh]" role="dialog" aria-modal="true" aria-label="Scheduled jobs" {...scrimHandlers}>
-      <div ref={drag.panelRef} tabIndex={-1} style={drag.style} className="modal-card glass no-drag w-[min(760px,94vw)] overflow-hidden outline-none">
-        <div className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog. Double-click to re-center." {...drag.handleProps}>
+      {drag.wrap(<div ref={drag.panelRef} tabIndex={-1} style={drag.style} className="modal-card glass no-drag w-[min(760px,94vw)] overflow-hidden outline-none">
+        <div className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog, also out to another screen. Double-click to re-center." {...drag.handleProps}>
           <span className="flex-1 text-[15px] font-semibold text-tx">Scheduled jobs</span>
           <span className="num text-xs text-tx3">{sorted.length} {sorted.length === 1 ? 'job' : 'jobs'}</span>
           <button type="button" className="btn btn-primary !h-7 text-xs" disabled={formLocked} onClick={() => (editor ? setEditor(null) : openForm({ orig: NEW_JOB }))}>
             <Plus size={12} strokeWidth={1.6} />{editor ? 'Cancel' : 'New job'}
           </button>
           <GripHorizontal size={14} strokeWidth={1.5} className="modal-grip shrink-0" aria-hidden="true" />
+          <FloatButtons />
           <button type="button" className="icon-btn !h-7 !w-7" aria-label="Close" title="Close the list of scheduled jobs (Esc)" onClick={() => setOpen(false)}><X size={14} strokeWidth={1.5} /></button>
         </div>
         {busy ? (
           <div className="border-b border-ln-soft px-4 py-2">
-            <TerminalLoader label={busy === 'form' ? 'Saving scheduled job' : 'Updating scheduled job'} detail="Gateway" />
+            <TerminalLoader label={busy === 'form' ? 'Saving scheduled job' : 'Updating scheduled job'} />
           </div>
         ) : null}
         {editor ? (
@@ -318,7 +321,7 @@ export function CronPanel() {
         {error ? <p role="alert" className="px-4 pb-2 text-xs text-rk">{error}</p> : null}
         <div className="divider" />
         <p className="px-4 py-2 text-xs text-tx3">Run now runs a job once, as Hermes runs it on schedule; its schedule stays as it is. Edit saves only what you change. Pause stops future runs; resuming keeps the schedule. Jobs run without this window, so closing it changes nothing.</p>
-      </div>
+      </div>)}
     </div>
   )
 }

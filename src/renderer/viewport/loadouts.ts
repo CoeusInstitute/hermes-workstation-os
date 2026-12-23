@@ -20,6 +20,7 @@ export type LoadoutItem =
   | { kind: 'project' }
   | { kind: 'capabilities'; section?: CapSection }
   | { kind: 'model-lab' }
+  | { kind: 'kanban' }
   | { kind: 'plugin'; pluginId: PluginTabId }
 
 export interface TabLoadout {
@@ -84,6 +85,8 @@ export function captureLoadoutItems(tabs: readonly Tab[]): LoadoutItem[] {
       out.push({ kind: 'capabilities', ...(t.section ? { section: t.section } : {}) })
     } else if (t.kind === 'model-lab') {
       out.push({ kind: 'model-lab' })
+    } else if (t.kind === 'kanban') {
+      out.push({ kind: 'kanban' })
     } else if (t.kind === 'plugin') {
       out.push({ kind: 'plugin', pluginId: t.pluginId })
     }
@@ -150,6 +153,7 @@ export function loadoutItemLabel(item: LoadoutItem): string {
   if (item.kind === 'project') return 'Project'
   if (item.kind === 'capabilities') return 'Capabilities'
   if (item.kind === 'model-lab') return 'Model Lab'
+  if (item.kind === 'kanban') return 'Kanban'
   return pluginTabById(item.pluginId)?.title ?? item.pluginId
 }
 
@@ -163,7 +167,7 @@ function validItem(i: unknown): i is LoadoutItem {
     case 'file': return typeof x.path === 'string'
     case 'plugin': return typeof x.pluginId === 'string' && isKnownPluginTabId(x.pluginId)
     case 'capabilities': return x.section === undefined || typeof x.section === 'string'
-    case 'terminal': case 'artifacts': case 'project': case 'model-lab': return true
+    case 'terminal': case 'artifacts': case 'project': case 'model-lab': case 'kanban': return true
     default: return false
   }
 }

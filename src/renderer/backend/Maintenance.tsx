@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { UPDATE_CHANNELS, type BackendStatus, type OpId, type UpdateTarget } from '../../shared/types'
 import { useSessions } from '../sessions/useSessions'
+import { FloatButtons } from '../ui/floatWindow'
+import { keysOf, raiseFloat } from '../ui/host'
 import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
 import { TerminalLoader } from '../ui/TerminalLoader'
 import { ipcMessage, OP_LABEL, updateTrackLabel, useOps } from './ops'
 import { launchWorkstationUpdate, useWorkstationUpdate } from './workstationUpdate'
 
-export const useMaintenance = create<{ open: boolean; setOpen(open: boolean): void }>(set => ({ open: false, setOpen: open => set({ open }) }))
+export const useMaintenance = create<{ open: boolean; setOpen(open: boolean): void }>(set => ({ open: false, setOpen: open => { if (open) raiseFloat('maintenance'); set({ open }) } }))
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const
 // One width for every action in the right-hand column, so the column has two straight edges. The row's name says what runs.
@@ -77,7 +79,7 @@ export function Maintenance() {
   const [updateNote, setUpdateNote] = useState<{ text: string; bad: boolean } | null>(null)
   const log = useRef<HTMLPreElement>(null)
   const openGen = useRef(0)
-  const drag = useModalDrag(open)
+  const drag = useModalDrag(open, 'window', { title: 'Maintenance', name: 'maintenance', onClose: () => setOpen(false) })
   useModalFocus(drag.panelRef, open)
   const scrimHandlers = useScrimClose(() => setOpen(false), open)
 
@@ -94,9 +96,9 @@ export function Maintenance() {
     setUpdateNote(null)
     void window.ops.status().then(next => { if (openGen.current === gen) setStatus(next) }).catch(() => { if (openGen.current === gen) setStatus(null) })
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); setOpen(false) } }
-    window.addEventListener('keydown', onKey, true)
-    return () => { openGen.current += 1; window.removeEventListener('keydown', onKey, true) }
-  }, [open, setOpen])
+    const offKeys = keysOf(drag.panelRef, onKey)
+    return () => { openGen.current += 1; offKeys() }
+  }, [open, setOpen, drag.panelRef])
   // The log follows what is printed.
   useEffect(() => { const el = log.current; if (el) el.scrollTop = el.scrollHeight }, [run?.lines.length, open])
 
@@ -154,11 +156,12 @@ export function Maintenance() {
 
   return (
     <div className="scrim fixed inset-0 z-[95] flex items-start justify-center pt-[8vh]" role="dialog" aria-modal="true" aria-label="Maintenance" {...scrimHandlers}>
-      <div ref={drag.panelRef} tabIndex={-1} style={drag.style} className="modal-card glass no-drag flex max-h-[84vh] w-[min(760px,94vw)] flex-col overflow-hidden outline-none">
-        <div className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog. Double-click to re-center." {...drag.handleProps}>
+      {drag.wrap(<div ref={drag.panelRef} tabIndex={-1} style={drag.style} className="modal-card glass no-drag flex max-h-[84vh] w-[min(760px,94vw)] flex-col overflow-hidden outline-none">
+        <div className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog, also out to another screen. Double-click to re-center." {...drag.handleProps}>
           <span className="text-[15px] font-semibold text-tx">Maintenance</span>
           <span className="num flex-1 text-xs text-tx3">{status?.version ? `Hermes ${status.version}${status.sha ? ` · ${shortSha(status.sha)}` : ''}` : ''}</span>
           <GripHorizontal size={14} strokeWidth={1.5} className="modal-grip shrink-0" aria-hidden="true" />
+          <FloatButtons />
           <button type="button" className="icon-btn !h-7 !w-7" aria-label="Close" title="Close Maintenance (Esc)" onClick={() => setOpen(false)}><X {...ICON} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -279,7 +282,7 @@ export function Maintenance() {
                   {run.running ? <button type="button" className="btn btn-danger !h-7 text-xs" onClick={() => void stop()}><Square size={11} strokeWidth={1.5} />Stop</button> : null}
                   <button type="button" className="btn btn-secondary !h-7 text-xs" title="Copy this output to the clipboard" onClick={() => void window.shell.copy(run.lines.join('\n'))}><Copy {...ICON} />Copy</button>
                 </div>
-                {run.running ? <TerminalLoader className="mb-2" label={`Running ${OP_LABEL[run.id]}`} detail="Live output" /> : null}
+                {run.running ? <TerminalLoader className="mb-2" label={`Running ${OP_LABEL[run.id]}`} /> : null}
                 <pre ref={log} data-ops-log className="num max-h-[36vh] min-h-[72px] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-sunk/60 p-3 text-xs leading-5 text-tx2">{run.lines.join('\n')}</pre>
                 {run.archive && !run.running && run.code === 0 ? (
                   <div className="mt-2 flex items-center gap-2 text-xs text-tx2">
@@ -291,7 +294,7 @@ export function Maintenance() {
             </>
           ) : null}
         </div>
-      </div>
+      </div>)}
     </div>
   )
 }

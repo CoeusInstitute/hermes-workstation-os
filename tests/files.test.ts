@@ -34,6 +34,17 @@ describe('files', () => {
     expect(await readFile(file, 'utf8')).toBe('mine')
   })
 
+  it('checks an editor against the version it loaded itself, not the last one another viewer read', async () => {
+    const mine = (await readForEdit(file)).mtimeMs
+    await writeFile(file, 'outside')
+    await utimes(file, new Date(), new Date(Date.now() + 10_000))
+    const theirs = (await readForEdit(file)).mtimeMs // the explorer's preview reads the newer version
+    await expect(writeEdited(file, 'mine', false, mine)).rejects.toMatchObject({ code: 'CHANGED_ON_DISK' })
+    expect(await readFile(file, 'utf8')).toBe('outside')
+    await writeEdited(file, 'theirs', false, theirs)
+    expect(await readFile(file, 'utf8')).toBe('theirs')
+  })
+
   it('refuses relative and UNC paths', async () => {
     await expect(readForEdit('note.md')).rejects.toThrow('absolute')
     await expect(readForEdit('\\\\server\\share\\a.md')).rejects.toThrow('absolute')

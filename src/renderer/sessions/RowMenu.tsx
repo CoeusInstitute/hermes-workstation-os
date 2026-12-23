@@ -1,11 +1,11 @@
-import { Archive, Check, Columns2, Copy, Download, GitBranch, Mail, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from 'lucide-react'
+import { Archive, Check, Columns2, Copy, Download, GitBranch, Mail, MessageSquarePlus, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { menuKeys } from '../ui/Menu'
 import type { SessionRow } from './groupSessions'
 import { menuActions, type RowAction } from './rowActions'
 
 const ICONS: Record<RowAction, typeof Pin> = {
-  beside: Columns2, terminal: SquareTerminal, rename: Pencil, pin: Pin, unpin: PinOff, unread: Mail, read: Check,
+  ask: MessageSquarePlus, beside: Columns2, terminal: SquareTerminal, rename: Pencil, pin: Pin, unpin: PinOff, unread: Mail, read: Check,
   'copy-id': Copy, branch: GitBranch, export: Download, archive: Archive, delete: Trash2
 }
 

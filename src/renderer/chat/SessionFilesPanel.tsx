@@ -91,8 +91,8 @@ function FilePreviewPane({
     }
     loader(file.path).then(
       res => {
-        if (cancelled) return
         rememberPreview(file.path, res)
+        if (cancelled) return
         setData(res)
       },
       err => {

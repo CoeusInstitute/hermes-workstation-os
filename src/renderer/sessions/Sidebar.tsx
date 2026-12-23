@@ -1,4 +1,4 @@
-import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, Monitor, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, X } from 'lucide-react'
+import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, KanbanSquare, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, MessageSquarePlus, Monitor, Plug, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, Unplug, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { HermesInstance, SessionHit } from '../../shared/types'
 import { queuedSettlement, type TurnState } from '../chat/reduceTurn'
@@ -8,8 +8,11 @@ import { Orb } from '../context/Orb'
 import { orbFor } from '../context/orbMap'
 import { PLUGIN_TABS, usePluginTabs } from '../plugins/registry'
 import { terminalReady } from '../viewport/terminalRegistry'
-import { openArtifacts, openCapabilities, openModelLab, openPlugin, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
-import { Menu } from '../ui/Menu'
+import { openArtifacts, openCapabilities, openKanban, openModelLab, openPlugin, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
+import { useKanbanStore } from '../kanban/useKanbanStore'
+import { askAbout } from '../../shared/askText'
+import { askInChat } from '../ui/askInChat'
+import { Menu, menuKeys } from '../ui/Menu'
 import { useCronPanel } from '../cron/CronPanel'
 import { isFailedStatus, isPaused } from '../cron/cronLogic'
 import { DeleteDialog } from './DeleteDialog'
@@ -17,7 +20,7 @@ import { exportSession } from './exportSession'
 import { age, capRows, edgeScroll, filterSummary, type FolderChoice, folderChoices, GROUP_CAP, groupSessions, hiddenByFilters, type ListGroup, type ListOrder, type ListPrefs, liveFolders, needsYou, prefsChanged, reorderSessions, rowLabel, seenNow, sessionDotState, type SessionDotState, type SessionGroup, type SessionRow, STATUS_NAMES, STATUSES, type StatusId, stepTarget, timeUntil, unreadOf } from './groupSessions'
 import { newSessionKey } from '../shell/signals'
 import { RowMenu } from './RowMenu'
-import { checkTitle, type MutateAction, type RowAction, terminalCommand } from './rowActions'
+import { askSession, checkTitle, type MutateAction, type RowAction, terminalCommand } from './rowActions'
 import { mutateSession } from './sessionActions'
 import { useListPrefs, useSessionOrder, useSessions, watchSessions } from './useSessions'
 import { useInstances } from './useInstances'
@@ -201,6 +204,32 @@ function FilterMenu({ prefs, setPrefs, folders, showArchived, setShowArchived, a
 const NAV_LABEL = 'min-w-0 flex-1 truncate text-left text-sm'
 const NAV_NOTE = 'shrink-0 sb-meta'
 
+function KanbanSidebarNav() {
+  const counts = useKanbanStore(s => s.counts)
+  const active = counts.running + counts.ready
+  const note = counts.blocked > 0
+    ? `${counts.blocked} blocked`
+    : counts.running > 0
+      ? `${counts.running} running`
+      : active > 0
+        ? `${active} ready`
+        : ''
+  return (
+    <button
+      type="button"
+      className="row w-full"
+      data-nav="kanban"
+      title="Open Kanban in the canvas: multi-agent task board, dispatcher queue, workers and diagnostics (Ctrl+Alt+N for new task)"
+      onClick={() => openKanban()}
+    >
+      <KanbanSquare size={16} strokeWidth={1.5} className="shrink-0" />
+      <span className={NAV_LABEL}>Kanban</span>
+      {counts.blocked > 0 ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rk" /> : counts.running > 0 ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ps" /> : null}
+      {note ? <span className={NAV_NOTE}>{note}</span> : null}
+    </button>
+  )
+}
+
 /** Scheduled jobs as one row of the top list: when the next one runs, and a red dot if a job's last run failed. The row
  *  opens the full list. The jobs are always there at one click, and the session list keeps the height they used to take. */
 function CronRow({ minute }: { minute: number }) {
@@ -249,6 +278,88 @@ const instanceBadge = (inst: HermesInstance): string => {
   return inst.state === 'online' ? 'Online' : 'Offline'
 }
 
+type InstanceMenuAction = 'ask' | 'connect' | 'disconnect' | 'wake' | 'quick' | 'dashboard' | 'refresh'
+
+function InstanceMenu({ inst, active, x, y, onPick, onClose }: {
+  inst: HermesInstance; active: boolean; x: number; y: number
+  onPick(action: InstanceMenuAction): void; onClose(): void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('button')?.focus()
+    const onDown = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) close.current() }
+    const onBlur = () => close.current()
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('blur', onBlur)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('blur', onBlur) }
+  }, [inst.id])
+
+  const entries: Array<{ action: InstanceMenuAction; label: string; icon: LucideIcon } | 'divider'> = []
+  if (!active) {
+    entries.push({
+      action: 'connect',
+      label: inst.kind === 'cloud' && inst.state === 'asleep' ? 'Wake & connect' : 'Connect',
+      icon: Plug
+    })
+  } else if (inst.kind !== 'local') {
+    entries.push({ action: 'disconnect', label: 'Disconnect (back to Local)', icon: Unplug })
+  }
+  if (inst.kind === 'cloud') {
+    entries.push({
+      action: 'wake',
+      label: inst.state === 'online' ? 'Check status' : 'Wake up',
+      icon: Zap
+    })
+  } else if (inst.kind === 'lan') {
+    entries.push({ action: 'wake', label: 'Check connection', icon: Zap })
+  }
+  if (inst.kind !== 'local') {
+    entries.push({ action: 'quick', label: 'Quick message (Bot Chat)', icon: Send })
+  }
+  if (inst.dashboardUrl) {
+    entries.push({ action: 'dashboard', label: 'Open cloud dashboard', icon: ExternalLink })
+  }
+  if (entries.length) entries.push('divider')
+  entries.push({ action: 'ask', label: 'Ask in chat', icon: MessageSquarePlus }, { action: 'refresh', label: 'Refresh all instances', icon: RefreshCw })
+
+  const width = 224
+  const height = entries.reduce((sum, entry) => sum + (entry === 'divider' ? 9 : 32), 8)
+  const left = Math.max(4, Math.min(x, window.innerWidth - width - 4))
+  const top = Math.max(4, Math.min(y, window.innerHeight - height - 4))
+
+  return (
+    <div
+      ref={box}
+      role="menu"
+      aria-label={`Actions for ${inst.name}`}
+      data-instance-menu={inst.id}
+      className="menu-panel fixed z-50"
+      style={{ left, top, width }}
+      onKeyDown={event => menuKeys(event, onClose)}
+    >
+      {entries.map((entry, index) => {
+        if (entry === 'divider') return <div key={`d${index}`} className="divider my-1" />
+        const Icon = entry.icon
+        return (
+          <button
+            key={entry.action}
+            type="button"
+            role="menuitem"
+            data-instance-menu-action={entry.action}
+            className="menu-item"
+            onClick={() => onPick(entry.action)}
+          >
+            <Icon size={14} strokeWidth={1.5} className="shrink-0 text-tx3" />
+            <span className="flex-1">{entry.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function InstancesSection() {
   const instances = useInstances(s => s.instances)
   const activeId = useInstances(s => s.activeId)
@@ -257,12 +368,33 @@ function InstancesSection() {
   const error = useInstances(s => s.error)
   const load = useInstances(s => s.load)
   const selectInstance = useInstances(s => s.select)
+  const wakeInstance = useInstances(s => s.wake)
   const quickSend = useInstances(s => s.quickSend)
 
   const [quickId, setQuickId] = useState<string | null>(null)
   const [quickText, setQuickText] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
   const [quickResult, setQuickResult] = useState<{ id: string; ok: boolean; text: string } | null>(null)
+  const [instMenu, setInstMenu] = useState<{ inst: HermesInstance; x: number; y: number } | null>(null)
+
+  const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
+
+  const pickMenu = (inst: HermesInstance, action: InstanceMenuAction) => {
+    setInstMenu(null)
+    if (action === 'ask') { askInChat(askAbout(`the Hermes instance "${inst.name}"`)); return }
+    if (action === 'connect') { void selectInstance(inst.id); return }
+    if (action === 'disconnect') { void selectInstance('local'); return }
+    if (action === 'quick') { setQuickId(inst.id); setQuickResult(null); return }
+    if (action === 'dashboard' && inst.dashboardUrl) { openWeb(inst.dashboardUrl); return }
+    if (action === 'refresh') { void load(true); return }
+    if (action === 'wake') {
+      toast(inst.kind === 'cloud' ? `Waking ${inst.name}…` : `Checking ${inst.name}…`)
+      void wakeInstance(inst.id).then(res => {
+        if (res.ok) toast(inst.kind === 'cloud' ? `${inst.name} is awake` : `${inst.name} is online`)
+        else toast(res.error || `${inst.name} is offline`)
+      })
+    }
+  }
 
   const sendQuick = async (inst: HermesInstance) => {
     const body = quickText.trim()
@@ -317,7 +449,16 @@ function InstancesSection() {
                 data-instance={inst.id}
                 data-instance-kind={inst.kind}
                 data-instance-state={inst.state}
+                data-quick-open={isQuick ? 'true' : undefined}
                 aria-current={active ? 'true' : undefined}
+                onContextMenu={e => { e.preventDefault(); setInstMenu({ inst, x: e.clientX, y: e.clientY }) }}
+                onKeyDown={e => {
+                  if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                    e.preventDefault()
+                    const box = e.currentTarget.getBoundingClientRect()
+                    setInstMenu({ inst, x: box.left + 24, y: box.bottom })
+                  }
+                }}
               >
                 <button
                   type="button"
@@ -329,10 +470,15 @@ function InstancesSection() {
                   <span className={`h-2 w-2 shrink-0 rounded-full ${INSTANCE_DOT[inst.state]}`} aria-hidden="true" />
                   <Icon size={14} strokeWidth={1.5} className="shrink-0 text-tx2" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{inst.name}</span>
-                  <span className="sb-meta shrink-0">{instanceBadge(inst)}</span>
+                  <span
+                    className={`sb-meta inst-status shrink-0 text-right${inst.state === 'online' ? ' inst-status-connected' : ''}`}
+                    data-instance-badge={inst.id}
+                  >
+                    {instanceBadge(inst)}
+                  </span>
                 </button>
                 {inst.kind !== 'local' ? (
-                  <div className={`flex shrink-0 items-center gap-0.5 ${isQuick ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                  <div className="inst-acts">
                     <button
                       type="button"
                       className={`icon-btn !h-5 !w-5 ${isQuick ? '!text-ac' : ''}`}
@@ -413,6 +559,16 @@ function InstancesSection() {
         })}
       </div>
       {error ? <p role="alert" className="px-2 pb-1 sb-meta !text-rk">{error}</p> : null}
+      {instMenu ? (
+        <InstanceMenu
+          inst={instMenu.inst}
+          active={instMenu.inst.id === activeId}
+          x={instMenu.x}
+          y={instMenu.y}
+          onPick={action => pickMenu(instMenu.inst, action)}
+          onClose={() => setInstMenu(null)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -615,6 +771,7 @@ export function Sidebar() {
       case 'rename': return setEditing(r.session_id)
       case 'delete': return setDeleting(r)
       case 'beside': return openBeside(r.session_id)
+      case 'ask': return askInChat(askSession(r.session_id, r.title))
       case 'unread': return markSeen(r, Math.max(0, r.message_count - 1))
       case 'read': return markSeen(r, r.message_count)
       case 'copy-id': return void window.shell.copy(r.session_id).then(ok => { if (ok) toast('Session ID copied') })
@@ -664,6 +821,7 @@ export function Sidebar() {
         <button type="button" className="row w-full" data-nav="capabilities" title="Open Capabilities in the canvas: skills, plugins, MCP connectors and toolsets" onClick={() => openCapabilities()}>
           <Puzzle size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Capabilities</span>
         </button>
+        <KanbanSidebarNav />
         <button type="button" className="row w-full" data-nav="model-lab" title="Open Model Lab & Prompt Arena in the canvas: compare models side by side and inspect workload telemetry" onClick={() => openModelLab()}>
           <FlaskConical size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Model Lab</span>
         </button>

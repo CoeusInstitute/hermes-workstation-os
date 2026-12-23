@@ -620,7 +620,7 @@ export function resolveLocalFolder(
   return {}
 }
 
-async function openFolderInExplorer(query: string): Promise<WindowsActionResult> {
+async function openFolderInExplorer(query: string, findOnly = false): Promise<WindowsActionResult> {
   const res = resolveLocalFolder(query, undefined, (await currentCatalog()).folders)
   if (res.ambiguous?.length) {
     return { ok: false, summary: `Multiple folders matched "${query}".`, ambiguous: res.ambiguous }
@@ -628,6 +628,7 @@ async function openFolderInExplorer(query: string): Promise<WindowsActionResult>
   if (!res.path) {
     return { ok: false, summary: `No folder matched "${query}".` }
   }
+  if (findOnly) return { ok: true, summary: res.path, path: res.path }
   const sysRoot = process.env.SystemRoot ?? 'C:\\Windows'
   const explorer = winPath.join(sysRoot, 'explorer.exe')
   return launchDetached(explorer, [res.path], res.path)
@@ -694,7 +695,7 @@ async function runWindowsAction(req: WindowsActionRequest): Promise<WindowsActio
     const c = await currentCatalog()
     return { ok: true, summary: '', apps: c.apps.map(a => a.name), folders: c.folders.map(f => winPath.basename(f)).filter(Boolean) }
   }
-  if (req.action === 'open-folder') return openFolderInExplorer(String(req.target ?? ''))
+  if (req.action === 'open-folder' || req.action === 'find-folder') return openFolderInExplorer(String(req.target ?? ''), req.action === 'find-folder')
   const drv = getWin32()
   if (!drv) return { ok: false, summary: 'Native Windows control is unavailable on this platform.', error: 'win32 unavailable' }
 

@@ -42,6 +42,16 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .sb-label { font-family: var(--font-mono); font-size: 11px; line-height: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx2); }
   .sb-meta { font-size: 11px; line-height: 15px; color: var(--sb-meta); }
   .row:hover .sb-meta, .row[aria-current='true'] .sb-meta { color: var(--tx3); }
+  /* Sidebar Instances rows: right-align every status badge on one pixel column at rest and swap in row actions on hover/keyboard-focus/quick-send. */
+  .inst-status { white-space: nowrap; }
+  .row[data-instance] .inst-status-connected { color: var(--g-new); font-weight: 500; }
+  .inst-acts { display: none; flex: none; align-items: center; gap: 2px; }
+  .row[data-instance]:has(.inst-acts):hover .inst-status,
+  .row[data-instance]:has(.inst-acts):has(:focus-visible) .inst-status,
+  .row[data-instance][data-quick-open='true'] .inst-status { display: none; }
+  .row[data-instance]:has(.inst-acts):hover .inst-acts,
+  .row[data-instance]:has(.inst-acts):has(:focus-visible) .inst-acts,
+  .row[data-instance][data-quick-open='true'] .inst-acts { display: inline-flex; }
   /* Session status dots: always blue while working (both Warm and Cool), pulsing smoothly with a soft GPU-composited halo (no animated box-shadow = 0 style recalcs/sec). */
   @keyframes hw-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
   @keyframes hw-dot-halo { 0% { opacity: 0.55; transform: scale(1); } 100% { opacity: 0; transform: scale(2.1); } }
@@ -180,10 +190,12 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .context-menu-panel { background: color-mix(in oklab, var(--glass-menu-base) 98%, transparent); box-shadow: inset 0 0 0 1px var(--float-border), inset 0 1px 0 var(--float-hi), var(--menu-shadow); }
   .scrim { background: var(--scrim-bg); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
   .float-card { background: var(--float-card); box-shadow: inset 0 0 0 1px var(--ln-soft); }
-  .float-card-ac { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ac), inset 0 0 0 1px var(--ln-soft); }
-  .float-card-ps { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ps), inset 0 0 0 1px var(--ln-soft); }
-  .float-card-ng { background: var(--float-card); box-shadow: inset 2px 0 0 var(--ng), inset 0 0 0 1px var(--ln-soft); }
-  .float-card-rk { background: var(--float-card); box-shadow: inset 2px 0 0 var(--rk), inset 0 0 0 1px var(--ln-soft); }
+  /* A card that carries a status: a faint wash of its colour and an even hairline that follows the corner (rev 112). */
+  .float-card-ac, .float-card-ps, .float-card-ng, .float-card-rk { background: color-mix(in oklab, var(--card-tone) 6%, var(--float-card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--card-tone) 34%, transparent); }
+  .float-card-ac { --card-tone: var(--ac); }
+  .float-card-ps { --card-tone: var(--ps); }
+  .float-card-ng { --card-tone: var(--ng); }
+  .float-card-rk { --card-tone: var(--rk); }
   .float-well { background: var(--float-well); box-shadow: inset 0 0 0 1px var(--ln-soft); }
   /* The window's one tooltip (ui/Tooltips.tsx): crisp elevated surface above every other float, never in the pointer's way.
      One row for a short text, an even break for a longer one, the keys as caps after the words. */
@@ -204,8 +216,11 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .menu-item:hover, .menu-item[data-active='true'] { background: var(--sf3); color: var(--tx); }
   /* Reached with the keyboard, an item is filled like a hovered one and also ringed for clear non-colour focus feedback. */
   .menu-item:focus-visible { background: var(--sf3); color: var(--tx); outline: none; box-shadow: inset 0 0 0 1px var(--lnh); }
-  .menu-item[aria-current='true'] { background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); color: var(--tx); font-weight: 500; box-shadow: inset 2px 0 0 var(--ac); }
-  .menu-item[aria-current='true']:focus-visible { box-shadow: inset 2px 0 0 var(--ac), inset 0 0 0 1px var(--lnh); }
+  /* The one mark for the chosen row (rev 112), as the open canvas tab wears it: a soft accent tint and an even hairline that
+     follows the corner. Never a one-sided accent bar: on a rounded box it curls into a bracket. */
+  .is-sel, .menu-item[aria-selected='true'], .menu-item[aria-current='true'] { background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+  .menu-item[aria-current='true'] { color: var(--tx); font-weight: 500; }
+  .menu-item[aria-current='true']:focus-visible { box-shadow: inset 0 0 0 1px var(--lnh); }
   .menu-item:disabled { color: var(--n1); background: transparent; }
 
   /* Universal movable modal / floating-window chrome (rev 78, elevated solid pass rev 109).
@@ -223,26 +238,26 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px 14px; border-top: 1px solid var(--ln); background: var(--float-chrome); }
   .modal-foot .btn { height: 32px; padding: 0 14px; font-size: 13px; }
 
-  /* System-wide Workstation orbital loader: live Thinking Orb + rotating conic-gradient perimeter + dot-matrix harmonic constellation rail. */
+  /* System-wide Workstation loader, one row (rev 112): live Thinking Orb, wave bar in the accent and the text colour (white in
+     dark), then a pill with the metric. Rotating conic-gradient perimeter on a dot-matrix surface. */
   @keyframes hw-strand-a { from { transform: translateX(0); } to { transform: translateX(120px); } }
   @keyframes hw-strand-b { from { transform: translateX(0); } to { transform: translateX(-120px); } }
-  @keyframes hw-node-breathe {
-    0%, 100% { opacity: 0.38; transform: scale(0.76); }
-    45% { opacity: 1; transform: scale(1.22); }
-  }
+  /* A loading orb comes in only after a quarter second, as in browser tabs (`LOAD_SHOW_DELAY_MS`): a quick load does not flash it. */
+  @keyframes hw-appear { from { opacity: 0; } }
+  .appear-late { animation: hw-appear 0.2s 0.25s both; }
   .hw-orb-spin { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 0; }
   .hw-loader {
     --loader-ink: var(--ac);
-    --loader-ink2: var(--md-sub);
+    --loader-ink2: var(--tx);
     position: relative;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 9px 12px;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px 8px 8px;
     border-radius: var(--r-card);
     overflow: hidden;
     background:
-      radial-gradient(148px 92px at 26px 26px, color-mix(in oklab, var(--loader-ink) 18%, transparent), transparent 72%),
+      radial-gradient(148px 92px at 30px 50%, color-mix(in oklab, var(--loader-ink) 18%, transparent), transparent 72%),
       radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--ln2) 32%, transparent) 1px, transparent 1.2px) 0 0 / 14px 14px,
       color-mix(in oklab, var(--sf) 82%, var(--sunk));
     box-shadow: inset 0 1px 0 var(--glass-hi), var(--sh1);
@@ -267,63 +282,50 @@ input[type='checkbox'] { accent-color: var(--ac); }
     mask-composite: exclude;
     animation: hw-ring 4.4s linear infinite;
   }
-  .hw-loader[data-tone='danger'] { --loader-ink: var(--rk); --loader-ink2: var(--ng); }
-  .hw-loader[data-tone='info'] { --loader-ink: var(--g-new); --loader-ink2: var(--nu); }
+  .hw-loader[data-tone='danger'] { --loader-ink: var(--rk); }
+  .hw-loader[data-tone='info'] { --loader-ink: var(--g-new); }
   .hw-loader-orb {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 44px;
+    height: 44px;
     flex-shrink: 0;
     border-radius: 9999px;
     background: color-mix(in oklab, var(--sunk) 74%, var(--sf));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--loader-ink) 50%, var(--ln-soft)), 0 0 14px color-mix(in oklab, var(--loader-ink) 26%, transparent);
   }
-  .hw-loader-detail {
-    padding: 2px 7px;
+  /* No frame or fill behind the waves; both ends fade out so the moving strands never stop on a hard edge (rev 113). */
+  .hw-loader-rail {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 48px;
+    height: 40px;
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  }
+  .hw-loader-pill {
+    max-width: 60%;
+    flex-shrink: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 3px 8px;
     border-radius: var(--r-chip);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--tx);
     background: color-mix(in oklab, var(--bg) 76%, transparent);
     box-shadow: inset 0 0 0 1px var(--ln-soft);
   }
-  .hw-loader-rail {
-    position: relative;
-    height: 12px;
-    width: 100%;
-    overflow: hidden;
-    border-radius: var(--r-chip);
-    background: color-mix(in oklab, var(--sunk) 62%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ln) 48%, transparent);
-  }
   .hw-loader-wave { display: block; width: 100%; height: 100%; }
-  .hw-loader-axis { stroke: color-mix(in oklab, var(--ln2) 52%, transparent); stroke-width: 0.8; }
-  .hw-loader-strand path { fill: none; stroke-width: 1.3; stroke-linecap: round; }
+  .hw-loader-strand path { fill: none; stroke-width: 1.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
   .hw-loader-strand-a { will-change: transform; animation: hw-strand-a 5.4s linear infinite; }
-  .hw-loader-strand-a path { stroke: color-mix(in oklab, var(--loader-ink) 84%, transparent); }
+  .hw-loader-strand-a path { stroke: color-mix(in oklab, var(--loader-ink) 92%, transparent); }
   .hw-loader-strand-b { will-change: transform; animation: hw-strand-b 7.8s linear infinite; }
   .hw-loader-strand-b path { stroke: color-mix(in oklab, var(--loader-ink2) 72%, transparent); }
-  .hw-loader-nodes {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 10px;
-    pointer-events: none;
-  }
-  .hw-loader-nodes span {
-    width: 3.5px;
-    height: 3.5px;
-    border-radius: 9999px;
-    background: var(--loader-ink);
-    box-shadow: 0 0 6px color-mix(in oklab, var(--loader-ink) 68%, transparent);
-    will-change: transform, opacity;
-    animation: hw-node-breathe 2.6s ease-in-out infinite;
-  }
-  .hw-loader-nodes span:nth-child(odd) { background: color-mix(in oklab, var(--loader-ink2) 60%, var(--loader-ink)); }
   @media (prefers-reduced-motion: reduce) {
-    .hw-loader::before, .hw-loader-strand-a, .hw-loader-strand-b, .hw-loader-nodes span { animation: none; }
-    .hw-loader-nodes span { opacity: 0.65; transform: none; }
+    .hw-loader::before, .hw-loader-strand-a, .hw-loader-strand-b { animation: none; }
   }
 
   /* Browser zoom magnification HUD pill (rev 78). */
@@ -355,7 +357,7 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .know-grid { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   @container (min-width: 840px) { .know-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); overflow: hidden; } }
   /* E1: looping CSS motion rests while the window is not focused (main.tsx sets data-focus); it runs again the moment focus returns. */
-  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] .hw-loader::before, :root[data-focus='false'] :is(.hw-loader-strand-a, .hw-loader-strand-b), :root[data-focus='false'] .hw-loader-nodes span, :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
+  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] .hw-loader::before, :root[data-focus='false'] :is(.hw-loader-strand-a, .hw-loader-strand-b), :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
   /* Session metrics: the right slot holds the 2x2 metrics grid and crossfades cleanly to the circular voice visualizer
      while voice is active, without shifting the center column. Below 547 px it wraps under the band as a full-width strip. */
   .status-block { container-type: inline-size; }
@@ -400,6 +402,31 @@ input[type='checkbox'] { accent-color: var(--ac); }
      browser's own and is drawn here as two quiet strokes. `overflow: hidden` is what gives an element that grip. */
   .float-window { resize: both; overflow: hidden; }
   .float-window::-webkit-resizer { background: linear-gradient(135deg, transparent 0 46%, var(--ln2) 46% 54%, transparent 54% 68%, var(--ln2) 68% 76%, transparent 76%); background-size: 10px 10px; background-position: right 4px bottom 4px; background-repeat: no-repeat; }
+  html[data-dragging] webview { pointer-events: none; } /* `holdPages` in ui/frame.ts */
+  /* A popup in a window of its own (`ui/floatWindow.tsx`): it fills it, and its header is what Windows moves it by. */
+  body[data-float] { overflow: hidden; background: var(--float-chrome); }
+  body[data-float] > [data-float-box] > :first-child { position: fixed !important; inset: var(--rim-top, 1px) var(--rim-far, 0) var(--rim-far, 0) 0 !important; width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; transform: none !important; resize: none; border-radius: 0; box-shadow: none; }
+  body[data-float] > [data-float-box] > .modal-card:not(.flex) { overflow-y: auto; }
+  body[data-float] > [data-float-box] > .modal-card > :is(form, [role='dialog']) { height: 100%; }
+  body[data-float] > [data-float-box] > .modal-card > :is(form, [role='dialog']) > .modal-body { flex: 1; min-height: 0; overflow-y: auto; }
+  body[data-float] > [data-float-box] > :first-child :is(.modal-head, [data-modal-drag]) { -webkit-app-region: drag; cursor: default; }
+  body[data-float] > [data-float-box] > :first-child :is(.modal-head, [data-modal-drag]) :is(button, input, textarea, select, a) { -webkit-app-region: no-drag; }
+  body[data-float] > [data-float-box] > :first-child :is(.modal-head, [data-modal-drag]) .modal-grip { display: none; }
+  /* What it leaves behind: a dialog that waits for an answer still holds the app, any other lets it be used. */
+  .scrim:has(> [data-float-away]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .scrim:has(> [data-float-away='free']) { pointer-events: none; }
+  /* Dragged past the edge of the window: let go here, it goes there. */
+  [data-float-box][data-leaving] > :first-child { opacity: 0.6; outline: 2px dashed var(--ac); outline-offset: -2px; }
+  /* The canvas's file viewers inside the explorer's preview: their bar folds into as many rows as it needs, and leaves out
+     the path, which the panel's own head and the window's breadcrumb already say. */
+  .fx-viewer [data-file-bar] { height: auto; min-height: 36px; flex-wrap: wrap; padding-block: 3px; }
+  .fx-viewer [data-file-bar] > span.num.flex-1 { visibility: hidden; height: 0; }
+  .fx-viewer [data-file-out] { display: none; }
+  /* The crop's edge and handles: a light line with a dark one around it reads on any picture; the accent was lost on a blue one. */
+  .crop-box { box-shadow: 0 0 0 1px white, 0 0 0 2px black, 0 0 0 9999px var(--scrim-bg); }
+  .crop-handle::before { background: white; box-shadow: 0 0 0 1px black; }
+  /* Behind a picture, seen only where it is transparent: a dark logo on the dark panel could not be seen at all. */
+  .clear-check { background: repeating-conic-gradient(color-mix(in oklab, var(--tx) 58%, var(--bg)) 0 25%, color-mix(in oklab, var(--tx) 46%, var(--bg)) 0 50%) 0 0 / 16px 16px; }
   /* What waits for the user (an approval, a question) wears the alert colour of the orb as a ring that turns. The ring is a
      pseudo-element of a wrapper, not of the card: the card scrolls, and a ring inside it would scroll away. */
   .alert-ring { position: relative; border-radius: var(--r-card); box-shadow: 0 0 26px color-mix(in oklab, var(--rk) 38%, transparent); }
@@ -447,8 +474,8 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .prose-hw table { width: 100%; border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; }
   .prose-hw th { text-align: left; font-weight: 500; color: var(--act); background: var(--sf); padding: 6px 10px; text-wrap: pretty; box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--ac) 40%, transparent); }
   /* A callout (`> [!KIND]`) wears the colour of what it says: note is neutral, tip is good news, important is the accent, warning is
-     caution, caution is what failed or needs him. */
-  .prose-hw .md-alert { --alert: var(--nu); padding: 8px 12px; border-radius: var(--r-card); background: color-mix(in oklab, var(--alert) 9%, var(--sf)); box-shadow: inset 3px 0 0 var(--alert); }
+     caution, caution is what failed or needs the user. */
+  .prose-hw .md-alert { --alert: var(--nu); padding: 8px 12px; border-radius: var(--r-card); background: color-mix(in oklab, var(--alert) 9%, var(--sf)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--alert) 36%, transparent); }
   .prose-hw .md-alert[data-alert='tip'] { --alert: var(--ps); }
   .prose-hw .md-alert[data-alert='important'] { --alert: var(--act); }
   .prose-hw .md-alert[data-alert='warning'] { --alert: var(--ng); }
@@ -461,15 +488,14 @@ input[type='checkbox'] { accent-color: var(--ac); }
 }
 
 /* Settings: a page is a stack of cards, one per section; a row is label and explanation on the left, its control on the
-   right. A changed value carries a thin accent edge, so a page that has been tuned reads at a glance. */
+   right. A changed value carries a small accent square, so a page that has been tuned reads at a glance. */
 @layer components {
   .set-card { background: var(--sf); border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--ln-soft); }
   .set-card-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 14px; box-shadow: inset 0 -1px 0 var(--ln-soft); }
   .set-row { padding: 14px 18px; }
   .set-row + .set-row { box-shadow: inset 0 1px 0 var(--ln-soft); }
-  .set-row[data-changed='true'] { box-shadow: inset 2px 0 0 var(--set-mark); }
-  .set-row + .set-row[data-changed='true'] { box-shadow: inset 2px 0 0 var(--set-mark), inset 0 1px 0 var(--ln-soft); }
-  .set-card { --set-mark: color-mix(in oklch, var(--ac) 50%, transparent); }
+  .set-row[data-changed='true'] { position: relative; }
+  .set-row[data-changed='true']::before { content: ''; position: absolute; left: 7px; top: 21px; width: 5px; height: 5px; border-radius: 1px; background: var(--ac); }
   .set-row p, .set-card-head p { text-wrap: balance; }
   .set-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-chip); font-size: 12px; line-height: 16px; }
   .set-fold > summary { list-style: none; }
@@ -567,4 +593,244 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .file-badge[data-tone='rk'] { background: color-mix(in oklab, var(--rk) 8%, var(--sf)); color: color-mix(in oklab, var(--rk) 78%, var(--tx)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rk) 38%, transparent); }
   .file-thumb-card { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-card); background: var(--sf); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--sh1); transition: background var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
   .file-thumb-card:hover { background: var(--sf2); box-shadow: inset 0 0 0 1px var(--ln2), var(--shc); }
+
+  /* Kanban (rev 114): five stage columns that fill the canvas; a stage's lanes stack inside its column. The floor is the
+     page, a column one step down, a card two steps up. Every button, menu and field is the house one. */
+  .kb-root { container-type: inline-size; }
+  .kb-board { display: grid; flex: 1 1 0; grid-template-columns: repeat(var(--kb-cols), minmax(0, 1fr)); gap: 10px; min-height: 0; padding: 12px; }
+  .kb-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: var(--r-card); background: var(--sb); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .kb-scroll { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; }
+  /* A canvas too narrow for five readable columns: they flow into rows and the board scrolls down, so no lane hides sideways. */
+  @container (max-width: 1060px) {
+    .kb-board { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); grid-auto-rows: max-content; overflow-y: auto; }
+    .kb-scroll { flex: none; overflow: visible; }
+  }
+  .kb-head, .kb-subhead { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 6px 0 12px; }
+  .kb-head { height: 38px; }
+  .kb-subhead { height: 30px; }
+  .kb-lane { display: flex; flex: none; flex-direction: column; border-radius: var(--r-card); transition: background var(--dur-xs) var(--ease), opacity var(--dur-xs) var(--ease); }
+  .kb-lane:last-child { flex: 1 0 auto; }
+  .kb-lane + .kb-lane { border-radius: 0; border-top: 1px solid var(--ln-soft); }
+  .kb-lane[data-drop='no'] { opacity: 0.5; }
+  .kb-lane[data-drop='no'][data-over] { opacity: 1; }
+  .kb-lane[data-drop='yes'] { background: color-mix(in oklab, var(--ac) 4%, transparent); }
+  .kb-lane[data-drop='yes'][data-over] { background: color-mix(in oklab, var(--ac) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+  .kb-cards { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 10px; }
+  .kb-add { padding: 0 8px 10px; }
+  .kb-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 10px 12px; border-radius: var(--r-card); background: var(--sf); box-shadow: inset 0 0 0 1px var(--ln-soft), var(--sh1); cursor: pointer; transition: background var(--dur-xs) var(--ease), box-shadow var(--dur-xs) var(--ease); }
+  .kb-card:hover { background: var(--sf2); box-shadow: inset 0 0 0 1px var(--ln2), var(--sh1); }
+  .kb-card:has(> div > button:focus-visible) { box-shadow: inset 0 0 0 1px var(--lnh); }
+  .kb-card > div > button:focus-visible { outline: none; }
+  .kb-card[data-done] { gap: 2px; padding-block: 7px; background: var(--bg2); box-shadow: inset 0 0 0 1px var(--ln-soft); }
+  .kb-card[data-done]:hover { background: var(--sf); }
+  .kb-card[data-menu] { background: var(--sf2); box-shadow: inset 0 0 0 1px var(--lnh); }
+  .kb-card[data-selected] { background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+  .kb-card[data-dragging] { opacity: 0.4; }
+  .kb-fact { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  /* The tick shows on the card under the pointer, on a focused card, and on all once one is picked. */
+  .kb-tick { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; border-radius: var(--r-chip); color: var(--aci); box-shadow: inset 0 0 0 1px var(--lnh); opacity: 0; transition: opacity var(--dur-xs) var(--ease); }
+  .group:hover .kb-tick, .group:focus-within .kb-tick, .kb-tick[data-always] { opacity: 1; }
+  .kb-tick[aria-checked='true'] { background: var(--ac); box-shadow: none; opacity: 1; }
+  /* An agent at work: a light runs round the card's edge. Amber and slow when its signal is lost; accent while Hermes plans. */
+  .kb-card[data-arc]::after {
+    content: ''; position: absolute; inset: 0; padding: 1px; border-radius: inherit; pointer-events: none;
+    background: conic-gradient(from var(--kb-arc-angle, 0deg), transparent 0deg, transparent 220deg, var(--kb-arc-color, var(--ps)) 310deg, transparent 360deg);
+    -webkit-mask: linear-gradient(var(--tx) 0 0) content-box, linear-gradient(var(--tx) 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: kb-arc-spin 4.4s linear infinite;
+  }
+  .kb-card[data-arc='stale'] { --kb-arc-color: var(--ng); }
+  .kb-card[data-arc='stale']::after { animation-duration: 9s; }
+  .kb-card[data-arc='busy'] { --kb-arc-color: var(--ac); }
+  html[data-focus='false'] .kb-card::after { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) { .kb-card::after { animation: none; } }
+  .kb-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: var(--r-chip); font-size: 12px; line-height: 1; background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); color: var(--tx); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+  .kb-chip:hover { background: var(--sf3); }
+  /* The path of a card, for an empty board: five steps joined by arrows. */
+  .kb-path { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 26px; }
+  .kb-path li { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--r-card); background: var(--sf); box-shadow: inset 0 0 0 1px var(--ln-soft); text-wrap: balance; }
+  .kb-path li + li::before { content: ''; position: absolute; left: -17px; top: 50%; width: 6px; height: 6px; border: solid var(--lnh); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
+  .kb-table { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: 12px; line-height: 16px; }
+  .kb-table th { position: sticky; top: 0; z-index: 1; height: 32px; padding: 0 10px; background: var(--sb); color: var(--tx3); font-weight: 500; box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .kb-table td { height: 38px; padding: 5px 10px; border-bottom: 1px solid var(--ln-soft); }
+  .kb-table tbody tr { cursor: pointer; }
+  .kb-table tbody tr:hover:not(.is-sel) { background: var(--plate); }
+  /* A property of the open card: its name at the left, its control filling the rest, all names on one edge. */
+  .kb-prop { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 30px; font-size: 12px; color: var(--tx3); }
+  .kb-choice { display: flex; flex-direction: column; gap: 2px; text-wrap: balance; padding: 9px 11px; border-radius: var(--r-control); text-align: left; background: var(--float-well); box-shadow: inset 0 0 0 1px var(--ln-soft); transition: background var(--dur-xs) var(--ease); }
+  .kb-choice:hover { background: var(--sf2); }
+  .kb-choice[aria-checked='true'] { background: color-mix(in oklab, var(--ac) 13%, var(--sf2)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ac) 42%, transparent); }
+
+  /* Model Lab. Its own width decides the layout, not the window's: a rail for the setup, answers beside each other, and the analysis
+     under them; the charts fold to fewer columns as the part beside the rail (`mlmain`) narrows. */
+  .ml { container: ml / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--tx); }
+  .ml-bar { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; background: var(--sb); box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .ml-compare { display: flex; flex: 1; min-height: 0; }
+  .ml-setup { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--sb); }
+  .ml-setup-body { flex: 1; min-height: 0; padding: 0 16px; overflow-y: auto; }
+  /* Right after the prompt, and still in view when a low window scrolls the prompt away. */
+  .ml-setup-run { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px; padding: 0 16px 16px; background: var(--sb); }
+  .ml-setup-run + .ml-field { border-top: 1px solid var(--ln-soft); }
+  .ml-field { display: flex; flex-direction: column; gap: 8px; padding: 16px 0; }
+  .ml-field + .ml-field { border-top: 1px solid var(--ln-soft); }
+  .ml-prompt { display: block; height: 164px; min-height: 84px; resize: vertical; overflow-y: auto; font-size: 13px; line-height: 20px; }
+  .ml-system { display: block; height: 58px; min-height: 40px; resize: vertical; overflow-y: auto; font-size: 13px; line-height: 20px; }
+  .ml-check { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--tx2); }
+  .ml-check input { accent-color: var(--ac); }
+  .ml-add-row { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 32px; border: 1px dashed var(--ln2); border-radius: var(--r-control); font-size: 13px; font-weight: 500; color: var(--tx2); transition: background var(--dur-xs) var(--ease), color var(--dur-xs) var(--ease); }
+  .ml-add-row:hover { background: var(--sf2); color: var(--tx); }
+  .ml-main { container: mlmain / inline-size; height: 100%; min-width: 0; min-height: 0; }
+
+  .ml-answer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .ml-answer > header { display: flex; flex-shrink: 0; align-items: center; flex-wrap: wrap; gap: 0 10px; padding: 8px 10px 8px 16px; box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .ml-answer h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--tx); }
+  .ml-answer header p { flex: 1 1 190px; font-size: 12px; line-height: 16px; color: var(--tx3); }
+  .ml-answer-body { flex: 1; min-height: 0; padding: 16px; overflow-y: auto; font-size: 14px; line-height: 22px; }
+  .ml-answer-body > .prose-hw { max-width: 76ch; }
+  .ml-score { flex-shrink: 0; min-width: 40px; padding: 2px 7px; border-radius: var(--r-control); background: var(--sf2); font-family: var(--font-mono); font-size: 14px; line-height: 20px; font-weight: 600; text-align: center; color: var(--tx); font-variant-numeric: tabular-nums; }
+  .ml-note { display: flex; gap: 10px; margin-bottom: 12px; padding: 12px; border-radius: var(--r-card); background: var(--sf); font-size: 13px; line-height: 19px; }
+  .ml-note[data-tone='rk'] { background: color-mix(in oklab, var(--rk) 9%, var(--sf)); }
+  .ml-note[data-tone='ng'] { background: color-mix(in oklab, var(--ng) 9%, var(--sf)); }
+  .ml-thinking { margin-bottom: 12px; font-size: 12px; color: var(--tx3); }
+  .ml-thinking summary { width: fit-content; cursor: pointer; border-radius: var(--r-chip); }
+  .ml-thinking summary:hover { color: var(--tx); }
+  .ml-thinking pre { margin-top: 8px; max-height: 260px; padding: 10px 12px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--r-control); background: var(--well); font-family: var(--font-mono); line-height: 18px; }
+  .ml-empty { display: grid; place-items: center; min-height: 96px; height: 100%; padding: 16px; text-align: center; font-size: 13px; color: var(--tx3); }
+
+  .ml-band { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 40px; padding: 4px 12px; background: var(--sb); box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .ml-start { display: flex; flex-direction: column; gap: 12px; min-height: 100%; padding: 12px; }
+  .ml-start > * { flex: none; }
+  .ml-takeaway { padding: 4px 4px 0; font-size: 16px; line-height: 22px; font-weight: 500; color: var(--tx); }
+  .ml-duo, .ml-trio { display: grid; gap: 12px; }
+  .ml-start > .ml-duo { flex: 1 1 430px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); min-height: 430px; max-height: 760px; }
+  .ml-start > .ml-trio { flex: 1 1 300px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); min-height: 300px; max-height: 560px; }
+  .ml-section { --ml-plot: var(--sf); --ml-field: var(--sb); display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: var(--r-card); background: var(--sf); box-shadow: var(--shc); }
+  .ml-section > header { display: flex; flex-shrink: 0; align-items: center; gap: 9px; min-height: 42px; padding: 8px 16px; box-shadow: inset 0 -1px 0 var(--ln-soft); }
+  .ml-section h3 { flex-shrink: 0; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--tx); }
+  .ml-section-body { flex: 1; min-height: 0; padding: 14px 16px 16px; overflow: auto; }
+
+  .ml-plot { position: relative; width: 100%; height: 100%; min-height: 220px; overflow: hidden; }
+  .ml-svg { position: absolute; inset: 0; display: block; }
+  .ml-axis { fill: var(--tx2); color: var(--tx2); font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+  .ml-name { fill: var(--tx); font-family: var(--font-sans); font-size: 14px; font-weight: 600; }
+  /* The mark is small, the target is not. */
+  .ml-mark { position: absolute; display: grid; place-items: center; width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+  .ml-mark::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); opacity: 0.75; }
+  .ml-mark:hover::after { width: 12px; height: 12px; background: var(--tx); opacity: 1; }
+  .ml-mark[aria-disabled='true'] { cursor: default; }
+  .ml-dots { display: flex; flex-direction: column; justify-content: space-evenly; gap: 6px; height: 100%; }
+  .ml-dots-row { display: grid; flex: 0 1 60px; align-items: center; gap: 0 10px; min-height: 24px; }
+  .ml-dots-track { position: relative; height: 100%; min-height: 24px; max-height: 44px; border-radius: var(--r-chip); background: var(--ml-field); }
+  .ml-dots-track > i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ln-soft); }
+  .ml-dots-track > u { position: absolute; top: 22%; bottom: 22%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--tx3); opacity: 0.32; }
+  .ml-dots-track > b { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--tx3); }
+  .ml-dots-track > span { position: absolute; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--ml-field); }
+
+  /* One row per model: the figures stand in columns, so another model makes the board longer and never tighter. */
+  .ml-board { width: 100%; min-width: 1000px; table-layout: fixed; border-collapse: collapse; }
+  .ml-board thead th { height: 30px; padding: 0 0 6px 14px; vertical-align: bottom; text-align: right; font-size: 12px; line-height: 15px; font-weight: 500; color: var(--tx3); }
+  .ml-board tbody th, .ml-board td { height: 60px; padding: 8px 0 8px 14px; border-top: 1px solid var(--ln-soft); text-align: right; white-space: nowrap; }
+  .ml-board tbody tr:hover > * { background: var(--plate); }
+  .ml-board th:first-child { width: 23%; padding-left: 8px; text-align: left; }
+  .ml-board tbody th { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--tx); }
+  .ml-board td { font-family: var(--font-mono); font-size: 14px; line-height: 20px; color: var(--tx); font-variant-numeric: tabular-nums; }
+  .ml-board td:last-child, .ml-board th:last-child { padding-right: 8px; }
+  .ml-board .ml-board-x { width: 44px; }
+  .ml-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--tx3); }
+  .ml-big { font-size: 20px; font-weight: 600; }
+  .ml-board-card { flex: none; }
+  .ml-board-card > .ml-section-body { padding: 10px 12px 12px; }
+  .ml-board-jobs tbody th, .ml-board-jobs td { height: 46px; padding-top: 6px; padding-bottom: 6px; }
+  .ml-board-jobs th, .ml-board-jobs td { text-align: left !important; }
+  .ml-board-jobs th:first-child { width: 15%; } .ml-board-jobs th:nth-child(4) { width: 14%; } .ml-board-jobs th:nth-child(5) { width: 21%; } .ml-board-jobs th:last-child { width: 88px; }
+
+  .ml-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; line-height: 18px; }
+  .ml-cellbar { display: flex; height: 4px; margin-top: 5px; overflow: hidden; border-radius: 2px; background: var(--ml-field); }
+  .ml-board td:not(.ml-board-jobs td) > .ml-cellbar { justify-content: flex-end; }
+  .ml-cellbar i { border-radius: inherit; }
+  .ml-best { font-weight: 600; color: var(--ps); }
+  .ml-table th, .ml-table td { height: 36px; padding: 5px 6px; text-align: right; white-space: nowrap; }
+  .ml-table thead th { position: sticky; top: 0; z-index: 1; height: 28px; background: var(--sf); font-weight: 500; color: var(--tx3); }
+  .ml-table th:first-child { padding-left: 0; text-align: left; }
+  .ml-table tbody th { font-weight: 500; color: var(--tx); }
+  .ml-table tbody tr > * { border-top: 1px solid var(--ln-soft); }
+  .ml-table tbody tr:hover > * { background: var(--plate); }
+  .ml-table td { font-family: var(--font-mono); color: var(--tx2); font-variant-numeric: tabular-nums; }
+  .ml-table th:first-child { width: 40%; }
+  .ml-runs th:nth-child(n+3):nth-child(-n+4), .ml-runs td:nth-child(n+2):nth-child(-n+4), .ml-runs th:nth-child(2) { text-align: left; }
+  .ml-runs th:first-child { width: 26%; } .ml-runs th:nth-child(2) { width: 150px; } .ml-runs th:nth-child(4) { width: 20%; } .ml-runs th:nth-child(5) { width: 90px; } .ml-runs th:nth-child(6) { width: 84px; }
+  .ml-jobs th:first-child { width: 20%; } .ml-jobs th:nth-child(2) { width: auto; text-align: left; } .ml-jobs th:nth-child(3) { width: 72px; } .ml-jobs th:nth-child(4) { width: 80px; } .ml-jobs th:nth-child(5) { width: 64px; }
+  .ml-models th:first-child { width: 32%; } .ml-models th:nth-child(2) { width: 15%; text-align: left; } .ml-models th:nth-child(8) { width: 92px; }
+  .ml-tag { flex-shrink: 0; padding: 1px 6px; border-radius: var(--r-chip); background: var(--sf3); font-size: 12px; font-weight: 400; color: var(--tx2); }
+  .ml-share { display: flex; gap: 1px; height: 8px; margin-bottom: 3px; }
+  .ml-share i { min-width: 2px; border-radius: 1px; }
+
+  .ml-judge { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px 40px; padding: 20px; }
+  .ml-judge > .ml-note, .ml-judge > .ml-empty { grid-column: 1 / -1; }
+  .ml-verdict { display: flex; flex-direction: column; gap: 10px; max-width: 72ch; font-size: 13px; line-height: 20px; color: var(--tx2); }
+  .ml-ranks { display: flex; flex-direction: column; }
+  .ml-ranks li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 14px; padding: 12px 0; font-size: 13px; line-height: 20px; color: var(--tx2); }
+  .ml-ranks li:first-child { padding-top: 0; }
+  .ml-ranks li + li { border-top: 1px solid var(--ln-soft); }
+  .ml-ranks .ml-score { align-self: start; }
+  .ml-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; gap: 12px; overflow-y: auto; }
+  .ml-diff-side { height: fit-content; min-height: 100%; padding: 12px 14px; border-radius: var(--r-card); background: var(--sf); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; line-height: 19px; color: var(--tx2); }
+  .ml-del { border-radius: 2px; background: color-mix(in oklab, var(--ng) 18%, transparent); color: var(--tx); }
+  .ml-add { border-radius: 2px; background: color-mix(in oklab, var(--ps) 18%, transparent); color: var(--tx); }
+
+  .ml-results { display: grid; grid-template-columns: clamp(270px, 20cqw, 380px) minmax(0, 1fr); flex: 1; min-height: 0; }
+  .ml-routes { display: flex; flex-direction: column; padding: 16px 8px; overflow-y: auto; background: var(--sb); box-shadow: inset -1px 0 0 var(--ln-soft); }
+  .ml-routes > .row { flex-shrink: 0; }
+  .ml-results-main { display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 16px 20px 24px; overflow-y: auto; }
+  .ml-results-main > * { flex-shrink: 0; }
+  .ml-results-main > .ml-empty { flex: 1; }
+  .ml-results-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); flex: 3 1 340px !important; gap: 12px; min-height: 340px; max-height: 640px; }
+  .ml-results-top + .ml-section { flex: 2 0 auto !important; }
+  .ml-usage { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; padding: 16px 20px 20px; overflow-y: auto; }
+  /* The chart takes the height the tables leave. */
+  .ml-usage-grid { display: grid; grid-template: minmax(280px, 1fr) auto / repeat(2, minmax(0, 1fr)); flex: 1 0 auto; gap: 12px; }
+  .ml-usage-days { grid-column: 1 / -1; }
+  .ml-days { display: flex; flex-direction: column; height: 100%; min-height: 200px; padding: 10px 0 0 48px; }
+  .ml-days-plot { position: relative; display: flex; flex: 1; align-items: flex-end; gap: clamp(1px, 0.25cqw, 6px); min-height: 0; }
+  .ml-days-plot > i { position: absolute; left: 0; right: 0; height: 1px; background: var(--ln-soft); font-style: normal; }
+  .ml-days-plot > i > span { position: absolute; right: calc(100% + 8px); top: -8px; }
+  .ml-day { position: relative; display: flex; flex: 1; flex-direction: column-reverse; gap: 1px; height: 100%; }
+  .ml-day:hover { background: var(--plate); }
+  .ml-day > span { flex-shrink: 0; min-height: 1px; }
+  .ml-days-axis { display: flex; flex-shrink: 0; gap: clamp(1px, 0.25cqw, 6px); height: 22px; padding-top: 6px; }
+  .ml-days-axis > span { display: flex; justify-content: center; flex: 1; width: 0; overflow: visible; white-space: nowrap; }
+
+  @container ml (max-width: 1500px) {
+    .ml-results-top { grid-template-columns: minmax(0, 1fr); flex: none !important; max-height: none; }
+    .ml-results-top > :first-child { height: 340px; }
+    .ml-usage-grid { display: flex; flex-direction: column; }
+    .ml-usage-days { height: 300px; }
+  }
+  @container mlmain (max-width: 980px) {
+    .ml-start > .ml-trio { flex: none; grid-template: 320px 300px / repeat(2, minmax(0, 1fr)); max-height: none; }
+    .ml-trio > :last-child { grid-column: 1 / -1; }
+  }
+  @container mlmain (max-width: 720px) {
+    .ml-start > .ml-duo, .ml-start > .ml-trio { flex: none; grid-template: none / minmax(0, 1fr); grid-auto-rows: 340px; max-height: none; }
+    .ml-judge { grid-template-columns: minmax(0, 1fr); }
+  }
+  /* Narrow: the outer panels become plain blocks. The panel library writes its layout inline, hence the !important. */
+  .ml-compare[data-narrow] { display: block; overflow-y: auto; }
+  .ml-compare[data-narrow] > [data-panel-group] { display: block !important; height: auto !important; overflow: visible !important; }
+  .ml-compare[data-narrow] > [data-panel-group] > [data-panel] { overflow: visible !important; }
+  .ml-compare[data-narrow] > [data-panel-group] > [data-panel]:has(> [inert]), .ml-compare[data-narrow] > [data-panel-group] > [data-panel-resize-handle-id] { display: none !important; }
+  .ml-compare[data-narrow] .ml-setup-body { flex: none; overflow: visible; }
+  .ml-compare[data-narrow] .ml-main:has([data-panel-group]) { height: 1100px; }
+  .ml-narrow { display: none; }
+  @container ml (max-width: 940px) {
+    .ml-narrow { display: inline-flex; }
+    .ml-results { display: block; overflow-y: auto; }
+    .ml-results-main { overflow: visible; }
+    .ml-section-body { overflow-x: auto; }
+    .ml-table { min-width: 680px; }
+    .ml-band { flex-wrap: wrap; }
+  }
 }
+
+@property --kb-arc-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes kb-arc-spin { from { --kb-arc-angle: 0deg; } to { --kb-arc-angle: 360deg; } }

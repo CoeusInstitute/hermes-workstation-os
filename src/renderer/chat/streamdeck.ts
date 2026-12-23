@@ -14,6 +14,7 @@ import { useSettings } from '../settings/useSettings'
 import { focusCompose, focusedCompose, onFocusCompose } from './ChatContext'
 import type { TurnState } from './reduceTurn'
 import { type ChatStore, useChat } from './useChat'
+import { dialogOpen } from '../ui/host'
 
 /**
  * Renderer half of the Stream Deck bridge.
@@ -364,7 +365,7 @@ export function watchStreamDeck(): () => void {
       getComposer: store => composerFor(store),
       selectNewSession: () => useSessions.getState().select(null),
       focusMain: () => focusCompose(useChat),
-      modalOpen: () => Boolean(document.querySelector('.scrim'))
+      modalOpen: () => dialogOpen('.scrim')
     })
   )
 

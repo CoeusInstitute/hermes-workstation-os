@@ -31,6 +31,7 @@ interface InstancesState {
   error: string | null
   load(force?: boolean): Promise<void>
   select(id: string): Promise<boolean>
+  wake(id: string): Promise<{ ok: boolean; state?: HermesInstance['state']; error?: string }>
   quickSend(id: string, message: string): Promise<{ ok: boolean; reply?: string; sessionId?: string; error?: string }>
   applySnapshot(snapshot: InstancesSnapshot): void
 }
@@ -110,6 +111,15 @@ export const useInstances = create<InstancesState>((set, get) => ({
     } catch (error) {
       set({ switching: false, error: String((error as Error)?.message ?? error) })
       return false
+    }
+  },
+  wake: async id => {
+    const api = window.instances
+    if (!api?.wake) return { ok: false, error: 'Instance wake unavailable' }
+    try {
+      return await api.wake(id)
+    } catch (error) {
+      return { ok: false, error: String((error as Error)?.message ?? error) }
     }
   },
   quickSend: async (id, message) => {

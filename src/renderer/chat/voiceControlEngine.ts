@@ -39,6 +39,11 @@ import { useBookmarks } from '../viewport/bookmarks'
 import { getTabCandidates, holdMovedTab, pilotTabs, runDirectCanvas } from '../viewport/bridgeHost'
 import { restoreLoadoutWindows, useLoadouts } from '../viewport/loadouts'
 import { knownSites } from '../viewport/sites'
+import { explorerLine, voiceExplorer } from '../explorer/explorerBridge'
+import { closeExplorer, frontWindow, showExplorer, useExplorer } from '../explorer/useExplorer'
+import { useKanbanStore } from '../kanban/useKanbanStore'
+import { bringUp } from '../ui/host'
+import { useLabAsk } from '../viewport/useModelLab'
 import { terminalFor } from '../viewport/terminalRegistry'
 import { openSettings, useTabs } from '../viewport/useTabs'
 import { useWorkflowRecord } from '../viewport/useWorkflowRecord'
@@ -50,6 +55,7 @@ import { isSpeaking, playDataUrl, speak as speakReply, stop as stopSpeech } from
 import { composerFor, notifyStreamDeck } from './streamdeck'
 import { workstationTag } from './transcriptLogic'
 import { useChat } from './useChat'
+import { useRapidAsk } from './useRapidAsk'
 import { useVoicePrefs } from './voicePrefs'
 
 const STORAGE_KEY = 'hermes-workstation:v1:voice-control'
@@ -319,7 +325,8 @@ function buildRouteContext(locked: LockedTarget, prefs: VoiceControlPrefs) {
     surfaceChoice: prefs.surfaceChoice,
     installedApps: state.installedApps,
     pinnedFolders: state.pinnedFolders,
-    usedSites: knownSites().map(s => s.host)
+    usedSites: knownSites().map(s => s.host),
+    explorerOpen: useExplorer.getState().windows.length > 0
   }
 }
 
@@ -351,7 +358,7 @@ function stageIntoComposer(text: string, newSession: boolean, autoSubmit = false
     const receiptNote = useVoiceControl.getState().consumeReceiptContext(text, newSession)
     const plain = receiptNote ? `${text}\n\n${receiptNote}` : text
     // Attach live Workstation tab tag just like `Composer.submit()` so Hermes always sees open Canvas tabs!
-    const tagged = plain.startsWith('/') ? plain : plain + workstationTag(pilotTabs(), knownSites().map(s => s.host))
+    const tagged = plain.startsWith('/') ? plain : plain + workstationTag(pilotTabs(), knownSites().map(s => s.host), explorerLine())
     const useVoiceRoute = !prefs.deepUseSessionModel
     const wasBusy = store.getState().turn.busy
     void store.getState().send(tagged, undefined, useVoiceRoute).then(
@@ -397,6 +404,13 @@ async function sleepInactiveViaViewport(): Promise<number> {
   })
 }
 
+async function openRapid(): Promise<void> {
+  const rapid = useRapidAsk.getState()
+  rapid.openWindow()
+  bringUp('rapid')
+  if (!rapid.loaded) await rapid.load()
+}
+
 async function executeDirectAction(
   action: DirectAction,
   locked: LockedTarget,
@@ -433,7 +447,13 @@ async function executeDirectAction(
         case 'open-artifacts': useTabs.getState().openArtifacts(); return { summary: 'Opened Artifacts' }
         case 'open-project': useTabs.getState().openProject(); return { summary: 'Opened Project tab' }
         case 'open-capabilities': useTabs.getState().openCapabilities(); return { summary: 'Opened Capabilities' }
-        case 'open-model-lab': useTabs.getState().openModelLab(); return { summary: 'Opened Model Lab' }
+        case 'open-explorer': bringUp(`fx:${showExplorer()}`); return { summary: 'Opened the file explorer' }
+        case 'close-explorer': { const w = frontWindow(); return { summary: !w ? 'No explorer is open' : closeExplorer(w.id) ? 'Closed the explorer' : 'The preview has edits that are not saved' } }
+        case 'open-rapid': await openRapid(); return { summary: 'Opened Rapid Response' }
+        case 'close-rapid': useRapidAsk.getState().closeWindow(); return { summary: 'Closed Rapid Response' }
+        case 'new-rapid': await openRapid(); await useRapidAsk.getState().createTab(); return { summary: 'New Rapid Response chat' }
+        case 'open-model-lab': bringUp(); useTabs.getState().openModelLab(); return { summary: 'Opened Model Lab' }
+        case 'open-kanban': bringUp(); useTabs.getState().openKanban(); return { summary: 'Opened Kanban' }
         case 'clip-page': {
           const cur = locked.tab
           if (!cur || (cur.kind !== 'web' && cur.kind !== 'mail')) throw new Error('Open a web tab first to clip it to Notes-Vault.')
@@ -525,6 +545,9 @@ async function executeDirectAction(
           const key = step.target.trim().toLowerCase()
           if (key === 'graph') useTabs.getState().activate('graph')
           else if (key === 'model-lab' || key === 'model lab') useTabs.getState().openModelLab()
+          else if (key === 'kanban') useTabs.getState().openKanban()
+          else if (key === 'explorer') bringUp(`fx:${showExplorer()}`)
+          else if (key === 'rapid') await openRapid()
           else if (key === 'artifacts') useTabs.getState().openArtifacts()
           else if (key === 'project') useTabs.getState().openProject()
           else if (key === 'capabilities') useTabs.getState().openCapabilities()
@@ -750,7 +773,7 @@ async function executeDirectAction(
       return { summary: res.summary }
     }
     case 'win-open-folder': {
-      const res = await window.voiceControl.windowsAct({ action: 'open-folder', target: action.query })
+      const res = await window.voiceControl.windowsAct({ action: action.windows ? 'open-folder' : 'find-folder', target: action.query })
       if (res.ambiguous?.length) {
         return {
           summary: res.summary,
@@ -762,13 +785,38 @@ async function executeDirectAction(
               id: `folder-${idx}`,
               label: folderPath,
               spokenMatches: [folderPath, String(idx + 1), idx === 0 ? 'first' : idx === 1 ? 'second' : 'third'],
-              decision: { lane: 'direct', actions: [{ kind: 'win-open-folder', query: folderPath }], label: `Open ${folderPath}` }
+              decision: { lane: 'direct', actions: [{ kind: 'win-open-folder', query: folderPath, ...(action.windows ? { windows: true as const } : {}) }], label: `Open ${folderPath}` }
             }))
           }
         }
       }
       if (!res.ok) throw new Error(res.summary)
+      if (!action.windows && res.path) { bringUp(`fx:${showExplorer(res.path)}`); return { summary: `Opened ${res.path}` } }
       return { summary: res.summary }
+    }
+    case 'explorer': return { summary: voiceExplorer(action.action, action.query) }
+    case 'rapid-ask': {
+      await openRapid()
+      const { activeTabId, send } = useRapidAsk.getState()
+      if (!activeTabId) throw new Error('Rapid Response has no chat open.')
+      void send(activeTabId, action.text) // the answer streams in its own window
+      return { summary: 'Asked Rapid Response' }
+    }
+    case 'kanban': {
+      const board = useKanbanStore.getState()
+      bringUp()
+      useTabs.getState().openKanban()
+      if (action.action === 'new-card') { board.requestNewTask('ready', action.text); return { summary: 'New card is open to check and create' } }
+      if (action.action === 'search') { board.setFilter('search', action.text ?? ''); return { summary: `Searching Kanban for "${action.text}"` } }
+      if (action.action === 'clear-search') { board.clearFilters(); return { summary: 'Cleared the Kanban filters' } }
+      await board.refreshAll()
+      return { summary: 'Refreshed Kanban' }
+    }
+    case 'model-lab': {
+      bringUp()
+      useTabs.getState().openModelLab()
+      useLabAsk.setState(s => ({ asks: [...s.asks, { action: action.action, text: action.text }] }))
+      return { summary: `Model Lab: ${action.action}` }
     }
     case 'win-focus-window': {
       const res = await window.voiceControl.windowsAct({ action: 'focus-window', target: action.target, approvedApps: prefs.approvedApps })

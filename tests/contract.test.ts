@@ -60,7 +60,7 @@ it('distinguishes absent, partial, disabled, mismatched and enabled integrations
     cpSync('skills', target, { recursive: true })
     const state = (rows: unknown[]) => inspect(process.cwd(), home, rows)
     const missing = state([])
-    expect(Object.values(missing.skillFiles)).toEqual([[], [], [], []])
+    expect(Object.values(missing.skillFiles)).toEqual([[], [], [], [], []])
     expect(missing.plugins.map((s: {state: string}) => s.state)).toEqual(Array(5).fill('missing'))
     rmSync(join(target, 'workstation-canvas', 'references', 'pages.md'))
     expect(state([]).skillFiles['workstation-canvas']).toEqual([join('references', 'pages.md')])

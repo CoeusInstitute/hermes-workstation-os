@@ -1,427 +1,400 @@
-import { Trophy } from 'lucide-react'
-import type { OpenRouterModelBenchmark } from '../../main/modelLab'
-import type { ArenaMetricLane, ArenaSummary } from '../../shared/modelLabUtils'
-import { shortModel } from '../chat/ModelMenus'
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import type { LucideIcon } from 'lucide-react'
+import { JUDGE_CRITERIA, type JudgeCriterion, type JudgeScore, type Sample } from '../../shared/modelLabRecord'
 
-export const LANE_COLORS = ['var(--ac)', 'var(--ps)', 'var(--ng)', 'var(--nu)'] as const
-export const laneColor = (idx: number) => LANE_COLORS[idx % LANE_COLORS.length]
+/** The colour that stands for a model wherever it is drawn. */
+export const seriesColor = (i: number): string => (i >= 0 && i < 4 ? `var(--series-${i + 1})` : 'var(--series-rest)')
+export const Swatch = ({ color }: { color: string }) => <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: color }} />
 
-const fmtMs = (ms: number | undefined) => (ms === undefined || !Number.isFinite(ms) ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`)
-const fmtUsd = (n: number | null | undefined) => {
+export const fmtMs = (ms: number | undefined): string => (ms === undefined || !Number.isFinite(ms) ? '—' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s` : `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`)
+export const fmtInt = (n: number | undefined): string => (n === undefined || !Number.isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'))
+/** Two figures that count, however small the amount: a cheap model's $0.00042 is not $0.00. */
+export function fmtUsd(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—'
-  if (n === 0) return '$0.00'
-  return n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`
+  if (n === 0) return '$0'
+  if (n >= 100) return `$${Math.round(n).toLocaleString('en-US')}`
+  return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(Math.min(7, Math.max(2, 1 - Math.floor(Math.log10(n)))))}`
 }
-const fmtInt = (n: number | undefined) => (n === undefined || !Number.isFinite(n) ? '—' : n.toLocaleString())
+/** On an axis: $50, not $50.00. */
+const fmtTick = (n: number): string => (n >= 1 ? `$${+n.toFixed(2)}` : fmtUsd(n))
+const fmtChars = (n: number): string => (n >= 1000 ? `${+(n / 1000).toFixed(1)}k` : String(n))
 
-/** Reusable precision SVG horizontal track with crisp vertical reference gridlines and 0–100% scale. */
-export function BarTrack({ segments, ticks = [25, 50, 75], className = 'h-2.5' }: {
-  segments: Array<{ pct: number; color: string; opacity?: number }>
-  ticks?: readonly number[]
-  className?: string
-}) {
-  let cursor = 0
+export function Section({ title, icon: Icon, note, actions, children, className = '' }: { title: string; icon?: LucideIcon; note?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <svg viewBox="0 0 100 8" preserveAspectRatio="none" className={`${className} w-full overflow-hidden rounded-sm bg-sunk shadow-[inset_0_0_0_1px_var(--ln-soft)]`} aria-hidden="true">
-      {ticks.map(t => (
-        <line key={t} x1={t} y1={0} x2={t} y2={8} stroke="var(--ln)" strokeOpacity={0.55} strokeWidth={0.5} vectorEffect="non-scaling-stroke" />
-      ))}
-      {segments.map((seg, idx) => {
-        if (seg.pct <= 0) return null
-        const x = cursor
-        const w = Math.min(100 - x, seg.pct)
-        cursor += w
-        return <rect key={idx} x={x} y={0} width={w} height={8} rx={idx === 0 ? 1.2 : 0} fill={seg.color} fillOpacity={seg.opacity ?? 0.9} />
-      })}
-    </svg>
+    <section className={`ml-section ${className}`} aria-label={title}>
+      <header>{Icon ? <Icon size={15} strokeWidth={1.6} aria-hidden className="shrink-0 text-tx3" /> : null}<h3>{title}</h3>{note ? <span className="min-w-0 flex-1 truncate text-xs text-tx3" title={typeof note === 'string' ? note : undefined}>{note}</span> : <span className="flex-1" />}{actions}</header>
+      <div className="ml-section-body">{children}</div>
+    </section>
   )
 }
 
-/** Crisp full-width Artificial Analysis Intelligence Index (0–100) comparison chart — zero label truncation. */
-export function IntelligenceBarChart({ lanes, benchmarks }: {
-  lanes: readonly { laneId: string; model: string }[]
-  benchmarks: Record<string, OpenRouterModelBenchmark>
-}) {
-  const items = lanes.map((l, idx) => ({
-    key: l.laneId,
-    idx,
-    tag: `M${idx + 1}`,
-    name: shortModel(l.model),
-    score: benchmarks[l.model]?.intelligenceIndex
-  }))
-  const scored = items.filter(i => typeof i.score === 'number')
-  if (!scored.length) return null
-  const best = Math.max(...scored.map(i => i.score!))
-
+export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange(v: T): void }) {
   return (
-    <div className="rounded-md border border-ln/70 bg-bg px-3 py-2.5" role="img" aria-label="Model Intelligence Index comparison">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <span className="label text-tx2">Intelligence Index (0–100)</span>
-        <span className="text-xs text-tx3">Artificial Analysis</span>
-      </div>
-      <div className="space-y-2">
-        {items.map(item => {
-          const isBest = item.score !== undefined && scored.length >= 2 && item.score === best
-          const pct = item.score !== undefined ? Math.max(3, Math.min(100, item.score)) : 0
-          return (
-            <div key={item.key} className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(item.idx) }} />
-                  <span className="num shrink-0 text-tx3">{item.tag}</span>
-                  <span className="num truncate font-medium text-tx">{item.name}</span>
-                </span>
-                <span className={`num shrink-0 font-semibold ${isBest ? 'text-ps' : 'text-tx'}`}>
-                  {item.score !== undefined ? item.score.toFixed(1) : '—'}
-                </span>
-              </div>
-              <BarTrack segments={pct > 0 ? [{ pct, color: laneColor(item.idx), opacity: isBest ? 0.95 : 0.78 }] : []} />
-            </div>
-          )
-        })}
-      </div>
-      <div className="num mt-1.5 flex justify-between text-xs text-tx3">
-        <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
-      </div>
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map(([v, text]) => <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>)}
     </div>
   )
 }
 
-/** Post-run Latency Breakdown chart: TTFT + Decode stacked bars with full model names & explicit segment readouts. */
-export function LatencySvgChart({ lanes, summary }: { lanes: readonly ArenaMetricLane[]; summary: ArenaSummary }) {
-  const maxMs = Math.max(summary.maxElapsedMs, 100)
+/** The element's own size, so a chart is drawn in real pixels and its text is never stretched. Hidden, it keeps the last one. */
+export function useSize<T extends HTMLElement>(): [RefObject<T | null>, { w: number; h: number }] {
+  const ref = useRef<T>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const read = () => el.clientWidth && setSize(s => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }))
+    const observer = new ResizeObserver(read)
+    observer.observe(el)
+    read()
+    return () => observer.disconnect()
+  }, [])
+  return [ref, size]
+}
+
+/** A round step that puts about `count` ticks between 0 and `max`. */
+export function niceStep(max: number, count = 4): number {
+  if (!(max > 0)) return 1
+  const rough = max / count
+  const mag = 10 ** Math.floor(Math.log10(rough))
+  return [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= rough - 1e-12) ?? 10 * mag
+}
+const ticksTo = (max: number, step: number) => Array.from({ length: Math.floor(max / step + 1e-9) + 1 }, (_, i) => i * step)
+
+interface Box { l: number; r: number; t: number; b: number }
+const meet = (a: Box, b: Box) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
+
+/** Finds room for the name of each mark inside the plot: beside it, above, on the other side, below, then further away. A name
+ *  never covers another name or any mark. Without room it is null when `strict`, else it goes where it covers least. `taken`
+ *  grows with every name placed, so a second call keeps clear of the first. */
+export function placeLabels(marks: ReadonlyArray<{ x: number; y: number; r: number; w: number; h: number }>, plot: Box, taken: Box[], strict = false): Array<Box | null> {
+  return marks.map(({ x, y, r, w, h }) => {
+    const at = (l: number, t: number): Box => ({ l, r: l + w, t, b: t + h })
+    const inX = Math.min(Math.max(x - w / 2, plot.l + 4), plot.r - w - 4)
+    const spots = [at(x + r + 8, y - h / 2), at(inX, y - r - 5 - h), at(x - r - 8 - w, y - h / 2), at(inX, y + r + 5)]
+    if (!strict) for (let i = 1; i <= 8; i += 1) for (const d of [-1, 1]) spots.push(at(x + r + 8, y - h / 2 + (d * i * h) / 2), at(inX, y - h / 2 + d * (r + h / 2 + (i * h) / 2)))
+    const inside = spots.filter(s => s.l >= plot.l + 2 && s.r <= plot.r - 2 && s.t >= plot.t + 2 && s.b <= plot.b - 2)
+    const hits = (s: Box) => taken.filter(o => meet(s, o)).length
+    const spot = inside.find(s => !hits(s)) ?? (strict ? null : [...inside].sort((a, b) => hits(a) - hits(b))[0] ?? at(Math.max(plot.l + 4, inX), Math.max(plot.t + 2, y - r - 5 - h)))
+    if (spot) taken.push({ l: spot.l - 4, r: spot.r + 4, t: spot.t - 1, b: spot.b + 1 })
+    return spot
+  })
+}
+const markBox = (x: number, y: number, r: number): Box => ({ l: x - r - 2, r: x + r + 2, t: y - r - 2, b: y + r + 2 })
+const HALO = { paintOrder: 'stroke', stroke: 'var(--ml-field)', strokeWidth: 5, strokeLinejoin: 'round' } as const
+const nameWidth = (s: string) => s.length * 7.9 // 14 px, semibold
+const axisWidth = (s: string) => s.length * 7.3 // 12 px, mono
+
+/** The field a chart is drawn on: a sunken plate with its grid, so the drawing has a place even where there is no data. */
+function Field({ x, y, w, h, xs, ys }: { x: number; y: number; w: number; h: number; xs: readonly number[]; ys: readonly number[] }) {
+  return <>
+    <rect x={x} y={y} width={w} height={h} rx={4} fill="var(--ml-field)" />
+    {ys.filter(v => v > y + 1 && v < y + h - 1).map(v => <line key={`y${v}`} x1={x} x2={x + w} y1={v} y2={v} stroke="var(--ln-soft)" />)}
+    {xs.filter(v => v > x + 1 && v < x + w - 1).map(v => <line key={`x${v}`} x1={v} x2={v} y1={y} y2={y + h} stroke="var(--ln-soft)" />)}
+  </>
+}
+
+// ---------------------------------------------------------------- Output over time
+
+export interface RaceLane { key: string; name: string; color: string; samples: readonly Sample[]; running: boolean; failed: boolean }
+
+/** Output against time, one line per model. Flat is waiting, broken is thinking, solid is the answer, steep is fast and the
+ *  end of a line is when it finished and how much it wrote: what three bar charts said apart. Draws while the models write. */
+export function OutputOverTime({ lanes, nowMs }: { lanes: readonly RaceLane[]; nowMs?: Record<string, number> }) {
+  const [box, { w, h }] = useSize<HTMLDivElement>()
+  const drawn = lanes.map(l => {
+    const pts: Array<[number, number, boolean]> = l.samples.map(([ms, think, ans]) => [ms, think + ans, ans > 0])
+    const last = pts[pts.length - 1]
+    const live = l.running ? nowMs?.[l.key] : undefined
+    if (live !== undefined && live > (last?.[0] ?? 0)) pts.push([live, last?.[1] ?? 0, last?.[2] ?? false])
+    return { ...l, pts }
+  }).filter(l => l.pts.length)
+  const M = { l: 44, r: 2, t: 28, b: 26 }
+  const pw = Math.max(1, w - M.l - M.r), ph = Math.max(1, h - M.t - M.b)
+  const spanX = Math.max(1000, ...drawn.flatMap(l => l.pts.map(p => p[0]))) * 1.02
+  const stepX = niceStep(spanX / 1000, Math.max(4, Math.floor(pw / 80)))
+  const topY = Math.max(100, ...drawn.flatMap(l => l.pts.map(p => p[1])))
+  const stepY = niceStep(topY, Math.max(2, Math.min(5, Math.floor(ph / 52))))
+  const maxY = Math.ceil(topY / stepY) * stepY
+  const x = (ms: number) => M.l + (ms / spanX) * pw
+  const y = (n: number) => M.t + ph - (n / maxY) * ph
+  const ends = drawn.map(l => {
+    const [ms, n] = l.pts[l.pts.length - 1]
+    const text = `${l.name}  ${l.failed ? 'stopped at ' : ''}${fmtMs(ms)}`
+    return { text, x: x(ms), y: y(n), r: 5.5, w: nameWidth(text), h: 18 }
+  })
+  const spots = placeLabels(ends, { l: M.l, r: M.l + pw, t: M.t, b: M.t + ph }, ends.map(e => markBox(e.x, e.y, e.r)))
+  const ticksX = ticksTo(spanX / 1000, stepX), ticksY = ticksTo(maxY, stepY)
+
   return (
-    <section className="flex flex-col justify-between rounded-lg border border-ln/80 bg-bg p-3.5" role="img" aria-label="Response latency comparison chart">
-      <div>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="label text-tx2">Latency Breakdown</h4>
-          <div className="flex items-center gap-3 text-xs text-tx3">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-ps" />TTFT</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-ac" />Decode</span>
-          </div>
-        </div>
-        <div className="space-y-3">
-          {lanes.map((l, i) => {
-            const total = l.elapsedMs ?? 0
-            const ttft = Math.min(total, l.ttftMs ?? 0)
-            const decode = Math.max(0, total - ttft)
-            const ttftPct = total > 0 ? Math.max(ttft > 0 ? 2 : 0, (ttft / maxMs) * 100) : 0
-            const decodePct = total > 0 ? Math.max(decode > 0 ? 2 : 0, (decode / maxMs) * 100) : 0
-            const fastest = summary.fastestTotalId === l.laneId
+    <div ref={box} className="ml-plot" role="img" aria-label={`Output over time. ${drawn.map(l => `${l.name}: ${fmtInt(l.pts[l.pts.length - 1][1])} characters after ${fmtMs(l.pts[l.pts.length - 1][0])}`).join('; ')}`}>
+      {w > 0 && h > 0 ? (
+        <svg width={w} height={h} className="ml-svg">
+          <text x={0} y={12} className="ml-axis">Characters written</text>
+          <g transform={`translate(${w - 158},8)`}>
+            <line x1={0} x2={18} y1={0} y2={0} stroke="var(--tx3)" strokeWidth={2} strokeDasharray="2 4" strokeLinecap="round" /><text x={24} y={4} className="ml-axis">thinking</text>
+            <line x1={88} x2={106} y1={0} y2={0} stroke="var(--tx3)" strokeWidth={2} strokeLinecap="round" /><text x={112} y={4} className="ml-axis">answer</text>
+          </g>
+          <Field x={M.l} y={M.t} w={pw} h={ph} xs={ticksX.map(t => x(t * 1000))} ys={ticksY.map(y)} />
+          {ticksY.map(t => <text key={t} x={M.l - 8} y={y(t) + 4} textAnchor="end" className="ml-axis">{fmtChars(t)}</text>)}
+          {ticksX.map(t => <text key={t} x={x(t * 1000)} y={h - 6} textAnchor={t === 0 ? 'start' : 'middle'} className="ml-axis">{t === 0 ? '0' : `${+t.toFixed(2)} s`}</text>)}
+          {drawn.map(l => {
+            const turn = l.pts.findIndex(p => p[2])
+            const at = (p: readonly [number, number, boolean]) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`
+            // Silence before the first sign of life runs along the floor; a line never slopes up out of nothing.
+            const think = turn < 0 ? l.pts : l.pts.slice(0, Math.max(1, turn))
+            const lead = `M${x(0)},${y(0)}L${x(l.pts[0][0]).toFixed(1)},${y(0)}L${at(l.pts[0])}`
+            const [ms, n] = l.pts[l.pts.length - 1]
             return (
-              <div key={l.laneId} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                    <span className="num shrink-0 text-tx3">M{i + 1}</span>
-                    <span className="num truncate font-medium text-tx">{shortModel(l.model)}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {fastest ? <span className="rounded-sm bg-ps/14 px-1.5 py-0.5 text-xs font-medium text-ps">Fastest</span> : null}
-                    <span className={`num font-semibold ${fastest ? 'text-ps' : 'text-tx'}`}>{fmtMs(l.elapsedMs)}</span>
-                  </span>
-                </div>
-                <BarTrack segments={[
-                  { pct: ttftPct, color: 'var(--ps)', opacity: 0.92 },
-                  { pct: decodePct, color: 'var(--ac)', opacity: 0.85 }
-                ]} />
-                <div className="num flex items-center justify-between text-xs text-tx2">
-                  <span>TTFT {fmtMs(l.ttftMs)}</span>
-                  <span>Decode {total > 0 ? fmtMs(decode) : '—'}</span>
-                </div>
-              </div>
+              <g key={l.key} fill="none" stroke={l.color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" opacity={l.failed ? 0.55 : 1}>
+                <path d={`M${x(l.pts[0][0]).toFixed(1)},${y(0)}L${l.pts.map(at).join('L')}L${x(ms).toFixed(1)},${y(0)}Z`} fill={l.color} fillOpacity={0.09} stroke="none" />
+                <path d={lead} strokeOpacity={0.45} />
+                {turn !== 0 ? <path d={`M${think.map(at).join('L')}`} strokeDasharray="1.5 5" /> : null}
+                {turn >= 0 ? <path d={`M${l.pts.slice(Math.max(0, turn - 1)).map(at).join('L')}`} /> : null}
+                <circle cx={x(ms)} cy={y(n)} r={l.running ? 4 : 5.5} fill={l.running ? 'var(--ml-field)' : l.color} />
+              </g>
             )
           })}
-        </div>
-      </div>
-      <div className="num mt-3 flex justify-between border-t border-ln-soft pt-1.5 text-xs text-tx3">
-        <span>0s</span><span>{fmtMs(maxMs / 2)}</span><span>{fmtMs(maxMs)}</span>
-      </div>
-    </section>
+          {ends.map((e, i) => <text key={e.text} x={spots[i]!.l} y={spots[i]!.t + 14} className="ml-name" style={HALO}>{e.text}</text>)}
+        </svg>
+      ) : null}
+    </div>
   )
 }
 
-/** Post-run Token Composition chart: Input + Visible Output + Hidden Reasoning tokens reconciled per model. */
-export function TokensSvgChart({ lanes, summary }: { lanes: readonly ArenaMetricLane[]; summary: ArenaSummary }) {
-  const maxTok = Math.max(summary.maxTotalTokens, 10)
-  return (
-    <section className="flex flex-col justify-between rounded-lg border border-ln/80 bg-bg p-3.5" role="img" aria-label="Token usage composition chart">
-      <div>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="label text-tx2">Token Composition</h4>
-          <div className="flex items-center gap-2.5 text-xs text-tx3">
-            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-nu" />In</span>
-            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-ac" />Visible</span>
-            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-ng" />Reason</span>
-          </div>
-        </div>
-        <div className="space-y-3">
-          {lanes.map((l, i) => {
-            const pTok = l.promptTokens ?? 0
-            const cTok = l.completionTokens ?? 0
-            const rTok = Math.min(cTok, l.reasoningTokens ?? 0)
-            const visTok = Math.max(0, cTok - rTok)
-            const tot = pTok + cTok
-            const pPct = tot > 0 ? Math.max(pTok > 0 ? 2 : 0, (pTok / maxTok) * 100) : 0
-            const vPct = tot > 0 ? Math.max(visTok > 0 ? 2 : 0, (visTok / maxTok) * 100) : 0
-            const rPct = tot > 0 ? Math.max(rTok > 0 ? 2 : 0, (rTok / maxTok) * 100) : 0
-            return (
-              <div key={l.laneId} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                    <span className="num shrink-0 text-tx3">M{i + 1}</span>
-                    <span className="num truncate font-medium text-tx">{shortModel(l.model)}</span>
-                  </span>
-                  <span className="num shrink-0 font-semibold text-tx">{tot > 0 ? `${fmtInt(tot)} tok` : '—'}</span>
-                </div>
-                <BarTrack segments={[
-                  { pct: pPct, color: 'var(--nu)', opacity: 0.85 },
-                  { pct: vPct, color: 'var(--ac)', opacity: 0.92 },
-                  { pct: rPct, color: 'var(--ng)', opacity: 0.88 }
-                ]} />
-                <div className="num flex flex-wrap items-center justify-between gap-1 text-xs text-tx2">
-                  <span>{fmtInt(pTok)} in · {fmtInt(visTok)} visible</span>
-                  <span>{rTok > 0 ? `${fmtInt(rTok)} reasoning` : '0 reasoning'}</span>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
-      <div className="num mt-3 flex justify-between border-t border-ln-soft pt-1.5 text-xs text-tx3">
-        <span>0</span><span>{fmtInt(Math.round(maxTok / 2))}</span><span>{fmtInt(maxTok)} tok</span>
-      </div>
-    </section>
-  )
+// ---------------------------------------------------------------- Value map
+
+export interface ValuePoint { key: string; name: string; color: string; x: number; y: number; /** Drawn as the size of the mark. */ size?: number }
+/** A model that is not being compared: drawn small and grey, so the others have something to stand against. */
+export interface MarketPoint { id: string; name: string; x: number; y: number }
+
+/** The points nothing else beats on both price and quality, cheapest first. */
+export function bestValue<P extends { x: number; y: number }>(points: readonly P[]): P[] {
+  const out: P[] = []
+  for (const p of [...points].sort((a, b) => a.x - b.x || b.y - a.y)) if (!out.length || p.y > out[out.length - 1].y) out.push(p)
+  return out
 }
 
-/** Post-run Cost & Throughput comparison chart with minimum visible bar floor so 30x cheaper models stay legible. */
-export function CostAndSpeedSvgChart({ lanes, summary }: { lanes: readonly ArenaMetricLane[]; summary: ArenaSummary }) {
-  const maxCost = Math.max(summary.maxCostUsd, 0.0001)
-  return (
-    <section className="flex flex-col justify-between rounded-lg border border-ln/80 bg-bg p-3.5" role="img" aria-label="Cost per run comparison chart">
-      <div>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="label text-tx2">Cost &amp; Throughput</h4>
-          {summary.costDeltaText ? (
-            <span className="num rounded-sm bg-ac/12 px-1.5 py-0.5 text-xs font-medium text-ac">
-              {summary.costDeltaText.split(' (')[0]}
-            </span>
-          ) : null}
-        </div>
-        <div className="space-y-3">
-          {lanes.map((l, i) => {
-            const cost = l.costUsd ?? 0
-            const pct = cost > 0 ? Math.max(6, (cost / maxCost) * 100) : 0
-            const cheapest = summary.cheapestId === l.laneId
-            const ratio = cost > 0 && summary.minCostUsd > 0 && cost > summary.minCostUsd
-              ? `${(cost / summary.minCostUsd).toFixed(1)}x cost`
-              : null
-            return (
-              <div key={l.laneId} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                    <span className="num shrink-0 text-tx3">M{i + 1}</span>
-                    <span className="num truncate font-medium text-tx">{shortModel(l.model)}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {cheapest ? <span className="rounded-sm bg-ps/14 px-1.5 py-0.5 text-xs font-medium text-ps">Lowest</span> : null}
-                    <span className={`num font-semibold ${cheapest ? 'text-ps' : 'text-tx'}`}>{fmtUsd(l.costUsd)}</span>
-                  </span>
-                </div>
-                <BarTrack segments={pct > 0 ? [{ pct, color: cheapest ? 'var(--ps)' : laneColor(i), opacity: 0.9 }] : []} />
-                <div className="num flex items-center justify-between text-xs text-tx2">
-                  <span>{l.tokensPerSec !== undefined ? `${l.tokensPerSec} tok/s` : '—'}</span>
-                  <span>{ratio ?? (cheapest ? 'Baseline cost' : l.provider || '—')}</span>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
-      <div className="num mt-3 flex justify-between border-t border-ln-soft pt-1.5 text-xs text-tx3">
-        <span>$0</span><span>{fmtUsd(maxCost / 2)}</span><span>{fmtUsd(maxCost)}</span>
-      </div>
-    </section>
-  )
-}
-
-const barPct = (value: number | undefined, max: number): number => {
-  if (value === undefined || !Number.isFinite(value) || value <= 0 || max <= 0) return 0
-  return Math.max(4, Math.min(100, (value / max) * 100))
-}
-
-/** Audit-grade side-by-side post-run benchmark comparison matrix with equal-width model columns, inline proportional bars, sticky headers, and clear winner tags. */
-export function PostRunBenchmarkTable({ lanes, summary, benchmarks }: {
-  lanes: readonly ArenaMetricLane[]
-  summary: ArenaSummary
-  benchmarks: Record<string, OpenRouterModelBenchmark>
+/** Quality against price. The stepped line joins the best value at each price; a mark under it is beaten on both counts. A few
+ *  points alone get lines to both axes, so each can be read off; with a `market` behind them its best models are named too. */
+export function ValueMap({ points, market = [], onPick, xLabel, yLabel, sizeLabel, yMax, empty }: {
+  points: readonly ValuePoint[]; market?: readonly MarketPoint[]; onPick?(id: string): void; xLabel: string; yLabel: string; sizeLabel?: string; yMax: number; empty: string
 }) {
-  const bestIntel = Math.max(...lanes.map(l => benchmarks[l.model]?.intelligenceIndex ?? -1))
-  const maxTps = Math.max(0, ...lanes.map(l => l.tokensPerSec ?? 0))
-  const maxReasoning = Math.max(0, ...lanes.map(l => l.reasoningTokens ?? 0))
-  const singleBar = (pct: number, idx: number, winner?: boolean) =>
-    pct > 0 ? [{ pct, color: laneColor(idx), opacity: winner ? 0.96 : 0.78 }] : []
-
-  const rows: Array<{
-    label: string
-    hint: string
-    cells: Array<{
-      text: string
-      delta?: string
-      winner?: boolean
-      segments?: Array<{ pct: number; color: string; opacity?: number }>
-    }>
-  }> = [
-    {
-      label: 'Total Latency',
-      hint: 'Lower is faster',
-      cells: lanes.map((l, idx) => {
-        const ms = l.elapsedMs
-        const delta = ms !== undefined && summary.minElapsedMs > 0 && ms > summary.minElapsedMs
-          ? `+${fmtMs(ms - summary.minElapsedMs)}`
-          : undefined
-        const winner = summary.fastestTotalId === l.laneId
-        return { text: fmtMs(ms), delta, winner, segments: singleBar(barPct(ms, summary.maxElapsedMs), idx, winner) }
-      })
-    },
-    {
-      label: 'Time to First Token',
-      hint: 'Lower is faster',
-      cells: lanes.map((l, idx) => {
-        const winner = summary.fastestTtftId === l.laneId
-        return { text: fmtMs(l.ttftMs), winner, segments: singleBar(barPct(l.ttftMs, summary.maxTtftMs), idx, winner) }
-      })
-    },
-    {
-      label: 'Throughput',
-      hint: 'Higher is faster',
-      cells: lanes.map((l, idx) => {
-        const winner = summary.highestTpsId === l.laneId
-        return {
-          text: l.tokensPerSec !== undefined ? `${l.tokensPerSec} tok/s` : '—',
-          winner,
-          segments: singleBar(barPct(l.tokensPerSec, maxTps), idx, winner)
-        }
-      })
-    },
-    {
-      label: 'Run Cost',
-      hint: 'Lower is cheaper',
-      cells: lanes.map((l, idx) => {
-        const c = l.costUsd
-        const delta = c !== undefined && summary.minCostUsd > 0 && c > summary.minCostUsd
-          ? `${(c / summary.minCostUsd).toFixed(1)}x cost`
-          : undefined
-        const winner = summary.cheapestId === l.laneId
-        return { text: fmtUsd(c), delta, winner, segments: singleBar(barPct(c, summary.maxCostUsd), idx, winner) }
-      })
-    },
-    {
-      label: 'Tokens (In / Out)',
-      hint: 'Prompt / Completion',
-      cells: lanes.map((l, idx) => {
-        const pTok = l.promptTokens ?? 0
-        const cTok = l.completionTokens ?? 0
-        const hasTok = l.promptTokens !== undefined || l.completionTokens !== undefined
-        const maxTok = Math.max(summary.maxTotalTokens, 1)
-        const segments = hasTok && pTok + cTok > 0
-          ? [
-              ...(pTok > 0 ? [{ pct: Math.max(2, (pTok / maxTok) * 100), color: 'var(--nu)', opacity: 0.85 }] : []),
-              ...(cTok > 0 ? [{ pct: Math.max(3, (cTok / maxTok) * 100), color: laneColor(idx), opacity: 0.88 }] : [])
-            ]
-          : []
-        return {
-          text: hasTok ? `${fmtInt(l.promptTokens)} / ${fmtInt(l.completionTokens)}` : '—',
-          segments
-        }
-      })
-    },
-    {
-      label: 'Reasoning Tokens',
-      hint: 'Hidden thinking',
-      cells: lanes.map((l, idx) => ({
-        text: l.reasoningTokens
-          ? fmtInt(l.reasoningTokens)
-          : l.status === 'done' && l.completionTokens !== undefined
-            ? '0'
-            : '—',
-        segments: singleBar(barPct(l.reasoningTokens, maxReasoning), idx, false)
-      }))
-    },
-    {
-      label: 'Intelligence Index',
-      hint: 'Higher is better',
-      cells: lanes.map((l, idx) => {
-        const v = benchmarks[l.model]?.intelligenceIndex
-        const winner = v !== undefined && bestIntel > 0 && lanes.length >= 2 && v === bestIntel
-        return { text: v !== undefined ? v.toFixed(1) : '—', winner, segments: singleBar(barPct(v, 100), idx, winner) }
-      })
-    },
-    {
-      label: 'Served Provider',
-      hint: 'OpenRouter host',
-      cells: lanes.map(l => ({ text: l.provider || (l.error ? 'Error' : '—') }))
-    }
-  ]
+  const [box, { w, h }] = useSize<HTMLDivElement>()
+  const usable = points.filter(p => p.x > 0 && Number.isFinite(p.y))
+  const left = points.filter(p => !usable.includes(p)) // free or without a price: no place on this axis, so they are named
+  const all: ReadonlyArray<{ x: number; y: number }> = [...usable, ...market]
+  const M = { l: 34, r: 2, t: left.length ? 44 : 28, b: 44 }
+  const pw = Math.max(1, w - M.l - M.r), ph = Math.max(1, h - M.t - M.b), floor = M.t + ph
+  const xs = all.map(p => p.x), ys = all.map(p => p.y)
+  const loX = Math.min(...xs), hiX = Math.max(...xs)
+  // Prices of models lie far apart: from eight times on, equal steps are equal ratios.
+  const log = hiX / loX >= 8
+  const [ax, bx] = log ? [Math.log10(loX) - 0.15, Math.log10(hiX) + 0.25] : [0, hiX * 1.3]
+  const x = (v: number) => M.l + (((log ? Math.log10(v) : v) - ax) / (bx - ax)) * pw
+  // At least three tenths of the scale is shown, so a small difference is not drawn as a large one.
+  const spanY = Math.max(yMax * 0.3, (Math.max(...ys) - Math.min(...ys)) * 1.15)
+  const stepY = niceStep(spanY, Math.max(3, Math.min(6, Math.floor(ph / 70))))
+  const loY = Math.max(0, Math.floor((Math.max(...ys) - spanY) / stepY) * stepY)
+  const hiY = Math.min(yMax, Math.ceil((Math.max(...ys) + stepY * 0.3) / stepY) * stepY)
+  const y = (v: number) => floor - ((v - loY) / (hiY - loY || 1)) * ph
+  const ticksX = log
+    ? Array.from({ length: Math.ceil(bx) - Math.floor(ax) + 1 }, (_, i) => 10 ** (Math.floor(ax) + i)).flatMap(d => (pw / (bx - ax) > 130 ? [d, d * 3] : [d])).filter(t => Math.log10(t) >= ax && Math.log10(t) <= bx)
+    : ticksTo(bx, niceStep(bx, 4)).filter(t => t > 0)
+  const ticksY = ticksTo(hiY - loY, stepY).map(t => loY + t)
+  const big = Math.max(...usable.map(p => p.size ?? 0))
+  const sized = usable.some(p => p.size !== big)
+  const r = (p: ValuePoint) => (sized && p.size ? 5 + 8 * Math.sqrt(p.size / big) : 8)
+  const front = bestValue(all)
+  const edge = front.length ? `M${x(front[0].x)},${floor}${front.map((p, i) => `L${x(p.x)},${i ? y(front[i - 1].y) : y(p.y)}L${x(p.x)},${y(p.y)}`).join('')}L${M.l + pw},${y(front[front.length - 1].y)}` : ''
+  const figure = (p: { x: number; y: number }) => `${+p.y.toFixed(1)} for ${fmtUsd(p.x)}`
+  const plot = { l: M.l, r: M.l + pw, t: M.t, b: floor }
+  const taken = usable.map(p => markBox(x(p.x), y(p.y), r(p)))
+  const spots = placeLabels(usable.map(p => ({ x: x(p.x), y: y(p.y), r: r(p), w: Math.max(nameWidth(p.name), axisWidth(figure(p))), h: 35 })), plot, taken)
+  // The market's best are named too, dearest first, wherever that leaves the compared models readable.
+  const best = market.filter(p => front.includes(p)).sort((a, b) => b.y - a.y)
+  const named = placeLabels(best.map(p => ({ x: x(p.x), y: y(p.y), r: 4, w: axisWidth(p.name), h: 15 })), plot, taken, true)
 
   return (
-    <section className="mb-4 rounded-lg border border-ln/80 bg-bg">
-      <table className="w-full table-fixed text-left text-xs" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
-        <colgroup>
-          <col className="w-48" />
-          {lanes.map(l => <col key={l.laneId} />)}
-        </colgroup>
-        <thead>
-          <tr>
-            <th className="sticky top-0 z-20 whitespace-nowrap rounded-tl-lg border-b border-ln2/60 bg-sf3 px-3 py-2.5 font-medium text-tx">Benchmark Metric</th>
-            {lanes.map((l, i) => (
-              <th key={l.laneId} className={`sticky top-0 z-20 whitespace-nowrap border-b border-l border-ln2/60 border-l-ln/55 bg-sf3 px-3 py-2.5 text-right font-medium text-tx ${i === lanes.length - 1 ? 'rounded-tr-lg' : ''}`}>
-                <span className="inline-flex max-w-full items-center justify-end gap-1.5">
-                  <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: laneColor(i) }} />
-                  <span className="kbd shrink-0">M{i + 1}</span>
-                  <span className="num truncate">{shortModel(l.model)}</span>
-                  {l.status === 'running' ? <span className="shrink-0 text-xs font-normal text-ac">(running)</span> : null}
-                </span>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, rowIdx) => (
-            <tr key={row.label} className={`${rowIdx % 2 === 1 ? 'bg-bg2/45' : ''} hover:bg-sf2/45`}>
-              <td className="whitespace-nowrap border-b border-ln/45 px-3 py-2">
-                <div className="font-medium text-tx">{row.label}</div>
-                <div className="text-xs text-tx3">{row.hint}</div>
-              </td>
-              {row.cells.map((cell, idx) => (
-                <td key={idx} className="num whitespace-nowrap border-b border-l border-ln/45 border-l-ln/55 px-3 py-2 text-right align-middle">
-                  <div className="flex items-center justify-end gap-2.5">
-                    {cell.segments !== undefined ? (
-                      <div className="min-w-[40px] flex-1" data-table-bar>
-                        <BarTrack segments={cell.segments} className="h-2" />
-                      </div>
-                    ) : null}
-                    <div className="flex shrink-0 items-center justify-end gap-1.5">
-                      {cell.delta ? (
-                        <span className="rounded-sm bg-sf2 px-1.5 py-0.5 text-xs text-tx2">{cell.delta}</span>
-                      ) : null}
-                      {cell.winner ? (
-                        <span className="inline-flex items-center gap-1 rounded-sm bg-ps/14 px-1.5 py-0.5 text-xs font-medium text-ps">
-                          <Trophy size={11} strokeWidth={1.8} />Best
-                        </span>
-                      ) : null}
-                      <span className={cell.winner ? 'font-semibold text-ps' : 'text-tx'}>{cell.text}</span>
-                    </div>
-                  </div>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+    <div ref={box} className="ml-plot">
+      {!all.length ? <p className="ml-empty">{empty}</p> : w > 0 && h > 0 ? <>
+        <svg width={w} height={h} className="ml-svg" role="img" aria-label={`${yLabel} against ${xLabel}. ${usable.map(p => `${p.name}: ${p.y.toFixed(1)}, ${fmtUsd(p.x)}`).join('; ')}${market.length ? `; among ${market.length} other models` : ''}`}>
+          <text x={0} y={14} className="ml-axis">{yLabel}</text>
+          {left.length ? <text x={0} y={32} className="ml-axis">not placed, no cost: {left.map(p => p.name).join(', ')}</text> : null}
+          {sizeLabel && sized ? <text x={w - 2} y={14} textAnchor="end" className="ml-axis">{sizeLabel}</text> : null}
+          <Field x={M.l} y={M.t} w={pw} h={ph} xs={ticksX.map(x)} ys={ticksY.map(y)} />
+          {ticksY.map(t => <text key={t} x={M.l - 8} y={y(t) + 4} textAnchor="end" className="ml-axis">{+t.toFixed(1)}</text>)}
+          {ticksX.map(t => <text key={t} x={x(t)} y={h - 25} textAnchor="middle" className="ml-axis">{fmtTick(t)}</text>)}
+          <text x={M.l + pw / 2} y={h - 6} textAnchor="middle" className="ml-axis">{xLabel}</text>
+          {all.length > 1 ? <>
+            <path d={`${edge}L${M.l + pw},${floor}Z`} fill="var(--plate)" />
+            <path d={edge} fill="none" stroke="var(--tx3)" strokeWidth={1.5} strokeDasharray="5 4" />
+          </> : null}
+          {market.length || usable.length > 4 ? null : usable.map(p => <path key={p.key} d={`M${M.l},${y(p.y)}H${x(p.x)}V${floor}`} fill="none" stroke={p.color} strokeOpacity={0.4} />)}
+          {best.map((p, i) => (named[i] ? <text key={p.id} x={named[i].l} y={named[i].t + 12} className="ml-axis" style={HALO}>{p.name}</text> : null))}
+        </svg>
+        {/* A convenience for the pointer: the model list does the same from the keyboard, so these are not tab stops. */}
+        {market.map(p => <button key={p.id} type="button" tabIndex={-1} aria-hidden className="ml-mark" aria-disabled={!onPick} style={{ left: x(p.x), top: y(p.y) }} title={`${p.name}: ${figure(p)}${onPick ? '. Click to compare it' : ''}`} onClick={() => onPick?.(p.id)} />)}
+        <svg width={w} height={h} className="ml-svg pointer-events-none" aria-hidden>
+          {usable.map(p => <circle key={p.key} cx={x(p.x)} cy={y(p.y)} r={r(p)} fill={p.color} fillOpacity={front.includes(p) ? 1 : 0.35} stroke={p.color} strokeWidth={2} />)}
+          {usable.map((p, i) => <g key={p.key} style={HALO}><text x={spots[i]!.l} y={spots[i]!.t + 14} className="ml-name">{p.name}</text><text x={spots[i]!.l} y={spots[i]!.t + 31} className="ml-axis">{figure(p)}</text></g>)}
+        </svg>
+      </> : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Dots on one scale
+
+export interface DotRow { label: string; values: Array<number | undefined>; /** The same figure of models that are not compared. */ market?: readonly number[] }
+
+/** One line per subject, every model a dot on the same scale: the distance between dots is the difference. Fine strokes behind
+ *  them are the rest of the market. */
+export function DotRows({ rows, names, colors, max = 100, empty = 'No published index for these models.' }: { rows: readonly DotRow[]; names: readonly string[]; colors: readonly string[]; max?: 10 | 100; empty?: string }) {
+  const shown = rows.filter(r => r.values.some(v => v !== undefined))
+  const all = shown.flatMap(r => [...r.values.filter((v): v is number => v !== undefined), ...(r.market ?? [])])
+  if (!all.length) return <p className="ml-empty">{empty}</p>
+  const unit = max / 10
+  const hi = Math.min(max, Math.ceil((Math.max(...all) + 0.3 * unit) / unit) * unit)
+  const lo = Math.max(0, Math.min(hi - 3 * unit, Math.floor((Math.min(...all) - 0.3 * unit) / unit) * unit))
+  const at = (v: number) => `${((v - lo) / (hi - lo)) * 100}%`
+  const ticks = ticksTo(hi - lo, (hi - lo) / unit > 5 ? 2 * unit : unit).map(t => lo + t)
+  const cols = { gridTemplateColumns: `${max === 10 ? 86 : 116}px minmax(0, 1fr) repeat(${names.length}, 32px)` }
+  // Dots that would hide each other step apart, up and down, by a share of the track's height.
+  const shift = (values: DotRow['values'], i: number) => {
+    const near = values.flatMap((v, j) => (v !== undefined && Math.abs(v - values[i]!) < (hi - lo) * 0.03 ? [j] : []))
+    return `calc(${50 + (near.indexOf(i) - (near.length - 1) / 2) * 27}% - 6px)`
+  }
+  return (
+    <div className="ml-dots">
+      <div className="ml-dots-row !min-h-0 !flex-none" style={cols} aria-hidden><span /><span />{colors.map((c, i) => <span key={i} className="flex justify-end"><Swatch color={c} /></span>)}</div>
+      {shown.map(row => {
+        const present = row.values.filter((v): v is number => v !== undefined)
+        const top = Math.max(...present)
+        return (
+          <div key={row.label} className="ml-dots-row" style={cols}>
+            <span className="truncate text-sm text-tx" title={row.label}>{row.label}</span>
+            <div className="ml-dots-track" aria-hidden>
+              {ticks.map(t => <i key={t} style={{ left: at(t) }} />)}
+              {row.market?.map((v, i) => <u key={i} style={{ left: at(v) }} />)}
+              <b style={{ left: at(Math.min(...present)), right: `calc(100% - ${at(top)})` }} />
+              {row.values.map((v, i) => (v === undefined ? null : <span key={i} title={`${names[i]}: ${+v.toFixed(1)}`} style={{ left: at(v), top: shift(row.values, i), background: colors[i] }} />))}
+            </div>
+            {row.values.map((v, i) => <span key={i} className={`num text-right text-sm ${v === top && present.length > 1 ? 'font-semibold text-tx' : 'text-tx2'}`}><span className="sr-only">{names[i]}: </span>{v === undefined ? '—' : max === 10 ? v.toFixed(1) : Math.round(v)}</span>)}
+          </div>
+        )
+      })}
+      <div className="ml-dots-row !min-h-0 !flex-none" style={cols} aria-hidden><span /><div className="relative h-4">{ticks.map(t => <span key={t} className="ml-axis absolute -translate-x-1/2" style={{ left: at(t) }}>{t}</span>)}</div></div>
+    </div>
+  )
+}
+
+/** The names that go with the colours, for a chart whose marks carry none. */
+export const Legend = ({ names, colors }: { names: readonly string[]; colors: readonly string[] }) => (
+  <span className="flex min-w-0 flex-wrap justify-end gap-x-3 text-xs text-tx2">{names.map((n, i) => <span key={i} className="inline-flex items-center gap-1.5"><Swatch color={colors[i]} />{n}</span>)}</span>
+)
+
+// ---------------------------------------------------------------- Boards: one row per model
+
+export const CRITERION: Record<JudgeCriterion, string> = { accuracy: 'Accuracy', instructions: 'Instructions', reasoning: 'Reasoning', clarity: 'Clarity' }
+
+/** One measure of every model. `best` says which end is good; without it nothing is marked. `big` is a score: "1.6 times worse"
+ *  means nothing there, so it only marks the best. */
+export interface Measure { head: string; tip: string; values: Array<number | undefined>; show(n: number): string; best?: 'min' | 'max'; big?: boolean; bar?: false }
+
+/** A figure of one model within its measure: marked when it is the best, else by how much it trails, over a bar of its size. */
+export function Figure({ m, i, color }: { m: Measure; i: number; color: string }) {
+  const v = m.values[i]
+  const present = m.values.filter((n): n is number => n !== undefined)
+  const best = m.best && present.length > 1 ? (m.best === 'min' ? Math.min(...present) : Math.max(...present)) : undefined
+  const ratio = m.big || v === undefined || best === undefined || !best || !v || v === best ? 0 : m.best === 'min' ? v / best : best / v
+  const most = Math.max(...present, 0)
+  return (
+    <td>
+      <span className="flex items-baseline justify-end gap-2">
+        {ratio >= 1.05 ? <span className="text-xs text-tx3">{ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}×</span> : null}
+        <span className={`${m.big ? 'ml-big' : ''} ${v !== undefined && v === best ? 'ml-best' : ''}`}>{v === undefined ? '—' : m.show(v)}</span>
+      </span>
+      {m.bar === false ? null : <span className="ml-cellbar" data-table-bar={v === undefined ? undefined : ''} aria-hidden>{v === undefined || most <= 0 ? null : <i style={{ width: `${Math.max(1, (v / most) * 100)}%`, background: color }} />}</span>}
+    </td>
+  )
+}
+
+export interface CardLane {
+  key: string; name: string; color: string; score?: JudgeScore
+  totalMs?: number; firstWordMs?: number; tokensPerSec?: number; costUsd?: number; tokensIn?: number; tokensOut?: number; tokensThinking?: number; provider?: string
+}
+
+/** Every exact figure of a comparison once, one row per model: another model adds a row and squeezes nothing. */
+export function Scorecard({ lanes }: { lanes: readonly CardLane[] }) {
+  const measures: Measure[] = [
+    ...(lanes.some(l => l.score) ? [{ head: 'Judge', tip: 'Score of the whole answer, 0 to 10', values: lanes.map(l => l.score?.overall), show: (n: number) => n.toFixed(1), best: 'max' as const, big: true }] : []),
+    { head: 'Time', tip: 'From sending the prompt to the end of the answer', values: lanes.map(l => l.totalMs), show: fmtMs, best: 'min' },
+    { head: 'First word', tip: 'From sending the prompt to the first word of the answer, thinking left out', values: lanes.map(l => l.firstWordMs), show: fmtMs, best: 'min' },
+    { head: 'Tokens per second', tip: 'Writing speed', values: lanes.map(l => l.tokensPerSec), show: n => n.toFixed(n < 100 ? 1 : 0), best: 'max' },
+    { head: 'Cost', tip: 'What this answer cost', values: lanes.map(l => l.costUsd), show: fmtUsd, best: 'min' },
+    { head: 'Tokens in', tip: 'Length of the prompt as this model counts it', values: lanes.map(l => l.tokensIn), show: fmtInt },
+    { head: 'Tokens out', tip: 'Everything it wrote, thinking included', values: lanes.map(l => l.tokensOut), show: fmtInt },
+    { head: 'Thinking', tip: 'Share of the tokens out that went into thinking', values: lanes.map(l => (l.tokensOut ? (l.tokensThinking ?? 0) / l.tokensOut : undefined)), show: n => `${Math.round(n * 100)}%` }
+  ]
+  return (
+    <table className="ml-board">
+      <thead><tr><th scope="col">Model</th>{measures.map(m => <th key={m.head} scope="col" title={m.tip}>{m.head}</th>)}<th scope="col">Served by</th></tr></thead>
+      <tbody>{lanes.map((l, i) => (
+        <tr key={l.key}>
+          <th scope="row"><span className="flex min-w-0 items-center gap-2.5"><Swatch color={l.color} /><span className="truncate" title={l.name}>{l.name}</span></span></th>
+          {measures.map(m => <Figure key={m.head} m={m} i={i} color={l.color} />)}
+          <td className="truncate !font-sans" title={l.provider}>{l.provider ?? '—'}</td>
+        </tr>
+      ))}</tbody>
+    </table>
+  )
+}
+export const criterionRows = (lanes: ReadonlyArray<{ score?: JudgeScore }>): DotRow[] => [
+  { label: 'Overall', values: lanes.map(l => l.score?.overall) }, ...JUDGE_CRITERIA.map(c => ({ label: CRITERION[c], values: lanes.map(l => l.score?.[c]) }))
+]
+
+// ---------------------------------------------------------------- Usage
+
+/** Every day of the range, so a day without work is a gap and not a missing column. */
+export function fillDays(days: readonly string[]): string[] {
+  if (!days.length) return []
+  const out: string[] = []
+  const last = days[days.length - 1]
+  for (const d = new Date(`${days[0]}T12:00:00Z`); out.length < 400; d.setUTCDate(d.getUTCDate() + 1)) {
+    const key = d.toISOString().slice(0, 10)
+    out.push(key)
+    if (key >= last) break
+  }
+  return out
+}
+
+export function SpendByDay({ daily, colorOf, nameOf }: { daily: ReadonlyArray<{ day: string; model: string; costUsd: number }>; colorOf(model: string): string; nameOf(model: string): string }) {
+  const { days, byDay, step, max } = useMemo(() => {
+    const byDay = new Map<string, Array<{ model: string; costUsd: number }>>()
+    for (const d of daily) if (d.costUsd > 0) byDay.set(d.day, [...(byDay.get(d.day) ?? []), d])
+    const top = Math.max(0, ...[...byDay.values()].map(l => l.reduce((s, m) => s + m.costUsd, 0)))
+    const step = niceStep(top, 4)
+    return { days: fillDays([...byDay.keys()].sort()), byDay, step, max: Math.max(step, Math.ceil(top / step) * step) }
+  }, [daily])
+  if (!days.length) return <p className="ml-empty">No spend in this time.</p>
+  const every = Math.ceil(days.length / 10)
+  const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return (
+    <div className="ml-days">
+      <div className="ml-days-plot">
+        {ticksTo(max, step).map(t => <i key={t} style={{ bottom: `${(t / max) * 100}%` }}><span className="ml-axis">{fmtTick(t)}</span></i>)}
+        {days.map(day => {
+          const items = [...(byDay.get(day) ?? [])].sort((a, b) => b.costUsd - a.costUsd)
+          const sum = items.reduce((s, m) => s + m.costUsd, 0)
+          return (
+            <div key={day} className="ml-day" title={items.length ? `${short(day)}: ${fmtUsd(sum)}. ${items.slice(0, 5).map(m => `${nameOf(m.model)} ${fmtUsd(m.costUsd)}`).join(', ')}` : `${short(day)}: nothing spent`}>
+              {items.map(m => <span key={m.model} style={{ height: `${(m.costUsd / max) * 100}%`, background: colorOf(m.model) }} />)}
+            </div>
+          )
+        })}
+      </div>
+      <div className="ml-days-axis">{days.map((d, i) => <span key={d} className="ml-axis">{i % every === 0 ? <span>{short(d)}</span> : null}</span>)}</div>
+    </div>
   )
 }

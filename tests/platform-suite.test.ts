@@ -12,7 +12,7 @@ import { excerptForPin, pinKeyForRow, useTurnPins } from '../src/renderer/chat/t
 import { useGraphActivity } from '../src/renderer/graph/activity'
 import { nodeHasAuditIssue } from '../src/renderer/graph/GlobeOverlay'
 import { useGraphView } from '../src/renderer/graph/view'
-import { ARENA_PROMPT_FAMILIES, buildComparisonReportMarkdown, computeArenaSummary, diffWords, explainArenaError } from '../src/shared/modelLabUtils'
+import { ARENA_PROMPT_FAMILIES, buildComparisonReportMarkdown, diffWords } from '../src/shared/modelLabUtils'
 import { pageMenuModel } from '../src/shared/pageMenu'
 import { compileManifestRoutePattern, parsePluginTabManifest, resolveDataPath } from '../src/shared/pluginManifest'
 import { compactMetaForUrl } from '../src/shared/tabCompactRules'
@@ -376,7 +376,7 @@ describe('Platform Suite: Prompt Library & Turn Pins', () => {
   })
 })
 
-describe('Platform Suite: Model Lab Workbench (reasoning SSE, word diff, summary & report)', () => {
+describe('Platform Suite: Model Lab Workbench (reasoning SSE, word diff & report)', () => {
   it('parses OpenRouter reasoning deltas and reasoning_tokens alongside visible content', () => {
     const r1 = parseOpenRouterSseLine('data: {"provider":"Alibaba","choices":[{"delta":{"reasoning":"Step 1: check order"}}]}')
     expect(r1).toMatchObject({ provider: 'Alibaba', reasoning: 'Step 1: check order' })
@@ -386,24 +386,13 @@ describe('Platform Suite: Model Lab Workbench (reasoning SSE, word diff, summary
     expect(r3).toMatchObject({ delta: 'Mercury', promptTokens: 20, completionTokens: 80, reasoningTokens: 55, costUsd: 0.0012 })
   })
 
-  it('computes word diff, arena winner summary, actionable error explanation, and Markdown report', () => {
+  it('computes word diff and Markdown report', () => {
     const d = diffWords('Mercury Venus Earth Mars', 'Mercury Venus Blue Earth Mars Jupiter')
     expect(d.addedWords).toBe(2)
     expect(d.removedWords).toBe(0)
     expect(d.similarityPct).toBeGreaterThan(70)
 
-    const summary = computeArenaSummary([
-      { laneId: 'l1', model: 'google/gemini-4-neon', status: 'done', text: 'Answer A', ttftMs: 420, elapsedMs: 1200, tokensPerSec: 95, promptTokens: 40, completionTokens: 120, costUsd: 0.0020 },
-      { laneId: 'l2', model: 'anthropic/claude-fable-5.2', status: 'done', text: 'Answer B', ttftMs: 680, elapsedMs: 2400, tokensPerSec: 60, promptTokens: 40, completionTokens: 180, costUsd: 0.0080 }
-    ])
-    expect(summary.fastestTotalId).toBe('l1')
-    expect(summary.cheapestId).toBe('l1')
-    expect(summary.latencyDeltaText).toContain('1.20s faster')
-    expect(summary.costDeltaText).toContain('4.0x')
 
-    const err = explainArenaError('No allowed providers are available for the selected model.')
-    expect(err.headline).toContain('allowlist')
-    expect(err.hint).toContain('Policy shield')
 
     const md = buildComparisonReportMarkdown({
       prompt: 'List planets',
@@ -414,7 +403,7 @@ describe('Platform Suite: Model Lab Workbench (reasoning SSE, word diff, summary
     expect(md).toContain('$0.0020')
   })
 
-  it('parses OpenRouter compare SSR HTML benchmarks and ships 6 varied prompt families', () => {
+  it('parses OpenRouter compare SSR HTML benchmarks and ships 7 varied prompt families', () => {
     const html = [
       '<div data-slot="compare-data-row">',
       '<div><div data-slot="compare-row-label">Latency (p50)</div><span>—</span></div>',
@@ -441,7 +430,7 @@ describe('Platform Suite: Model Lab Workbench (reasoning SSE, word diff, summary
     expect(parsed['google/gemini-4-neon']).toMatchObject({ intelligenceIndex: 59, latencyP50Sec: 4, throughputP50Tps: 85, maxOutputTokens: '66K' })
     expect(parsed['deepseek/deepseek-v4.1-flash-1214']).toMatchObject({ intelligenceIndex: 38, latencyP50Sec: 0.43, throughputP50Tps: 209, maxOutputTokens: '1.05M' })
 
-    expect(ARENA_PROMPT_FAMILIES.length).toBe(6)
+    expect(ARENA_PROMPT_FAMILIES.length).toBe(7)
     const ids = new Set<string>()
     for (const fam of ARENA_PROMPT_FAMILIES) {
       expect(fam.prompts.length).toBeGreaterThanOrEqual(7)

@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { archiveMediaUrl, fileUrl, mediaUrl } from '../../shared/canvasFiles'
 import { formatBytesShort, type FilePreviewData, type SlideElement, type SlidePreview } from '../../shared/fileObservation'
+import { hostOf } from './host'
 import { safeMarkdownUrl } from './LinkContextMenu'
 
 const PREVIEW_MD_COMPONENTS = {
@@ -65,7 +66,7 @@ export function SlideCanvas({
     const update = () => { if (el.clientWidth > 0) setHostWidth(el.clientWidth) }
     update()
     if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(update)
+    const ro = new (hostOf(el).ResizeObserver)(update)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])

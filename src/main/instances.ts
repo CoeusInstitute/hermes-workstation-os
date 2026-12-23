@@ -12,7 +12,8 @@ import { fetchPeerKeyForInstances, hermesFetchJson, sanitizeDetail } from './her
 import { answerUnsupported, type IncomingRequest } from './serverRequests'
 
 const BOT_CHAT_TITLE = 'Bot Chat'
-const LAN_HEALTH_TIMEOUT_MS = 1_500
+const LAN_HEALTH_TIMEOUT_MS = 4_000
+const LAN_CHECK_TIMEOUT_MS = 6_000
 const INTERACTIVE_VALUE_PROMPTS = new Set(['secret', 'sudo', 'vault.code', 'vault.save_login', 'vault.unlock_prompt'])
 
 /** Internal record for a discovered remote Hermes instance (routing metadata & tokens stay strictly inside main). */
@@ -146,10 +147,12 @@ export function toPublicSnapshot(
   activeId: string,
   localState: ConnStatus['state'],
   activeRemoteState: ConnStatus['state'] | null,
-  activeRemoteError?: string
+  activeRemoteError?: string,
+  busyIds?: ReadonlySet<string>
 ): InstancesSnapshot {
   const instances: HermesInstance[] = records.map(rec => {
     const isActive = rec.id === activeId
+    const isBusy = Boolean(busyIds?.has(rec.id))
     if (rec.kind === 'local') {
       return {
         id: rec.id,
@@ -162,11 +165,13 @@ export function toPublicSnapshot(
     if (rec.kind === 'cloud') {
       const state: HermesInstance['state'] = isActive && activeRemoteState
         ? (activeRemoteState === 'ready' ? 'online' : activeRemoteState === 'down' || activeRemoteState === 'incompatible' ? 'offline' : 'connecting')
-        : rec.asleep
-          ? 'asleep'
-          : rec.status === 'RUNNING'
-            ? 'online'
-            : 'offline'
+        : isBusy
+          ? 'connecting'
+          : rec.asleep
+            ? 'asleep'
+            : rec.status === 'RUNNING'
+              ? 'online'
+              : 'offline'
       return {
         id: rec.id,
         name: rec.name,
@@ -180,9 +185,11 @@ export function toPublicSnapshot(
     }
     const state: HermesInstance['state'] = isActive && activeRemoteState
       ? (activeRemoteState === 'ready' ? 'online' : activeRemoteState === 'down' ? 'offline' : 'connecting')
-      : rec.reachable
-        ? 'online'
-        : 'offline'
+      : isBusy
+        ? 'connecting'
+        : rec.reachable
+          ? 'online'
+          : 'offline'
     return {
       id: rec.id,
       name: rec.name,
@@ -737,6 +744,7 @@ async function quickSendToInstance(rec: DiscoveredRecord, message: string, versi
     })
     if (!chatRes.ok) return { ok: false, error: `${rec.name} returned HTTP ${chatRes.status}` }
     const out = await chatRes.json() as { message?: { content?: string }; session_id?: string }
+    rec.reachable = true
     return { ok: true, reply: out.message?.content ?? '', sessionId: out.session_id ?? sid }
   }
 
@@ -789,6 +797,7 @@ async function quickSendToInstance(rec: DiscoveredRecord, message: string, versi
     await client.request('prompt.submit', { session_id: sid, text: body, submission_id: subId })
     const reply = await replyPromise
     rec.asleep = false
+    rec.status = 'RUNNING'
     return { ok: true, reply, sessionId: sid }
   } catch (error) {
     return { ok: false, error: sanitizeDetail(String((error as Error)?.message ?? error)) }
@@ -822,18 +831,19 @@ export function registerInstancesIpc(
   let activeRemoteState: ConnStatus['state'] | null = null
   let activeRemoteError: string | undefined
   let inflight: Promise<InstancesSnapshot> | null = null
+  const busyIds = new Set<string>()
 
   const currentSnapshot = (): InstancesSnapshot =>
-    toPublicSnapshot(records, host.getActiveInstanceId?.() ?? 'local', host.getLocalStatus?.().state ?? 'ready', activeRemoteState, activeRemoteError)
+    toPublicSnapshot(records, host.getActiveInstanceId?.() ?? 'local', host.getLocalStatus?.().state ?? 'ready', activeRemoteState, activeRemoteError, busyIds)
 
   const broadcast = () => {
     const win = getWindow()
     if (win && !win.isDestroyed()) win.webContents.send('instances:changed', currentSnapshot())
   }
 
-  const probeLan = async (url: string): Promise<boolean> => {
+  const probeLan = async (url: string, timeoutMs = LAN_HEALTH_TIMEOUT_MS): Promise<boolean> => {
     try {
-      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(LAN_HEALTH_TIMEOUT_MS) })
+      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(timeoutMs) })
       return res.ok
     } catch {
       return false
@@ -887,7 +897,7 @@ export function registerInstancesIpc(
 
       next.push(...cloud)
 
-      // 2. Home-network LAN peers from config.yaml `bot_peers`, probed in parallel with a 1.5 s cap.
+      // 2. Home-network LAN peers from config.yaml `bot_peers`, probed in parallel with a 4 s cap (covers cold Windows .local mDNS).
       try {
         const cfgText = await readFile(join(hermesHome(), 'config.yaml'), 'utf8')
         const peers = parseBotPeersYaml(cfgText)
@@ -945,6 +955,10 @@ export function registerInstancesIpc(
       if ((host.getActiveInstanceId?.() ?? 'local') !== rec!.id) return
       activeRemoteState = state
       activeRemoteError = error
+      if (state === 'ready') {
+        if (rec!.kind === 'lan') rec!.reachable = true
+        else if (rec!.kind === 'cloud') { rec!.asleep = false; rec!.status = 'RUNNING' }
+      }
       broadcast()
     }
     const adapter = rec.kind === 'cloud'
@@ -953,6 +967,67 @@ export function registerInstancesIpc(
     host.setRemoteAdapter?.(adapter)
     broadcast()
     return { ok: true, activeId: rec.id }
+  }
+
+  const wake = async (id: string): Promise<{ ok: boolean; state?: HermesInstance['state']; error?: string }> => {
+    const targetId = String(id ?? '').trim()
+    let rec = records.find(r => r.id === targetId)
+    if (!rec) { await discover(false); rec = records.find(r => r.id === targetId) }
+    if (!rec) return { ok: false, error: `Instance "${targetId}" was not found.` }
+    if (rec.kind === 'local') {
+      await discover(true)
+      return { ok: true, state: 'online' }
+    }
+    busyIds.add(rec.id)
+    broadcast()
+    try {
+      if (rec.kind === 'lan') {
+        const reachable = await probeLan(rec.url, LAN_CHECK_TIMEOUT_MS)
+        rec.reachable = reachable
+        return reachable
+          ? { ok: true, state: 'online' }
+          : { ok: false, state: 'offline', error: `${rec.name} did not respond on ${hostSummary(rec.url)}.` }
+      }
+      // Nous Cloud wake: mint agent bearer and poll /api/status through cold-boot 502/503/504 until running.
+      let bearer = await mintCloudBearer(rec.machineId, rec.accountId)
+      let lastErr = `${rec.name} did not wake up`
+      for (let attempt = 0; attempt < 7; attempt++) {
+        let res: Response
+        try {
+          res = await fetch(`${rec.dashboardUrl}/api/status`, {
+            headers: { Authorization: `Bearer ${bearer}` },
+            signal: AbortSignal.timeout(20_000)
+          })
+        } catch (error) {
+          lastErr = sanitizeDetail(String((error as Error)?.message ?? error))
+          await sleep(1_800)
+          continue
+        }
+        if (res.status === 401 && attempt < 2) {
+          bearer = await mintCloudBearer(rec.machineId, rec.accountId, bearer)
+          continue
+        }
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+          lastErr = `${rec.name} is still waking up (HTTP ${res.status})`
+          await sleep(2_000)
+          continue
+        }
+        if (res.ok) {
+          rec.asleep = false
+          rec.status = 'RUNNING'
+          rec.health = 'HEALTHY'
+          return { ok: true, state: 'online' }
+        }
+        lastErr = `${rec.name} returned HTTP ${res.status}`
+        break
+      }
+      return { ok: false, state: rec.asleep ? 'asleep' : 'offline', error: lastErr }
+    } catch (error) {
+      return { ok: false, error: sanitizeDetail(String((error as Error)?.message ?? error)) }
+    } finally {
+      busyIds.delete(rec.id)
+      broadcast()
+    }
   }
 
   const disconnectRemote = () => {
@@ -965,13 +1040,16 @@ export function registerInstancesIpc(
 
   ipcMain.handle('instances:list', (event, force?: unknown) => { fromWindow(event); return discover(force === true) })
   ipcMain.handle('instances:select', (event, id: unknown) => { fromWindow(event); return select(String(id ?? 'local')) })
+  ipcMain.handle('instances:wake', (event, id: unknown) => { fromWindow(event); return wake(String(id ?? '')) })
   ipcMain.handle('instances:quick-send', async (event, id: unknown, message: unknown) => {
     fromWindow(event)
     const targetId = String(id ?? '')
     let rec = records.find(r => r.id === targetId)
     if (!rec) { await discover(false); rec = records.find(r => r.id === targetId) }
     if (!rec) return { ok: false, error: `Instance "${targetId}" was not found.` }
-    return quickSendToInstance(rec, String(message ?? ''), version)
+    const res = await quickSendToInstance(rec, String(message ?? ''), version)
+    if (res.ok) broadcast()
+    return res
   })
 
   return { discover, select, disconnectRemote, getSnapshot: currentSnapshot }

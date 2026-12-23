@@ -1,6 +1,8 @@
 import { ChevronLeft, ChevronRight, GripHorizontal, type LucideIcon, Star, X } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { FloatButtons } from '../ui/floatWindow'
+import { keysOf } from '../ui/host'
 import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
 
 /** Catalog artwork, served by main (index.ts, `catalogArtResponse`): the window names an entry and never holds an address. */
@@ -193,7 +195,7 @@ export function CapModal({ title, by, icon, tintKey, art, onClose, children }: {
   title: string; by?: string; icon: LucideIcon; tintKey: string; art?: string | null; onClose(): void; children: ReactNode
 }) {
   const Icon = icon
-  const drag = useModalDrag(true)
+  const drag = useModalDrag(true, 'window', { title, onClose })
   const pane = drag.panelRef
   useModalFocus(pane, true)
   const scrimHandlers = useScrimClose(onClose, true)
@@ -202,26 +204,26 @@ export function CapModal({ title, by, icon, tintKey, art, onClose, children }: {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); onClose() }
     }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+    return keysOf(pane, onKey)
+  }, [onClose, pane])
   return createPortal(
     <div className="scrim fixed inset-0 z-[95] flex items-start justify-center pt-[6vh]" role="dialog" aria-modal="true" aria-label={title} data-cap-modal {...scrimHandlers}>
-      <div ref={pane} tabIndex={-1} style={drag.style} className="modal-card glass no-drag flex max-h-[88vh] w-[min(860px,94vw)] flex-col overflow-hidden outline-none">
+      {drag.wrap(<div ref={pane} tabIndex={-1} style={drag.style} className="modal-card glass no-drag flex max-h-[88vh] w-[min(860px,94vw)] flex-col overflow-hidden outline-none">
         <div className="min-h-0 flex-1 overflow-y-auto">
           {art ? <Art key={art} src={art} icon={Icon} tintKey={tintKey} wide /> : null}
-          <div className={`flex items-center gap-3 px-5 pt-4 select-none ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog. Double-click to re-center." {...drag.handleProps}>
+          <div className={`flex items-center gap-3 px-5 pt-4 select-none ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog, also out to another screen. Double-click to re-center." {...drag.handleProps}>
             <span className="cap-icon" style={capTint(tintKey)}><Icon size={16} strokeWidth={1.5} /></span>
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-lg font-semibold text-tx" title={title}>{title}</h2>
               {by ? <p className="truncate text-xs text-tx2">{by}</p> : null}
             </div>
             <GripHorizontal size={14} strokeWidth={1.5} className="modal-grip shrink-0" aria-hidden="true" />
+            <FloatButtons />
             <button type="button" className="icon-btn" aria-label="Close" title="Close this detail (Esc)" autoFocus onClick={onClose}><X size={15} strokeWidth={1.5} /></button>
           </div>
           <div className="space-y-3 px-5 pb-5 pt-3">{children}</div>
         </div>
-      </div>
+      </div>)}
     </div>,
     document.body
   )

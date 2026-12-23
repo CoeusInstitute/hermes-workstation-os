@@ -26,7 +26,7 @@ import { useSettings } from './useSettings'
 const APP_LABELS: Record<string, string> = {
   calculator: 'Calculator',
   outlook: 'Outlook',
-  explorer: 'Explorer',
+  explorer: 'Windows Explorer',
   downloads: 'Downloads',
   documents: 'Documents',
   vscode: 'VS Code',
@@ -354,7 +354,7 @@ export function FastVoiceControlCard() {
               placeholder={
                 recipeKind === 'open-url' ? 'https://vercel.com/...'
                   : recipeKind === 'loadout' ? 'Loadout name'
-                    : recipeKind === 'open-tab' ? 'model-lab, graph, project, obsidian'
+                    : recipeKind === 'open-tab' ? 'explorer, rapid, kanban, model-lab, graph, obsidian'
                       : recipeKind === 'prompt' ? 'Prompt or /skill command'
                         : recipeKind === 'win-snap' ? 'left, right, top, main, maximize'
                           : 'App name (e.g. cursor)'

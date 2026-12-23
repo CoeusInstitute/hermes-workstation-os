@@ -257,7 +257,7 @@ export function ModelPicker({
 
 /** Reusable thinking/reasoning effort selector matching the exact ladder & capabilities logic of `ModelControls`. */
 export function ThinkingPicker({
-  model, providerSlug = 'openrouter', value, onSelect, title = 'Thinking level', tip,
+  model, providerSlug = 'openrouter', value, onSelect, title = 'Thinking level', tip, placeholder = 'Thinking',
   disabled = false, up = false, align = 'left', width = 220, trigger, className
 }: {
   model: string | null | undefined
@@ -266,6 +266,8 @@ export function ThinkingPicker({
   onSelect(level: string): void
   title?: string
   tip?: string
+  /** What the button says while no level is set. */
+  placeholder?: string
   disabled?: boolean
   up?: boolean
   align?: 'left' | 'right'
@@ -288,7 +290,7 @@ export function ThinkingPicker({
     return (
       <button type="button" className={trigger ?? `menu-btn disabled:opacity-60 ${className ?? ''}`} disabled
         title={model ? 'This model has no thinking levels to choose' : 'Pick a model first'}>
-        {!model ? 'Thinking' : 'No thinking'}
+        {!model ? placeholder : 'No thinking'}
       </button>
     )
   }
@@ -296,7 +298,7 @@ export function ThinkingPicker({
   return (
     <span className={className}>
       <Menu up={up} align={align} width={width} title={title} tip={tip ?? title} disabled={disabled} trigger={trigger}
-        label={effort ? cap(effort) : 'Thinking'}>
+        label={effort ? cap(effort) : placeholder}>
         {close => (
           <div>
             {efforts.map(level => (

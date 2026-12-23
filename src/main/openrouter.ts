@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { CatalogModel, ModelCatalog } from '../shared/types'
+import type { CatalogModel, IndexKey, ModelCatalog } from '../shared/types'
 import { hermesHome } from './attach'
 
 const CATALOG_URL = 'https://openrouter.ai/api/v1/models' // public: no key is sent
@@ -42,10 +42,17 @@ function pricingFields(p: any): Pick<CatalogModel, 'in' | 'out' | 'inPeak' | 'ou
   }
 }
 
+const INDEX_FIELDS: Record<IndexKey, string> = {
+  intelligence: 'intelligence_index', codingAgent: 'coding_agent_index', engineering: 'engineering_index', strategy: 'strategy_and_ops_index',
+  finance: 'finance_and_accounting_index', legal: 'legal_index', economics: 'economics_index', healthcare: 'healthcare_and_medical_index'
+}
+
 /** One entry of OpenRouter's model list, reduced to what the pickers show: price per million tokens and thinking levels. */
 export function shapeModel(m: any): CatalogModel | null {
   if (typeof m?.id !== 'string') return null
   const r = m.reasoning
+  const listed = m.benchmarks?.artificial_analysis
+  const indexes = Object.entries(INDEX_FIELDS).filter(([, field]) => Number.isFinite(listed?.[field])).map(([key, field]) => [key, listed[field]])
   const supports = Array.isArray(m.supported_parameters) && m.supported_parameters.includes('reasoning')
   return {
     id: m.id,
@@ -54,7 +61,8 @@ export function shapeModel(m: any): CatalogModel | null {
     ...pricingFields(m.pricing),
     // Levels as OpenRouter publishes them; an empty list means the model has no thinking control; absent means unknown.
     ...(Array.isArray(r?.supported_efforts) ? { efforts: r.supported_efforts.filter((e: unknown) => typeof e === 'string') } : supports ? {} : { efforts: [] }),
-    ...(typeof r?.default_effort === 'string' ? { defaultEffort: r.default_effort } : {})
+    ...(typeof r?.default_effort === 'string' ? { defaultEffort: r.default_effort } : {}),
+    ...(indexes.length ? { indexes: Object.fromEntries(indexes) } : {})
   }
 }
 

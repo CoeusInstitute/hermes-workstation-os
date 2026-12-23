@@ -25,7 +25,7 @@ describe('audit 36, lane H', () => {
 
   it('H1/H9: an orb rests as a still disc while hidden, not intersecting, or failed, and recovers/falls back to 2D without WebGPU', () => {
     const orb = src('src/renderer/context/Orb.tsx')
-    expect(orb).toMatch(/new IntersectionObserver\(/)
+    expect(orb).toMatch(/new host\.IntersectionObserver\(/) // of the window it is drawn in
     expect(orb).toMatch(/!pageVisible \|\| !visible \|\| reduced \|\| failed\) return <span ref=\{setBox\} className="orb orb-still"/)
     const pill = src('src/renderer/vendor/ThinkingOrbsPill.tsx')
     expect(pill).toMatch(/function start2D\(/)

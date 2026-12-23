@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, RotateCw } from 'lucide-react'
-import { type ImperativePanelHandle, Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import { type ImperativePanelHandle, Panel, PanelGroup } from 'react-resizable-panels'
+import { DragBar } from '../ui/DragBar'
 import type { GraphData, GraphHealth } from '../../shared/graph-types'
 import { useGraphActivity } from './activity'
 import { sourceUi } from './colours'
@@ -94,7 +95,7 @@ export default function GraphTab({ active = true, onOpenNote }: { active?: boole
           </div>
         )}
       </Panel>
-      <PanelResizeHandle className="flex h-[3px] cursor-row-resize bg-ln transition-colors hover:bg-ln2 data-[resize-handle-state=drag]:bg-ac" />
+      <DragBar row label="Resize the globe and the knowledge cards" />
       <Panel id="knowledge" order={2} defaultSize={38} minSize={18} collapsible collapsedSize={headerPct} ref={cards}
         onCollapse={() => remember(true)} onExpand={() => remember(false)}>
         <div className="flex h-full min-h-0 flex-col">

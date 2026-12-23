@@ -4,7 +4,10 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { extension, fileUrl, isEditableTextFile, isRunnable, isVideoExt, mediaUrl, viewerFor } from '../../shared/canvasFiles'
+import { Orb } from '../context/Orb'
+import { hostOf, keysOf } from '../ui/host'
 import { invalidatePreview } from '../ui/previewCache'
+import { Stage } from '../ui/Stage'
 import { useTwoClick } from '../ui/twoClick'
 import { AnnotateCard, AnnotateControls } from './AnnotateUI'
 import { ArchiveView, DocumentView, SheetView, SlidesView } from './fileViewers'
@@ -59,9 +62,12 @@ function FileBar({ path, onReload, children, end }: { path: string; onReload?():
         {end}
         {onReload ? <button className={iconButton} aria-label="Read the file again" title="Read this file from disk again" onClick={onReload}><RotateCw {...ICON} /></button> : null}
         <button className={iconButton} aria-label="Save a copy" title="Choose where to save a copy of this file" onClick={() => attempt(window.files.saveCopy(path).then(saved => (saved ? `Copy saved to ${saved}` : null)))}><Download {...ICON} /></button>
+        {/* Hidden in the explorer's preview, whose right-click menu has these three. */}
+        <span className="contents" data-file-out>
         {isRunnable(path) ? null : <button className={iconButton} aria-label="Open in its own app" title="Open this file in the app Windows uses for it" onClick={() => attempt(window.files.openExternal(path))}><ExternalLink {...ICON} /></button>}
         <button className={iconButton} aria-label="Reveal in Explorer" title="Show this file in Explorer" onClick={() => attempt(window.files.reveal(path))}><FolderOpen {...ICON} /></button>
         <button className={iconButton} aria-label="Copy path" title="Copy this file's path" onClick={() => void window.shell.copy(path)}><Clipboard {...ICON} /></button>
+        </span>
       </div>
       <div className="divider" />
       {notice ? <div className={`shrink-0 bg-sf px-3 py-2 text-sm ${notice.bad ? 'text-rk' : 'text-tx2'}`}>{notice.text}</div> : null}
@@ -71,7 +77,7 @@ function FileBar({ path, onReload, children, end }: { path: string; onReload?():
 
 /** A file tab in the canvas: the viewer follows the kind of file. Asked for again (Hermes delivered it again, or it was
  *  opened again), the tab reads the file again, because a generated file is usually one that was just rewritten. */
-export function FileTab({ tab, active = true }: { tab: Extract<Tab, { kind: 'file' }>; active?: boolean }) {
+export function FileTab({ tab, active = true, quick = false }: { tab: Extract<Tab, { kind: 'file' }>; active?: boolean; /** In the explorer's preview: a web page shows as its text, so a click in a list never runs it. */ quick?: boolean }) {
   const viewer = viewerFor(tab.path)
   const rev = useTabs(s => s.rev[tab.id] ?? 0)
   const [again, setAgain] = useState(0) // the bar's own reload
@@ -84,8 +90,8 @@ export function FileTab({ tab, active = true }: { tab: Extract<Tab, { kind: 'fil
   const renderFallback = (why?: string) => <NoViewer id={tab.id} path={tab.path} why={why} onReload={reload} />
 
   if (viewer === 'image') return <ImageView id={tab.id} path={tab.path} turn={turn} onReload={reload} />
-  if (viewer === 'media') return <MediaView id={tab.id} path={tab.path} turn={turn} active={active} onReload={reload} renderFallback={renderFallback} />
-  if (viewer === 'slides') return <SlidesView id={tab.id} path={tab.path} turn={turn} active={active} onReload={reload} renderBar={renderBar} renderFallback={renderFallback} />
+  if (viewer === 'media') return <MediaView id={tab.id} path={tab.path} turn={turn} active={active} quick={quick} onReload={reload} renderFallback={renderFallback} />
+  if (viewer === 'slides') return <SlidesView id={tab.id} path={tab.path} turn={turn} active={active} quick={quick} onReload={reload} renderBar={renderBar} renderFallback={renderFallback} />
   if (viewer === 'docx') return <DocumentView id={tab.id} path={tab.path} turn={turn} onReload={reload} renderBar={renderBar} renderFallback={renderFallback} />
   if (viewer === 'archive') return <ArchiveView id={tab.id} path={tab.path} turn={turn} onReload={reload} renderBar={renderBar} renderFallback={renderFallback} />
   if (viewer === 'sheet') {
@@ -114,10 +120,11 @@ export function FileTab({ tab, active = true }: { tab: Extract<Tab, { kind: 'fil
     return <SheetView id={tab.id} path={tab.path} turn={turn} onReload={reload} renderBar={renderBar} renderFallback={renderFallback} />
   }
   if (viewer === 'other') return <NoViewer id={tab.id} path={tab.path} onReload={reload} />
+  if (viewer === 'page' && quick) return <TextFile id={tab.id} path={tab.path} turn={turn} />
   const toggle = viewer === 'page'
     ? <Segment label="Page view" value={source ? 'source' : 'page'} options={[['page', 'Page'], ['source', 'Source']]} onChange={v => { setSource(v === 'source'); if (v === 'page') reload() }} />
     : null
-  if (viewer === 'pdf') return <PageView id={tab.id} path={tab.path} turn={turn} onReload={reload} end={toggle} />
+  if (viewer === 'pdf') return <PageView id={tab.id} path={tab.path} turn={turn} quick={quick} onReload={reload} end={toggle} />
   // For HTML files keep TextFile mounted once Source has been opened so switching back to Page never loses unsaved edits (A5).
   if (viewer === 'page') {
     return (
@@ -215,12 +222,13 @@ function ImageView({ id, path, turn, onReload }: { id: string; path: string; tur
 
 /** A PDF or a web page file, in a guest page of its own: the same sandboxed kind a browser tab uses, so nothing the file
  *  runs can reach this window. Registered like a browser tab's page, so the tab bridge can read it and act on it. */
-function PageView({ id, path, turn, hidden = false, onReload, end }: { id: string; path: string; turn: number; hidden?: boolean; onReload(): void; end?: React.ReactNode }) {
+function PageView({ id, path, turn, hidden = false, quick = false, onReload, end }: { id: string; path: string; turn: number; hidden?: boolean; quick?: boolean; onReload(): void; end?: React.ReactNode }) {
   const view = useRef<WebviewTag | null>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const pdf = viewerFor(path) === 'pdf'
   const isActive = useTabs(s => s.active === id)
   const [ready, setReady] = useState(false)
+  const [reading, setReading] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [paneSize, setPaneSize] = useState({ width: 800, height: 600 })
   const annotate = useWebviewAnnotate(view, { ready: !pdf && ready, active: !pdf && isActive && !hidden, url: path, title: fileName(path) })
@@ -230,10 +238,23 @@ function PageView({ id, path, turn, hidden = false, onReload, end }: { id: strin
   hiddenRef.current = hidden
 
   const applyZoom = (next: number) => {
-    const clamped = Math.min(2.5, Math.max(0.5, Math.round(next * 100) / 100))
+    const clamped = Math.min(pdf ? 5 : 2.5, Math.max(pdf ? 0.1 : 0.5, Math.round(next * 100) / 100))
     setZoom(clamped)
     try { view.current?.setZoomFactor(clamped) } catch { /* webview not ready */ }
   }
+  // Ctrl with + - 0 pressed inside this page. A PDF is fitted by its viewer and zoomed by its own bar and the wheel too, so its step starts from what it really shows.
+  const keyZoom = useRef<(key: unknown) => void>(() => {})
+  keyZoom.current = key => {
+    const el = view.current
+    if (!el || el.ownerDocument.activeElement !== el || typeof key !== 'string' || !key.startsWith('zoom')) return
+    let now = zoom
+    if (pdf) try { now = el.getZoomFactor() } catch { return }
+    applyZoom(key === 'zoom0' ? 1 : pdf ? now * (key === 'zoom+' ? 1.25 : 0.8) : now + (key === 'zoom+' ? 0.15 : -0.15))
+  }
+  useEffect(() => {
+    const off = [window.viewportKeys?.onShortcut(key => keyZoom.current(key)), window.floats?.onShortcut(key => keyZoom.current(key))]
+    return () => { for (const stop of off) stop?.() }
+  }, [])
 
   useEffect(() => {
     setReady(false)
@@ -242,13 +263,25 @@ function PageView({ id, path, turn, hidden = false, onReload, end }: { id: strin
     const el = view.current
     if (!el) return
     registerWebview(id, el)
-    const onReady = () => { setReady(true); if (!hiddenRef.current) reportShown(id, pdf ? 'PDF shown in the built-in viewer' : `page shown: ${el.getTitle() || 'untitled'}`) }
-    const fail = (e: Electron.DidFailLoadEvent) => { if (e.isMainFrame && e.errorCode !== -3 && !hiddenRef.current) reportShown(id, `could not be shown: ${e.errorDescription}`) }
+    // The PDF viewer fits the page once it has read the whole file and undoes any zoom made before: until then it is covered.
+    // `alive`: an answer about the page before a reload says nothing about this one. `limit`: the cover goes even if no answer ever comes.
+    let alive = true, waiting: ReturnType<typeof setTimeout> | undefined
+    const uncover = () => { if (alive) setReading(false) }
+    const look = async () => {
+      let done = true
+      try { done = await window.files.pdfReady(el.getWebContentsId()) } catch { /* a viewer that cannot be asked is not waited for */ }
+      if (done) uncover(); else if (alive) waiting = setTimeout(() => void look(), 120)
+    }
+    if (pdf) setReading(true)
+    const limit = pdf ? setTimeout(uncover, 120_000) : undefined
+    const onReady = () => { setReady(true); clearTimeout(waiting); if (pdf) void look(); else try { setZoom(el.getZoomFactor()) } catch { /* a page that is gone */ } if (!hiddenRef.current) reportShown(id, pdf ? 'PDF shown in the built-in viewer' : `page shown: ${el.getTitle() || 'untitled'}`) }
+    const fail = (e: Electron.DidFailLoadEvent) => { if (!e.isMainFrame || e.errorCode === -3) return; setReading(false); if (!hiddenRef.current) reportShown(id, `could not be shown: ${e.errorDescription}`) }
     const moved = () => resetAnnotateRef.current() // the file's page went elsewhere (a link, a redirect): its overlay and pins went with it
     el.addEventListener('dom-ready', onReady)
     el.addEventListener('did-fail-load', fail)
     el.addEventListener('did-navigate', moved)
-    return () => { el.removeEventListener('dom-ready', onReady); el.removeEventListener('did-fail-load', fail); el.removeEventListener('did-navigate', moved); registerWebview(id, null) }
+    el.addEventListener('render-process-gone', uncover)
+    return () => { alive = false; clearTimeout(waiting); clearTimeout(limit); el.removeEventListener('render-process-gone', uncover); el.removeEventListener('dom-ready', onReady); el.removeEventListener('did-fail-load', fail); el.removeEventListener('did-navigate', moved); registerWebview(id, null) }
   }, [id, pdf, turn])
 
   useEffect(() => {
@@ -256,7 +289,7 @@ function PageView({ id, path, turn, hidden = false, onReload, end }: { id: strin
     if (!el) return
     const measure = () => setPaneSize({ width: el.clientWidth, height: el.clientHeight })
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new (hostOf(el).ResizeObserver)(measure)
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
@@ -268,13 +301,15 @@ function PageView({ id, path, turn, hidden = false, onReload, end }: { id: strin
         onReload={onReload}
         end={<>{!pdf ? <AnnotateControls annotate={annotate} disabled={!ready} compact /> : null}{end}</>}
       >
-        <button type="button" className={iconButton} disabled={!ready} aria-label="Zoom out page" title="Zoom out" onClick={() => applyZoom(zoom - 0.15)}><Minus {...ICON} /></button>
+        {/* A PDF's own viewer has the zoom, and shows the true one; a second one beside it said 100% over a page at 42%. */}
+        {pdf ? null : <><button type="button" className={iconButton} disabled={!ready} aria-label="Zoom out page" title="Zoom out" onClick={() => applyZoom(zoom - 0.15)}><Minus {...ICON} /></button>
         <button type="button" className="btn btn-quiet num w-11 shrink-0 justify-center px-0 text-xs text-tx2" disabled={!ready} title="Reset zoom to 100%" onClick={() => applyZoom(1)}>{Math.round(zoom * 100)}%</button>
-        <button type="button" className={iconButton} disabled={!ready} aria-label="Zoom in page" title="Zoom in" onClick={() => applyZoom(zoom + 0.15)}><Plus {...ICON} /></button>
+        <button type="button" className={iconButton} disabled={!ready} aria-label="Zoom in page" title="Zoom in" onClick={() => applyZoom(zoom + 0.15)}><Plus {...ICON} /></button></>}
         <button type="button" className={iconButton} disabled={!ready} aria-label="Print" title="Print this file" onClick={() => { try { void view.current?.print() } catch { /* ignore */ } }}><Printer {...ICON} /></button>
       </FileBar>
       <div ref={paneRef} className="relative flex min-h-0 flex-1 flex-col">
-        <webview key={turn} ref={view as any} src={fileUrl(path)} partition="hw-file-pages" className="min-h-0 flex-1" data-tab-id={id} />
+        <webview key={turn} ref={view as any} src={`${fileUrl(path)}${pdf && quick ? '#navpanes=0&view=FitH' : ''}`} partition="hw-file-pages" className="min-h-0 flex-1" data-tab-id={id} />
+        {reading ? <div role="status" className="absolute inset-0 flex items-center justify-center bg-sunk" data-pdf-reading><div className="appear-late flex flex-col items-center gap-3"><Orb loop="vortex" size={104} /><p className="text-base font-medium text-tx">Loading PDF</p></div></div> : null}
         {!pdf && annotate.draft ? (
           <AnnotateCard
             draft={annotate.draft}
@@ -294,9 +329,9 @@ function PageView({ id, path, turn, hidden = false, onReload, end }: { id: strin
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const
 
 function MediaView({
-  id, path, turn, active, onReload, renderFallback
+  id, path, turn, active, quick = false, onReload, renderFallback
 }: {
-  id: string; path: string; turn: number; active: boolean; onReload(): void; renderFallback(why?: string): React.ReactNode
+  id: string; path: string; turn: number; active: boolean; quick?: boolean; onReload(): void; renderFallback(why?: string): React.ReactNode
 }) {
   const video = isVideoExt(path)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
@@ -340,8 +375,7 @@ function MediaView({
       } else if (e.key === 'ArrowLeft') { e.preventDefault(); seekBy(-5) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); seekBy(5) }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return keysOf(mediaRef, onKey, false)
   }, [active, seekBy])
 
   if (failed) {
@@ -368,6 +402,22 @@ function MediaView({
   }
   const metaText = [meta?.w && meta?.h ? `${meta.w} x ${meta.h}` : '', meta?.duration !== undefined ? fmtDuration(meta.duration) : ''].filter(Boolean).join(' · ')
 
+  const player = (cls: string) => (
+    <video
+      ref={el => { mediaRef.current = el }}
+      key={turn}
+      src={src}
+      controls
+      loop={loop}
+      preload="metadata"
+      className={cls}
+      onLoadedMetadata={loaded}
+      onPlay={() => setMediaPlaying(id, true)}
+      onPause={() => setMediaPlaying(id, false)}
+      onEnded={() => setMediaPlaying(id, false)}
+      onError={onError}
+    />
+  )
   return (
     <div className="flex h-full flex-col" data-viewer="media">
       <FileBar path={path} onReload={onReload} end={metaText ? <span className="num shrink-0 px-1 text-xs text-tx3">{metaText}</span> : null}>
@@ -376,23 +426,8 @@ function MediaView({
         <button type="button" className="btn btn-quiet num shrink-0" aria-label="Playback speed" title="Cycle playback speed (0.75x to 2x)" onClick={() => setSpeedIdx(i => (i + 1) % SPEEDS.length)}>{speed}x</button>
         <button type="button" className={`btn ${loop ? '' : 'btn-quiet'} shrink-0`} aria-pressed={loop} title="Toggle playback loop" onClick={() => setLoop(v => !v)}><Repeat {...ICON} />Loop</button>
       </FileBar>
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-sunk p-6">
-        {video ? (
-          <video
-            ref={el => { mediaRef.current = el }}
-            key={turn}
-            src={src}
-            controls
-            loop={loop}
-            preload="metadata"
-            className="max-h-full max-w-full rounded"
-            onLoadedMetadata={loaded}
-            onPlay={() => setMediaPlaying(id, true)}
-            onPause={() => setMediaPlaying(id, false)}
-            onEnded={() => setMediaPlaying(id, false)}
-            onError={onError}
-          />
-        ) : (
+      {video && quick ? <Stage size={meta?.w && meta.h ? { w: meta.w, h: meta.h } : null}>{player('h-full w-full')}</Stage> : <div className="flex min-h-0 flex-1 items-center justify-center bg-sunk p-6">
+        {video ? player('max-h-full max-w-full rounded') : (
           <audio
             ref={el => { mediaRef.current = el }}
             key={turn}
@@ -408,7 +443,7 @@ function MediaView({
             onError={onError}
           />
         )}
-      </div>
+      </div>}
     </div>
   )
 }
@@ -455,6 +490,7 @@ function TextFile({ id, path, turn, end, quiet = false }: { id: string; path: st
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
   const two = useTwoClick()
   const loadSeqRef = useRef(0)
+  const base = useRef<number | undefined>(undefined) // the version on disk these edits started from
   const isMd = /\.md$/i.test(path)
   const dirty = !readOnly && text !== null && text !== saved
   const dirtyRef = useRef(dirty)
@@ -469,6 +505,7 @@ function TextFile({ id, path, turn, end, quiet = false }: { id: string; path: st
       if (seq !== loadSeqRef.current) return
       if (!force && dirtyRef.current) return // typed while the file was being read: the user's edits stay
       hermesOwned.set(id, Boolean(r.readOnly && !r.why))
+      base.current = r.mtimeMs
       setText(r.text); setSaved(r.text); setReadOnly(Boolean(r.readOnly)); setWhy(r.why ?? ''); setError(null); setNotice(null); setConflict(false)
       setStatus(r.readOnly ? 'text shown read-only' : 'text shown in the editor')
     } catch (e) {
@@ -484,7 +521,7 @@ function TextFile({ id, path, turn, end, quiet = false }: { id: string; path: st
   const save = useCallback(async (force = false) => {
     if (text === null || readOnly) return false
     try {
-      await window.files.write(path, text, force)
+      base.current = (await window.files.write(path, text, force, base.current)).mtimeMs
       invalidatePreview(path)
       setSaved(text); setConflict(false); setNotice(null)
       return true

@@ -1,3 +1,5 @@
+import { dialogOpen } from '../ui/host'
+
 /** Small window-level rules the shell wires up, kept here so they can be driven without the whole App. */
 
 /** A page asked for a new tab: behind when it says so, or when the click came from a page other than the one in view (`inView`, a webContents id). */
@@ -6,7 +8,7 @@ export const opensBehind = (request: { from?: number; background?: boolean }, in
 
 /** Ctrl+N starts a new session unless the chord is not exactly that, repeats, was taken already, or a modal is open (every modal here is `aria-modal`). */
 export const newSessionKey = (event: Pick<KeyboardEvent, 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'repeat' | 'defaultPrevented' | 'key'>): boolean =>
-  event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat && !event.defaultPrevented && event.key.toLowerCase() === 'n' && !document.querySelector('[aria-modal="true"]')
+  event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat && !event.defaultPrevented && event.key.toLowerCase() === 'n' && !dialogOpen()
 
 /** Coming back to the window rereads the list, at most once per `gap` ms (every return from a canvas page fires `focus`). */
 export function watchFocusReload(load: () => Promise<void>, gap = 2000): () => void {

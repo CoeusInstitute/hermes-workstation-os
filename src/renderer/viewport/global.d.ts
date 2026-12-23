@@ -9,10 +9,13 @@ declare global {
       read(path: string): Promise<{ text: string; mtimeMs: number; readOnly?: boolean; why?: string }>
       /** Bounded preview or full-viewer payload (images, PDF, HTML, Markdown, code, CSV, DOCX, PPTX, XLSX, ZIP, media, metadata). */
       preview(path: string, mode?: FilePreviewMode): Promise<FilePreviewData>
-      write(path: string, text: string, force?: boolean): Promise<{ mtimeMs: number }>
+      /** `base`: the mtime this editor loaded. Saving over any other version is refused unless forced. */
+      write(path: string, text: string, force?: boolean, base?: number): Promise<{ mtimeMs: number }>
       writeDocx(path: string, baseMtimeMs: number, ops: DocxEditOp[], force?: boolean): Promise<{ mtimeMs: number }>
       writeXlsx(path: string, baseMtimeMs: number, sheets: XlsxSheetUpdate[], force?: boolean): Promise<{ mtimeMs: number }>
       copyImage(path: string): Promise<boolean>
+      /** Whether the PDF viewer in this guest page has read its file: before that it undoes any zoom. */
+      pdfReady(contentsId: number): Promise<boolean>
       reveal(path: string): Promise<void>
       /** Copies the file object to the Windows clipboard (CF_HDROP) so it can be pasted into Explorer, email, or chat. */
       copyFile(path: string): Promise<boolean>

@@ -223,25 +223,25 @@ const ids = (p: Partial<PageMenuPayload>) => pageMenuModel({ ...base, ...p }).ma
 
 describe('rev 51 B, the page menu model', () => {
   it('a click on nothing offers the page rows, Back and Forward following the history', () => {
-    expect(ids({})).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
+    expect(ids({})).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip'], ['page-ask']])
     const [back, forward] = pageMenuModel(base)[0]
     expect([back.disabled, forward.disabled]).toEqual([false, true])
   })
 
   it('a link, with its text when there is some, and never for a non-web address', () => {
-    expect(ids({ linkURL: 'https://a.example/x', linkText: 'A link' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-copy-text', 'link-clip', 'link-save']])
-    expect(ids({ linkURL: 'https://a.example/x', linkText: '  ' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-clip', 'link-save']])
-    expect(ids({ linkURL: 'javascript:alert(1)' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
+    expect(ids({ linkURL: 'https://a.example/x', linkText: 'A link' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-copy-text', 'link-clip', 'link-save'], ['link-ask']])
+    expect(ids({ linkURL: 'https://a.example/x', linkText: '  ' })).toEqual([['link-open', 'link-open-window', 'link-copy', 'link-clip', 'link-save'], ['link-ask']])
+    expect(ids({ linkURL: 'javascript:alert(1)' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip'], ['page-ask']])
     expect(ids({ linkURL: 'mailto:a@b.c' })[0][0]).toBe('page-back')
   })
 
   it('an image, a video and an audio element', () => {
-    expect(ids({ mediaType: 'image', srcURL: 'https://a.example/i.png' })).toEqual([['image-open', 'image-save', 'image-copy', 'image-copy-address']])
-    expect(ids({ mediaType: 'image', srcURL: 'data:image/png;base64,AAAA' })).toEqual([['image-copy']]) // no address a tab or a download could use
-    expect(ids({ mediaType: 'video', srcURL: 'https://a.example/v.mp4' })).toEqual([['media-open', 'media-save', 'media-copy-address']])
+    expect(ids({ mediaType: 'image', srcURL: 'https://a.example/i.png' })).toEqual([['image-open', 'image-save', 'image-copy', 'image-copy-address'], ['image-ask']])
+    expect(ids({ mediaType: 'image', srcURL: 'data:image/png;base64,AAAA' })).toEqual([['image-copy'], ['page-ask']]) // no address a tab or a download could use
+    expect(ids({ mediaType: 'video', srcURL: 'https://a.example/v.mp4' })).toEqual([['media-open', 'media-save', 'media-copy-address'], ['page-ask']])
     expect(pageMenuModel({ ...base, mediaType: 'audio', srcURL: 'https://a.example/a.mp3' })[0].map(i => i.label)).toEqual(['Open audio in new tab', 'Save audio as...', 'Copy audio address'])
     expect(pageMenuModel({ ...base, mediaType: 'video', srcURL: 'https://a.example/v.mp4' })[0].map(i => i.label)).toEqual(['Open video in new tab', 'Save video as...', 'Copy video address'])
-    expect(ids({ mediaType: 'video', srcURL: 'blob:https://a.example/1' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip']])
+    expect(ids({ mediaType: 'video', srcURL: 'blob:https://a.example/1' })).toEqual([['page-back', 'page-forward', 'page-reload', 'page-copy-url', 'page-clip'], ['page-ask']])
   })
 
   it('a selection: Copy and a search whose label is cut at 40 characters, the query at 200', () => {
@@ -261,7 +261,9 @@ describe('rev 51 B, the page menu model', () => {
       ...base, isEditable: true, misspelledWord: 'teh', selectionText: 'teh', suggestions: ['the', 'ten', 'tea', 'tee', 'tec', 'tel', 'tet', 'tex'],
       editFlags: { canCut: true, canCopy: true, canPaste: false, canSelectAll: true }
     })
-    expect(model).toHaveLength(2)
+    expect(model).toHaveLength(3)
+    expect(model[2].map(i => i.id)).toEqual(['selection-ask'])
+    expect(ids({ isEditable: true, selectionText: 'secret' }).at(-1)).toEqual(['page-ask']) // a password field: what cannot be copied is not asked about
     expect(model[0].map(i => i.id)).toEqual(['spell-replace:0', 'spell-replace:1', 'spell-replace:2', 'spell-replace:3', 'spell-replace:4', 'spell-replace:5', 'spell-learn'])
     expect(model[0].at(-1)!.label).toBe('Add \u201cteh\u201d to the dictionary')
     expect(model[1].map(i => [i.id, !!i.disabled])).toEqual([['edit-cut', false], ['edit-copy', false], ['edit-paste', true], ['edit-select-all', false]])
@@ -270,9 +272,9 @@ describe('rev 51 B, the page menu model', () => {
 
   it('keeps the order: spelling, link, image, media, selection, field, page', () => {
     const all = ids({ isEditable: true, misspelledWord: 'x', suggestions: ['y'], linkURL: 'https://a.example/', linkText: 't', mediaType: 'image', srcURL: 'https://a.example/i.png', selectionText: 's' }).map(s => s[0])
-    expect(all).toEqual(['spell-replace:0', 'link-open', 'image-open', 'edit-cut'])
+    expect(all).toEqual(['spell-replace:0', 'link-open', 'image-open', 'edit-cut', 'link-ask'])
     const sel = ids({ linkURL: 'https://a.example/', linkText: 't', selectionText: 's' }).map(s => s[0])
-    expect(sel).toEqual(['link-open', 'selection-copy'])
+    expect(sel).toEqual(['link-open', 'selection-copy', 'selection-ask'])
   })
 })
 

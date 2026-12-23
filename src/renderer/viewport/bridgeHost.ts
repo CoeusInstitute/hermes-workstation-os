@@ -1,7 +1,9 @@
 import type { WebviewTag } from 'electron'
+import { driveExplorer } from '../explorer/explorerBridge'
 import { countImported, type ImportedBookmark } from '../../shared/bookmarksHtml'
 import { asWindowsPath, extension, isEditableTextFile, viewerFor } from '../../shared/canvasFiles'
-import { type Caller, callerKey, closeRefusal, CREDENTIAL_FILE, openRefusal, parseKey, pickTab, type PilotTab, PROTOCOL, refusal, scriptRefusal, tabLine, visibleInTag } from '../../shared/canvasPilot'
+import { type Caller, callerKey, closeRefusal, CREDENTIAL_FILE, kanbanRefusal, openRefusal, parseKey, pickTab, type PilotTab, PROTOCOL, refusal, scriptRefusal, tabLine, visibleInTag } from '../../shared/canvasPilot'
+import { driveKanbanFromBridge, kanbanViewNote, readKanbanForBridge } from '../kanban/useKanbanStore'
 import { formatFileForAgent } from '../../shared/fileObservation'
 import { resolveSessionFiles } from '../../shared/sessionFiles'
 import type { FarAction, RemoteTab } from '../../shared/popout'
@@ -278,10 +280,11 @@ export function pilotTabs(): PilotTab[] {
 }
 function ownPilotTabs(state = useTabs.getState()): PilotTab[] {
   return state.tabs.map(t => {
-    const viewNote = t.kind === 'file' ? viewStateFor(t.id)?.note : undefined
+    const viewNote = t.kind === 'file' ? viewStateFor(t.id)?.note : t.kind === 'kanban' ? kanbanViewNote() : undefined
     return {
       id: t.id, n: numberOf(t.id), kind: t.kind, title: tabTitle(t), active: t.id === state.active,
-      ...(t.kind === 'file' ? { path: t.path, ...(viewNote ? { viewNote } : {}) } : {}),
+      ...(t.kind === 'file' ? { path: t.path } : {}),
+      ...(viewNote ? { viewNote } : {}),
       ...(t.kind === 'web' ? { url: t.url, ...(tabProfile(t) === 'personal' ? { profile: 'personal' as const } : {}) } : {}),
       ...(t.kind === 'mail' ? { account: t.account, ...(t.url ? { url: t.url } : {}), ...(tabProfile(t) === 'personal' ? { profile: 'personal' as const } : {}) } : {}),
       ...(t.kind === 'plugin' ? { pluginId: t.pluginId } : {}),
@@ -433,6 +436,14 @@ async function read(args: Args, caller: Caller, track = true): Promise<unknown> 
       // The end of the screen and scrollback, not the start: the newest lines are what a reader of a terminal wants.
       const tail = tailText((await terminalReady(tab.id)).text())
       return { ...base, text: tail.text, truncated: tail.truncated }
+    }
+    if (tab.kind === 'kanban') {
+      const summary = await readKanbanForBridge()
+      return { ...base, title: 'Kanban', ...slice(summary, args) }
+    }
+    if (tab.kind === 'model-lab') {
+      const { dir, runs } = await window.modelLab.runs()
+      return { ...base, text: `The Model Lab tab is open in the canvas. It has ${runs.length} saved comparison(s). Read ${dir}\\SUMMARY.md first (results by Hermes route), then results.csv and runs\\<run_id>.json in the same folder.`, truncated: false }
     }
     // Deliberately closed to the bridge: no text out of the settings tab, and nothing in it can be driven.
     return {
@@ -607,6 +618,8 @@ function open(args: Args, caller: Caller, track = true): unknown {
     id = state.openCapabilities(valid, quiet)
   } else if (kind === 'model-lab') {
     id = state.openModelLab(quiet)
+  } else if (kind === 'kanban') {
+    id = state.openKanban(quiet)
   } else if (kind === 'plugin') {
     const pid = text(args.pluginId)
     if (!isKnownPluginTabId(pid)) throw new Error(`unknown plugin tab id: ${pid}`)
@@ -614,7 +627,7 @@ function open(args: Args, caller: Caller, track = true): unknown {
   } else if (kind === 'graph') {
     if (!quiet) state.activate('graph')
     id = 'graph'
-  } else throw new Error('open needs kind mail with account, web with url, file with path, terminal, artifacts, project, capabilities, model-lab, plugin or graph')
+  } else throw new Error('open needs kind mail with account, web with url, file with path, terminal, artifacts, project, capabilities, model-lab, kanban, plugin or graph')
   const made = useTabs.getState().tabs.length > before
   if (made && caller.session) useTabs.getState().own(id, caller.session)
   if (track && id !== 'graph') touchAgentUse(id, callerKey(caller))
@@ -706,7 +719,16 @@ export async function handleBridgeRequest(request: Request): Promise<unknown> {
       const far = farTabs().map(farPilot).map(pilot => ({ ...pilot, ...(pilot.owner ? { mine: pilot.owner === caller.session } : {}), line: tabLine(pilot) }))
       return { protocol: PROTOCOL, active: activeSafe, foreground: caller.foreground, tabs: [...visible.map(t => info(t, caller)), ...far], current: caller.foreground ? activeSafe : lastTab.get(callerKey(caller)) ?? null }
     }
-    case 'open': return open(args, caller, track)
+    case 'open': {
+      const board = text(args.kind) === 'kanban' ? text(args.board) : ''
+      // Opening with a board named switches what an open Kanban tab shows, so it answers to the same rule as `canvas kanban board`.
+      const shown = board ? state.tabs.find(t => t.kind === 'kanban') : undefined
+      const why = shown ? kanbanRefusal({ kind: shown.kind, owner: state.owner[shown.id] }, caller, pilots.get(shown.id), Date.now()) : null
+      if (why) throw new Error(why)
+      // The board first: a name that does not exist must not leave a tab behind.
+      if (board) await driveKanbanFromBridge('board', { slug: board })
+      return open(args, caller, track)
+    }
     case 'close': {
       const tab = ownTab(args.id ?? args.tab, undefined)
       if (track) {
@@ -737,6 +759,25 @@ export async function handleBridgeRequest(request: Request): Promise<unknown> {
       return info(tab, caller)
     }
     case 'read': return read(args, caller, track)
+    case 'kanban': {
+      const op = text(args.op)
+      if (!op) throw new Error('kanban needs an op: board, focus, filter, refresh or new')
+      let ktab: Tab | undefined = state.tabs.find(t => t.kind === 'kanban')
+      if (!ktab) {
+        if (!caller.foreground) throw new Error('open the Kanban tab first with canvas open kanban')
+        const id = state.openKanban(false)
+        if (caller.session) useTabs.getState().own(id, caller.session)
+        ktab = useTabs.getState().tabs.find(t => t.id === id)
+      }
+      if (!ktab) throw new Error('could not locate Kanban tab')
+      const why = kanbanRefusal({ kind: ktab.kind, owner: useTabs.getState().owner[ktab.id] }, caller, pilots.get(ktab.id), Date.now())
+      if (why) throw new Error(why)
+      pilots.set(ktab.id, { session: callerKey(caller), at: Date.now() })
+      const message = await withAgentUse(ktab.id, callerKey(caller), track, 'drive', () => driveKanbanFromBridge(op, args))
+      lastTab.set(callerKey(caller), ktab.id)
+      return { ok: true, op, message, tab: numberOf(ktab.id) }
+    }
+    case 'explorer': return driveExplorer(text(args.op) || 'state', args, caller.foreground)
     case 'sites': return { sites: knownSites().slice(0, 80), logins: await window.shell.logins.list() }
     case 'logins': return window.shell.logins.list()
     case 'loginFill': return loginFill(args, caller, track)

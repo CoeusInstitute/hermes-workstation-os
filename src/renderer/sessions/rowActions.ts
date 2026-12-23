@@ -1,10 +1,11 @@
+import { askAbout } from '../../shared/askText'
 import type { SessionRow } from './groupSessions'
 import { isWatched } from './watch'
 
 /** What the gateway is asked to change about a session. */
 export type MutateAction = 'pin' | 'unpin' | 'rename' | 'archive' | 'unarchive' | 'delete' | 'branch'
 /** Everything a row's menu offers: the gateway's changes, and what this window does itself. */
-export type RowAction = Exclude<MutateAction, 'unarchive'> | 'unread' | 'read' | 'copy-id' | 'export' | 'terminal' | 'beside'
+export type RowAction = Exclude<MutateAction, 'unarchive'> | 'ask' | 'unread' | 'read' | 'copy-id' | 'export' | 'terminal' | 'beside'
 export type MenuEntry = { action: RowAction; label: string } | 'divider'
 
 /** The context menu for one row, in display order and grouped as native Desktop groups it: where to open it, what it is
@@ -13,6 +14,7 @@ export type MenuEntry = { action: RowAction; label: string } | 'divider'
 export const menuActions = (r: Pick<SessionRow, 'pinned'>, state: { unread?: boolean; open?: boolean } = {}): MenuEntry[] => [
   { action: 'beside', label: 'Open beside' },
   { action: 'terminal', label: 'Open in terminal' },
+  { action: 'ask', label: 'Ask in chat' },
   'divider',
   { action: 'rename', label: 'Rename' },
   r.pinned ? { action: 'unpin', label: 'Unpin' } : { action: 'pin', label: 'Pin' },
@@ -25,6 +27,9 @@ export const menuActions = (r: Pick<SessionRow, 'pinned'>, state: { unread?: boo
   { action: 'archive', label: 'Archive' },
   { action: 'delete', label: 'Delete' }
 ]
+
+/** What "Ask in chat" says about a session: Hermes finds it by its id. */
+export const askSession = (id: string, title?: string | null): string => askAbout(`the Hermes session "${title || 'Untitled'}" (${id})`)
 
 /** The command that hands a session to Hermes's own terminal interface, as native Desktop's "Open in terminal" runs it.
  *  Null for an id that is not plainly an id: it is typed into a shell. */

@@ -92,5 +92,8 @@ export function pageMenuModel(p: PageMenuPayload): PageMenuItem[][] {
       { id: 'page-clip', label: 'Add page to Notes-Vault' }
     ])
   }
+  // One row, in every page menu: about what was clicked, else the page. What may not be copied (a password) is not asked about.
+  const about = selection && (!p.isEditable || p.editFlags.canCopy) ? 'selection' : isWebUrl(p.linkURL) ? 'link' : p.mediaType === 'image' && hasSrc ? 'image' : 'page'
+  sections.push([{ id: `${about}-ask`, label: 'Ask in chat' }])
   return sections
 }

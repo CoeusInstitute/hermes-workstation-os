@@ -8,6 +8,8 @@ import { createPortal } from 'react-dom'
 import { BROWSER_PROFILES, type BrowserProfile } from '../../shared/browserProfiles'
 import type { CsvImportSummary, PublicLogin } from '../../shared/types'
 import { hostOf, loginMatches } from '../../shared/loginFill'
+import { askAbout, askLink } from '../../shared/askText'
+import { AskRow } from '../ui/ContextMenu'
 import { ipcMessage } from '../ui/ipcMessage'
 import { useTwoClick } from '../ui/twoClick'
 import { countImported, type ImportedBookmark } from '../../shared/bookmarksHtml'
@@ -359,11 +361,12 @@ export function BrowserDock({
   }
 
   const menuLeft = menu ? Math.max(8, Math.min(menu.x, window.innerWidth - 216)) : 0
-  const menuRows = !menu ? 0 : menu.node?.kind === 'link' ? (onOpenInProfile ? 6 : 4) : menu.node?.kind === 'folder' ? 4 : 2
+  const menuRows = !menu ? 0 : menu.node?.kind === 'link' ? (onOpenInProfile ? 7 : 5) : menu.node?.kind === 'folder' ? 5 : 3
   const menuHeight = menuRows * 32 + 24
   const menuTop = menu ? Math.max(8, Math.min(menu.y, window.innerHeight - menuHeight - 8)) : 0
   const ContextMenu = menu ? createPortal(
     <div role="menu" className="menu-panel no-drag fixed z-[105] w-52 py-1" style={{ left: menuLeft, top: menuTop }} onMouseDown={e => e.stopPropagation()}>
+      <AskRow text={menu.node?.url ? askLink(menu.node.title, menu.node.url) : askAbout(menu.node ? `my bookmark folder "${menu.node.title}"` : 'my bookmarks')} onClose={() => setMenu(null)} />
       {menu.node?.kind === 'folder' ? (
         <>
           <button type="button" role="menuitem" className="menu-item" onClick={() => { onAddFolder(menu.node!.id); setMenu(null) }}><FolderPlus {...ICON} />New folder inside</button>
@@ -410,6 +413,7 @@ export function BrowserDock({
   const BarContextMenu = barMenu ? createPortal(
     <div role="menu" aria-label="Browser bar actions" data-dock-bar-menu={barMenu.target} className="menu-panel no-drag fixed z-[106] w-56 py-1"
       style={{ left: barMenuLeft, bottom: barMenuBottom }} onMouseDown={e => e.stopPropagation()}>
+      <AskRow text={askAbout(barMenu.target === 'bar' ? 'the browser bar of the canvas' : `my browser ${barMenu.target === 'logins' ? 'saved logins' : barMenu.target}`)} onClose={() => setBarMenu(null)} />
       {barMenu.target === 'bookmarks' ? (
         <>
           <button type="button" role="menuitem" className="menu-item" onClick={() => { onSection('bookmarks'); if (folded) onFold(false); setBarMenu(null) }}><Folder {...ICON} />Open Bookmarks</button>
@@ -494,7 +498,7 @@ export function BrowserDock({
     return (
       <li
         key={l.id}
-        className={`group flex items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${highlight ? 'border-ac/40 bg-bg2 shadow-[inset_2px_0_0_var(--ac)]' : 'border-ln-soft bg-bg2/45 hover:border-ln hover:bg-bg2'}`}
+        className={`group flex items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${highlight ? 'border-ac/40 bg-ac/10' : 'border-ln-soft bg-bg2/45 hover:border-ln hover:bg-bg2'}`}
       >
         <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-medium ${highlight ? 'border-ac/40 bg-bg text-ac' : 'border-ln-soft bg-bg text-tx2'}`} aria-hidden="true">
           {monogram(l.site)}
@@ -833,7 +837,7 @@ export function BrowserDock({
                           <button
                             type="button"
                             onClick={() => { setSelectedFolder('all'); setBookmarkQuery('') }}
-                            className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${selectedFolder === 'all' && !bookmarkQuery.trim() ? 'bg-sf2 font-medium text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'text-tx2 hover:bg-bg2 hover:text-tx'}`}
+                            className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${selectedFolder === 'all' && !bookmarkQuery.trim() ? 'is-sel font-medium text-tx' : 'text-tx2 hover:bg-bg2 hover:text-tx'}`}
                           >
                             <Layers {...ICON} className="shrink-0 text-tx3" />
                             <span className="min-w-0 flex-1 truncate text-left">All bookmarks</span>
@@ -843,7 +847,7 @@ export function BrowserDock({
                             <button
                               type="button"
                               onClick={() => { setSelectedFolder('unfiled'); setBookmarkQuery('') }}
-                              className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${selectedFolder === 'unfiled' && !bookmarkQuery.trim() ? 'bg-sf2 font-medium text-tx shadow-[inset_2px_0_0_var(--ac)]' : 'text-tx2 hover:bg-bg2 hover:text-tx'}`}
+                              className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${selectedFolder === 'unfiled' && !bookmarkQuery.trim() ? 'is-sel font-medium text-tx' : 'text-tx2 hover:bg-bg2 hover:text-tx'}`}
                             >
                               <Link2 {...ICON} className="shrink-0 text-tx3" />
                               <span className="min-w-0 flex-1 truncate text-left">Unfiled</span>

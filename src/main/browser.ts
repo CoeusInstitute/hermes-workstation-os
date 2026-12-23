@@ -2,7 +2,7 @@ import { BrowserWindow, session } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITIONS, FILE_PARTITION, isBrowserPartition, PERSONAL_PARTITION, WORK_PARTITION, type BrowserProfile } from '../shared/browserProfiles'
 import { createBrowserPermissions, isSafeExternalUrl, originOf, type BrowserPermissionsController } from './browserPermissions'
-import { forgetPageMenu, recordPageMenu } from './pageMenu'
+import { forgetPageMenu, hostMenuPayload, recordPageMenu } from './pageMenu'
 import { attachPttForwarder } from './windowsControl'
 import type { VoicePttEvent } from '../shared/types'
 
@@ -120,14 +120,16 @@ export function hardenWebviews(
   permissions?: BrowserPermissionsController,
   onPtt?: (ev: VoicePttEvent) => void,
   slotOfHost?: (contents: Electron.WebContents | null | undefined) => string | null,
-  onGuestMenuInteract?: (isEscape: boolean) => boolean
+  onGuestMenuInteract?: (isEscape: boolean) => boolean,
+  /** The popup window of the Workstation (`floats.ts`) this page is, by name: what a page in it asks for goes to the Workstation's page, which draws it. */
+  floatOf?: (contents: Electron.WebContents | null | undefined) => string | null
 ): BrowserPermissionsController {
   const guestPreload = join(__dirname, '../preload/guest.js')
   const resolveHost = (wc: Electron.WebContents | null | undefined): Electron.WebContents | null => {
     const alive = (c: Electron.WebContents | null | undefined): c is Electron.WebContents =>
       Boolean(c && (typeof c.isDestroyed !== 'function' || !c.isDestroyed()))
     const host = alive(wc) ? wc.hostWebContents : null
-    if (alive(host) && (isHost ? isHost(host) : host === getWindow?.()?.webContents)) return host
+    if (alive(host) && !floatOf?.(host) && (isHost ? isHost(host) : host === getWindow?.()?.webContents)) return host
     const win = getWindow?.()
     return win && !win.isDestroyed() ? win.webContents : null
   }
@@ -185,6 +187,7 @@ export function hardenWebviews(
       const hostPage = (): Electron.WebContents | null => {
         const host = contents.hostWebContents
         if (!host || host.isDestroyed()) return null
+        if (floatOf?.(host)) return getWindow?.()?.webContents ?? null
         return (isHost ? isHost(host) : host === getWindow?.()?.webContents) ? host : null
       }
       // Forward bare Left Alt hold/release from inside `<webview>` guests so PTT works smoothly while browsing.
@@ -213,7 +216,8 @@ export function hardenWebviews(
           try { contents.print({ silent: false, printBackground: true }) } catch { /* page busy */ }
           return
         }
-        contents.hostWebContents.send('viewport:shortcut', key)
+        if (floatOf?.(contents.hostWebContents)) hostPage()?.send('float:shortcut', key)
+        else contents.hostWebContents.send('viewport:shortcut', key)
       })
       if (onGuestMenuInteract) {
         contents.on('input-event', (_event, inputEvent) => {
@@ -239,26 +243,8 @@ export function hardenWebviews(
         const prof = profileForSession(contents.session)
         if (prof) { recordPageMenu({ webContents: host }, contents, params, prof); return }
         // A file page shows the host context menu for misspelled words, selected text, or editable fields.
-        const hasSpell = Boolean(params.isEditable && params.misspelledWord)
-        const selectionText = params.selectionText ?? ''
-        const hasSelection = selectionText.trim().length > 0
-        if (!hasSpell && !hasSelection && !params.isEditable) return
-        host.send('spell:menu', {
-          x: params.x,
-          y: params.y,
-          word: hasSpell ? params.misspelledWord : '',
-          suggestions: hasSpell ? params.dictionarySuggestions.slice(0, 6) : [],
-          contentsId: contents.id,
-          selectionText,
-          isEditable: Boolean(params.isEditable),
-          editFlags: {
-            canCut: Boolean(params.editFlags?.canCut),
-            canCopy: Boolean(params.editFlags?.canCopy || hasSelection),
-            canPaste: Boolean(params.editFlags?.canPaste),
-            canDelete: Boolean(params.editFlags?.canDelete),
-            canSelectAll: Boolean(params.editFlags?.canSelectAll)
-          }
-        })
+        // Sent with nothing selected too: the window then asks the file's own viewer for a menu.
+        host.send('spell:menu', { ...hostMenuPayload(params), contentsId: contents.id, float: floatOf?.(contents.hostWebContents) ?? undefined })
       })
       // D2: a page asks for tabs at a bounded rate; the popups it opens (D14) share that one budget.
       const allowTab = makeTabLimiter()

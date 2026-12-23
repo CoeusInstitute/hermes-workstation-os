@@ -49,3 +49,7 @@ node skills/hermes-workstation-shell/scripts/leak-check.mjs 4 5
 ## Artifact checks on Windows
 
 When using an installed `@electron/asar`, preserve the native member string from `listPackage` for `extractFile` (remove its leading separator only). Normalize slashes only in a comparison copy for filtering. Assert that the filter found at least one renderer bundle before claiming a marker is absent; an empty filter is not negative evidence. Inspect the installed parser when path conventions differ.
+
+- **Drive Kanban end-to-end against a throwaway board (`scripts/kanban-probe.mjs`) and read back SQLite state (`kanban.db`) rather than trusting mocked IPC.** Why: synthetic IPC mocks hide 403/500 backend contracts and file-lock races during board archive.
+
+- **Check `runtime` popout windows (`about:blank` CDP targets) before querying popup selectors, and set `data-focus='true'` when asserting CSS animations.** Why: floating explorer/popup windows live in their own CDP target and unfocused windows pause CSS animations.

@@ -4,8 +4,9 @@ import { markdown } from '@codemirror/lang-markdown'
 import { python } from '@codemirror/lang-python'
 import { EditorView } from '@codemirror/view'
 import CodeMirror from '@uiw/react-codemirror'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { extension } from '../../shared/canvasFiles'
+import { useHost } from '../ui/host'
 import { highlight } from './highlight'
 
 const theme = EditorView.theme({
@@ -40,8 +41,13 @@ export default function CodeEditor({
   onChange(value: string): void
 }) {
   const extensions = useMemo(() => [theme, highlight, EditorView.lineWrapping, ...language(path)], [path])
+  const { document: root } = useHost()
+  const view = useRef<EditorView | null>(null)
+  useEffect(() => { view.current?.setRoot(root) }, [root]) // carried to another window with its undo steps, caret and scroll: it listens and measures there now
   return (
     <CodeMirror
+      root={root}
+      onCreateEditor={made => { view.current = made }}
       value={value}
       height="100%"
       className="h-full"

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FilePreviewData } from '../../shared/fileObservation'
 import { FilePreviewBody } from './FilePreviewBody'
+import { useHost } from './host'
 import { getCachedPreview, rememberPreview } from './previewCache'
 
 /** Where a preview goes: centred above the thing pointed at, below it when there is no room above, kept inside the window.
@@ -35,6 +36,7 @@ export function HoverPreview({
   className?: string
   children: ReactNode
 }) {
+  const host = useHost()
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
   const [preview, setPreview] = useState<FilePreviewData | null>(null)
   const timerRef = useRef<number>(0)
@@ -52,7 +54,7 @@ export function HoverPreview({
     const cached = filePath ? getCachedPreview(filePath) : undefined
     const hasRich = Boolean(image || cached || (filePath && window.files?.preview))
     const estHeight = image ? IMAGE + 70 : hasRich ? RICH_H + 64 : 58
-    setAt(previewPlace(box, { width: WIDTH, height: estHeight }, { width: window.innerWidth, height: window.innerHeight }))
+    setAt(previewPlace(box, { width: WIDTH, height: estHeight }, { width: host.innerWidth, height: host.innerHeight }))
     if (image || !filePath || !window.files?.preview) {
       setPreview(null)
       return
@@ -67,8 +69,8 @@ export function HoverPreview({
       timerRef.current = 0
       void window.files.preview(filePath).then(
         data => {
+          rememberPreview(filePath, data) // cache result even if cursor moved on: the next hover reuses it
           if (reqRef.current !== token) return
-          rememberPreview(filePath, data)
           setPreview(data)
         },
         () => { /* fall back quietly to title + detail */ }
@@ -86,10 +88,10 @@ export function HoverPreview({
   useEffect(() => {
     if (!at) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') hide() }
-    window.addEventListener('blur', hide)
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('blur', hide); window.removeEventListener('keydown', onKey) }
-  }, [at])
+    host.addEventListener('blur', hide)
+    host.addEventListener('keydown', onKey)
+    return () => { host.removeEventListener('blur', hide); host.removeEventListener('keydown', onKey) }
+  }, [at, host])
 
   const fileName = (filePath ?? title).split(/[\\/]/).pop() || title
 
@@ -109,7 +111,7 @@ export function HoverPreview({
           ) : null}
           <p className="break-all px-1 text-sm leading-5 text-tx">{title}</p>
           {detail ? <p className="px-1 text-xs text-tx3">{detail}</p> : null}
-        </div>, document.body) : null}
+        </div>, host.document.body) : null}
     </span>
   )
 }

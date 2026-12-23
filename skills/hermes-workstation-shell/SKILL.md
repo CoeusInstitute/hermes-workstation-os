@@ -52,7 +52,7 @@ Search the lesson files for the symptom or function name first, then load only t
 | Build, packaging, line endings, test runner | `references/lessons-release.md`, `references/lessons-release-2.md` |
 | IPC, gateway, settings, capabilities, protected paths, clipboard & RAM budgets | `references/lessons-backend-capabilities-1.md`, `references/lessons-backend-capabilities-2.md`, `references/lessons-backend-capabilities-3.md`, `references/lessons-backend-capabilities-4.md` |
 | Session metrics and cost, model picker freshness, session stores, queues, globe, microphone, speech, Left Alt voice control | `references/lessons-conversation-voice.md`, `references/lessons-conversation-voice-2.md`, `references/lessons-conversation-voice-3.md`, `references/lessons-conversation-voice-4.md`, `references/lessons-conversation-voice-5.md` |
-| Layout, pixel checks, glass, menus, tooltips | `references/lessons-ui-visual-1.md`, `references/lessons-ui-visual-2.md`, `references/lessons-ui-visual-3.md` |
+| Layout, pixel checks, glass, menus, tooltips, charts, floats, drags | `references/lessons-ui-visual-1.md` to `references/lessons-ui-visual-5.md` |
 | Probe discipline, review lanes | `references/lessons-verification-workflow-1.md`, `references/lessons-verification-workflow-2.md`, `references/lessons-verification-workflow-3.md` |
 | Electron, browser, voice, gateway pitfalls in brief | `references/technical-pitfalls.md` |
 

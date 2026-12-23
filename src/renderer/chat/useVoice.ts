@@ -7,6 +7,7 @@ import { isStopPhrase, parseVoicePrefs, useVoicePrefs, type VoicePrefs } from '.
 import { wireWakeWordLifecycle } from './useWakeWord'
 import { useChat } from './useChat'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
+import { dialogOpen } from '../ui/host'
 
 export type VoiceButtonState = 'idle' | 'ready' | 'working' | 'error'
 
@@ -201,7 +202,7 @@ export function useVoice(send: (words: string) => Promise<boolean>, alert: (text
       if (event.defaultPrevented || event.repeat) return
       const inEditable = Boolean((event.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]'))
       if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'v') {
-        if (inEditable || document.querySelector('.scrim')) return
+        if (inEditable || dialogOpen('.scrim')) return
         const st = useVoicePrefs.getState()
         if (!st.prefs.conversation && (st.dictating || st.hasMic === false)) return
         event.preventDefault()

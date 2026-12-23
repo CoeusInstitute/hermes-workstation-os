@@ -11,8 +11,8 @@ Dev | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Silentl
 for ($i = 0; $i -lt 20 -and (Dev).Count; $i++) { Start-Sleep -Milliseconds 500 }  # its single-instance lock must be gone before the next start
 $devBridge = Join-Path $env:APPDATA 'hermes-workstation-os-dev\tabs-bridge.json'
 if (Test-Path $devBridge) { Remove-Item $devBridge -Force -ErrorAction SilentlyContinue }
+for ($i = 0; $i -lt 10 -and ((Listening 9333) -or (Listening 9229)); $i++) { Start-Sleep -Milliseconds 500 }  # a port outlives its process for a moment
 if ($Stop) {
-  for ($i = 0; $i -lt 10 -and ((Listening 9333) -or (Listening 9229)); $i++) { Start-Sleep -Milliseconds 500 }  # a port outlives its process for a moment
   Write-Output ('DEV STOPPED. Port 9333 ' + $(if (Listening 9333) { 'STILL OPEN' } else { 'closed' }) + ', port 9229 ' + $(if (Listening 9229) { 'STILL OPEN' } else { 'closed' }) + '.')
   exit 0
 }

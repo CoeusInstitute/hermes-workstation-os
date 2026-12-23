@@ -109,7 +109,7 @@ export function RenameDialog({ initial, busy, error, onSave, onCancel }: {
     >
       <input ref={input} className="input h-9 w-full text-sm" value={value} disabled={busy} aria-label="Session title"
         onChange={e => { setValue(e.target.value); if (localError) setLocalError('') }} />
-      {busy ? <TerminalLoader className="mt-3" label="Updating session title" detail="Syncing" /> : null}
+      {busy ? <TerminalLoader className="mt-3" label="Updating session title" /> : null}
       {shownError ? <p role="alert" className="mt-2.5 rounded-md bg-rks px-2.5 py-2 text-xs text-rk">{shownError}</p> : null}
     </Modal>
   )

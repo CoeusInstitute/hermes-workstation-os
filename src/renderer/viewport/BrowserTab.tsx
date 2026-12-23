@@ -19,11 +19,25 @@ import { BrowserDock, type DockSection } from './BrowserDock'
 import { useLogins } from './logins'
 import { MAIL } from './mail'
 import { consoleLine, consoleScript, inlineConsoleScript, type ConsoleLine } from './pageConsole'
-import { classifyCrashFailure, classifyHttpFailure, classifyLoadFailure, classifyStoppedFailure, isNavigablePageUrl, LOAD_SHOW_DELAY_MS, LOAD_SLOW_MS, loadLabelHost, type PageFailure } from './pageLoad'
+import {
+  classifyCrashFailure,
+  classifyLoadFailure,
+  classifyStoppedFailure,
+  decidePostLoadAction,
+  isNavigablePageUrl,
+  isTransientHttpStatus,
+  LOAD_SHOW_DELAY_MS,
+  LOAD_SLOW_MS,
+  loadLabelHost,
+  PAGE_LOAD_INSPECT_SCRIPT,
+  POST_LOAD_BLANK_CHECK_MS,
+  type PageFailure,
+  type PageLoadInspection
+} from './pageLoad'
 import { recordSite } from './sites'
 import { useWebviewAnnotate } from './useAnnotate'
 import { fileUrlPath, openFile, openMail, rememberFavicon, type Tab, tabProfile, useTabs } from './useTabs'
-import { registerWebview } from './webviews'
+import { forCanvas, inExplorer, registerWebview } from './webviews'
 
 /** Standard Chromium/Edge magnification steps (%), giving clean integer labels on Alt+scroll and Ctrl+/-/0. */
 export const ZOOM_STEPS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300] as const
@@ -126,11 +140,12 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   const [dismissedAutofillUrl, setDismissedAutofillUrl] = useState<string | null>(null)
   const [filledUrl, setFilledUrl] = useState<string | null>(null)
   const [offerUsername, setOfferUsername] = useState('')
-  // Page loading orb (delayed past instant loads) and canvas failure state (network error, empty HTTP 4xx/5xx, crash, or stopped blank load).
+  // Page loading orb (delayed past instant loads), automatic transient 502/503/504 & blank-SPA recovery, and canvas failure state.
   const [loadingUrl, setLoadingUrl] = useState<string | null>(() => (isNavigablePageUrl(initialSrc.current) ? initialSrc.current : null))
   const [loadSeq, setLoadSeq] = useState(0)
   const [showLoader, setShowLoader] = useState(false)
   const [slowLoad, setSlowLoad] = useState(false)
+  const [retrying, setRetrying] = useState<{ attempt: number; max: number; reason: string } | null>(null)
   const [hasPage, setHasPage] = useState(false)
   const [failure, setFailure] = useState<PageFailure | null>(null)
   const hasPageRef = useRef(false)
@@ -140,21 +155,46 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   const committedNavRef = useRef(true)
   const failedNavRef = useRef(false)
   const httpErrorRef = useRef<{ status: number; statusText: string; url: string } | null>(null)
+  const retryCountRef = useRef(0)
+  const autoRetryingRef = useRef(false)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const postCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inspectSeqRef = useRef(0)
   const pageUrlRef = useRef(pageUrl)
   pageUrlRef.current = pageUrl
   const isLoading = loadingUrl !== null
 
+  const clearRetryTimers = useCallback(() => {
+    if (retryTimerRef.current) { clearTimeout(retryTimerRef.current); retryTimerRef.current = null }
+    if (postCheckTimerRef.current) { clearTimeout(postCheckTimerRef.current); postCheckTimerRef.current = null }
+  }, [])
+
+  const resetRetryState = useCallback(() => {
+    clearRetryTimers()
+    inspectSeqRef.current += 1
+    autoRetryingRef.current = false
+    retryCountRef.current = 0
+    setRetrying(null)
+  }, [clearRetryTimers])
+
   useEffect(() => {
-    setShowLoader(false)
+    setShowLoader(Boolean(retrying))
     setSlowLoad(false)
     if (!isLoading) return
-    const showTimer = setTimeout(() => setShowLoader(true), LOAD_SHOW_DELAY_MS)
+    const showTimer = retrying ? null : setTimeout(() => setShowLoader(true), LOAD_SHOW_DELAY_MS)
     const slowTimer = setTimeout(() => setSlowLoad(true), LOAD_SLOW_MS)
-    return () => { clearTimeout(showTimer); clearTimeout(slowTimer) }
-  }, [isLoading, loadSeq])
+    return () => { if (showTimer) clearTimeout(showTimer); clearTimeout(slowTimer) }
+  }, [isLoading, loadSeq, retrying])
 
-  const startLoad = useCallback((url: string) => {
+  const startLoad = useCallback((url: string, preserveRetry = false) => {
     if (!isNavigablePageUrl(url)) return
+    clearRetryTimers()
+    inspectSeqRef.current += 1
+    if (!preserveRetry) {
+      autoRetryingRef.current = false
+      retryCountRef.current = 0
+      setRetrying(null)
+    }
     committedNavRef.current = !hasPageRef.current
     failedNavRef.current = false
     httpErrorRef.current = null
@@ -162,7 +202,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     loadingUrlRef.current = url
     setLoadingUrl(url)
     setLoadSeq(n => n + 1)
-  }, [])
+  }, [clearRetryTimers])
 
   const annotate = useWebviewAnnotate(webview, { ready, active, url: pageUrl, title: tab.title ?? '' })
   const resetAnnotateRef = useRef(annotate.resetPage)
@@ -239,8 +279,8 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   useEffect(() => setField(blankToEmpty(pageUrl)), [pageUrl])
   // Not while the user is typing in another field: the keyboard is the user's (same test as `focusUnlessTyping` in terminals.ts).
   useEffect(() => {
-    const at = document.activeElement
-    const typing = at instanceof HTMLElement && at !== input.current && (at.tagName === 'TEXTAREA' || at.tagName === 'INPUT' || at.isContentEditable)
+    const at = document.activeElement as HTMLElement | null
+    const typing = at && at !== input.current && (at.tagName === 'TEXTAREA' || at.tagName === 'INPUT' || at.isContentEditable)
     if (active && !mail && pageUrl === 'about:blank' && !typing) input.current?.focus()
   }, [active, mail, pageUrl])
 
@@ -248,6 +288,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     const wv = webview.current
     if (!wv) return
     let alive = true
+    resetRetryState()
     committedNavRef.current = true
     failedNavRef.current = false
     httpErrorRef.current = null
@@ -279,7 +320,88 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
         useBrowserHistory.getState().recordVisit(url, wv.getTitle() || url)
       }
     }
-    const finishLoad = (checkEmptyHttp: boolean) => {
+    const inspectAfterLoad = (
+      expectedUrl: string,
+      httpErr: { status: number; statusText: string; url: string } | null,
+      postCheckDone: boolean
+    ) => {
+      const seq = ++inspectSeqRef.current
+      void wv.executeJavaScript(PAGE_LOAD_INSPECT_SCRIPT).then(raw => {
+        if (!alive || seq !== inspectSeqRef.current || failedNavRef.current || safeUrl() !== expectedUrl) return
+        const decision = decidePostLoadAction({
+          url: expectedUrl,
+          httpError: httpErr && httpErr.url === expectedUrl ? { status: httpErr.status, statusText: httpErr.statusText } : null,
+          inspection: raw as PageLoadInspection | null,
+          retryCount: retryCountRef.current,
+          postCheckDone
+        })
+        if (decision.kind === 'ok') {
+          retryCountRef.current = 0
+          autoRetryingRef.current = false
+          setRetrying(null)
+          loadingUrlRef.current = null
+          setLoadingUrl(null)
+          hasPageRef.current = true
+          setHasPage(true)
+          return
+        }
+        if (decision.kind === 'recheck') {
+          loadingUrlRef.current = null
+          setLoadingUrl(null)
+          hasPageRef.current = true
+          setHasPage(true)
+          postCheckTimerRef.current = setTimeout(() => {
+            postCheckTimerRef.current = null
+            if (!alive || seq !== inspectSeqRef.current || failedNavRef.current || loadingUrlRef.current !== null || safeUrl() !== expectedUrl) return
+            inspectAfterLoad(expectedUrl, null, true)
+          }, POST_LOAD_BLANK_CHECK_MS)
+          return
+        }
+        if (decision.kind === 'retry') {
+          retryCountRef.current = decision.attempt
+          hasPageRef.current = false
+          setHasPage(false)
+          setFailure(null)
+          loadingUrlRef.current = expectedUrl
+          setLoadingUrl(expectedUrl)
+          setRetrying({ attempt: decision.attempt, max: decision.maxAttempts, reason: decision.reason })
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null
+            if (!alive || seq !== inspectSeqRef.current || failedNavRef.current) return
+            autoRetryingRef.current = true
+            // Pure GET for non-hash main-frame 502/503/504 (never re-POSTs); reload() keeps SPA hashes & reuses cached 200 immutable assets.
+            if (!decision.bypassCache && httpErr && !expectedUrl.includes('#')) {
+              try { wv.loadURL(expectedUrl).catch(() => {}) } catch { try { wv.reload() } catch { /* ignore */ } }
+            } else if (decision.bypassCache && typeof wv.reloadIgnoringCache === 'function') {
+              try { wv.reloadIgnoringCache() } catch { try { wv.reload() } catch { /* ignore */ } }
+            } else {
+              try { wv.reload() } catch { /* ignore */ }
+            }
+          }, decision.delayMs)
+          return
+        }
+        retryCountRef.current = 0
+        autoRetryingRef.current = false
+        setRetrying(null)
+        loadingUrlRef.current = null
+        setLoadingUrl(null)
+        hasPageRef.current = false
+        setHasPage(false)
+        setFailure(decision.failure)
+        setHoverUrl('')
+        resetAnnotateRef.current()
+      }).catch(() => {
+        if (!alive || seq !== inspectSeqRef.current) return
+        retryCountRef.current = 0
+        autoRetryingRef.current = false
+        setRetrying(null)
+        loadingUrlRef.current = null
+        setLoadingUrl(null)
+        hasPageRef.current = true
+        setHasPage(true)
+      })
+    }
+    const finishLoad = (checkAfterLoad: boolean) => {
       // Ignore stale dom-ready / did-finish-load from the previous page while a new main-frame navigation is still provisional.
       if (loadingUrlRef.current !== null && !committedNavRef.current) return
       const cur = safeUrl()
@@ -298,36 +420,42 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
         }
         return
       }
-      loadingUrlRef.current = null
-      setLoadingUrl(null)
-      hasPageRef.current = true
-      setHasPage(true)
-      const httpErr = checkEmptyHttp ? httpErrorRef.current : null
-      if (httpErr) {
-        httpErrorRef.current = null
-        const expectedUrl = httpErr.url
-        if (typeof wv.executeJavaScript === 'function') {
-          void wv.executeJavaScript(
-            'Boolean(document.body && document.body.innerText.trim().length === 0 && !document.querySelector("script,img,svg,canvas,video,iframe,embed,object,pre"))'
-          ).then(empty => {
-            if (alive && empty === true && !failedNavRef.current && safeUrl() === expectedUrl) {
-              const next = classifyHttpFailure(httpErr.status, httpErr.statusText, expectedUrl)
-              if (next) {
-                hasPageRef.current = false
-                setHasPage(false)
-                setFailure(next)
-                setHoverUrl('')
-                resetAnnotateRef.current()
-              }
-            }
-          }).catch(() => {})
-        }
+      if (!checkAfterLoad) {
+        // Hold the loader until did-finish-load when verifying an active retry or a main-frame transient 502/503/504 so the Orb never flickers.
+        const pendingTransient = Boolean(httpErrorRef.current && isTransientHttpStatus(httpErrorRef.current.status))
+        if (pendingTransient || retryCountRef.current > 0) return
+        loadingUrlRef.current = null
+        setLoadingUrl(null)
+        hasPageRef.current = true
+        setHasPage(true)
+        return
       }
+      const httpErr = httpErrorRef.current
+      httpErrorRef.current = null
+      if (typeof wv.executeJavaScript !== 'function') {
+        retryCountRef.current = 0
+        autoRetryingRef.current = false
+        setRetrying(null)
+        loadingUrlRef.current = null
+        setLoadingUrl(null)
+        hasPageRef.current = true
+        setHasPage(true)
+        return
+      }
+      if (!httpErr && retryCountRef.current === 0) {
+        loadingUrlRef.current = null
+        setLoadingUrl(null)
+        hasPageRef.current = true
+        setHasPage(true)
+      }
+      inspectAfterLoad(cur, httpErr, false)
     }
     const onStartNav = (e: Electron.DidStartNavigationEvent) => {
       if (!e.isMainFrame || e.isInPlace) return
       if (!isNavigablePageUrl(e.url)) return
-      startLoad(e.url)
+      const keepRetry = autoRetryingRef.current
+      autoRetryingRef.current = false
+      startLoad(e.url, keepRetry)
     }
     const onRedirect = (e: Electron.DidRedirectNavigationEvent) => {
       if (!e.isMainFrame || e.isInPlace) return
@@ -358,6 +486,8 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       const still = typeof wv.isLoading === 'function' ? (() => { try { return wv.isLoading() } catch { return false } })() : false
       if (!still) {
         committedNavRef.current = true
+        if (retryTimerRef.current || autoRetryingRef.current || retryCountRef.current > 0) return
+        if (httpErrorRef.current && isTransientHttpStatus(httpErrorRef.current.status)) return
         loadingUrlRef.current = null
         setLoadingUrl(null)
       }
@@ -369,6 +499,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
         : (loadingUrlRef.current || pageUrlRef.current)
       const next = classifyLoadFailure(e.errorCode, e.errorDescription, target)
       if (!next) return
+      resetRetryState()
       committedNavRef.current = true
       failedNavRef.current = true
       httpErrorRef.current = null
@@ -388,6 +519,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     const onGone = (e: Electron.RenderProcessGoneEvent) => {
       const next = classifyCrashFailure(e.details?.reason, loadingUrlRef.current || pageUrlRef.current)
       if (!next) return
+      resetRetryState()
       committedNavRef.current = true
       failedNavRef.current = true
       httpErrorRef.current = null
@@ -450,6 +582,8 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     wv.addEventListener('update-target-url', onTargetUrl)
     return () => {
       alive = false
+      clearRetryTimers()
+      inspectSeqRef.current += 1
       setReady(false)
       setContentsId(null)
       setHoverUrl('')
@@ -469,7 +603,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       wv.removeEventListener('found-in-page', onFound)
       wv.removeEventListener('update-target-url', onTargetUrl)
     }
-  }, [id, partition, startLoad])
+  }, [id, partition, startLoad, clearRetryTimers, resetRetryState])
 
   const load = useCallback((url: string) => {
     setSuggestOpen(false)
@@ -479,6 +613,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     const wv = webview.current
     if (!wv) return
     if (url !== 'about:blank' && !isNavigablePageUrl(url)) {
+      resetRetryState()
       committedNavRef.current = true
       failedNavRef.current = true
       httpErrorRef.current = null
@@ -493,19 +628,21 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     }
     startLoad(url)
     try { wv.loadURL(url).catch(() => {}) } catch { wv.setAttribute('src', url) } // aborted loads (a redirect, a stop) reject; nothing to report
-  }, [startLoad])
+  }, [startLoad, resetRetryState])
 
   const reloadPage = useCallback(() => {
     const wv = webview.current
     if (!wv) return
+    resetRetryState()
     const cur = (() => { try { return wv.getURL() } catch { return '' } })()
     const pending = loadingUrlRef.current
-    // Crashed tabs must call wv.reload() to spin up a fresh renderer; failed loads and provisional slow targets navigate directly.
-    if (failure && failure.kind !== 'crash' && isNavigablePageUrl(failure.url)) {
+    const sameHashDoc = (u: string) => u === cur && u.includes('#')
+    // Crashed tabs must call wv.reload() to spin up a fresh renderer; failed loads and provisional slow targets navigate directly (except same-URL #hash SPAs where loadURL is in-place).
+    if (failure && failure.kind !== 'crash' && isNavigablePageUrl(failure.url) && !sameHashDoc(failure.url)) {
       load(failure.url)
       return
     }
-    if (pending && isNavigablePageUrl(pending) && (!hasPageRef.current || pending !== cur)) {
+    if (pending && isNavigablePageUrl(pending) && (!hasPageRef.current || pending !== cur) && !sameHashDoc(pending)) {
       load(pending)
       return
     }
@@ -513,11 +650,12 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     if (isNavigablePageUrl(target)) startLoad(target)
     else { failedNavRef.current = false; setFailure(null) }
     try { wv.reload() } catch { /* ignore */ }
-  }, [failure, load, startLoad])
+  }, [failure, load, startLoad, resetRetryState])
 
   const stopLoading = useCallback(() => {
     const wv = webview.current
     const pending = loadingUrlRef.current
+    resetRetryState()
     try { wv?.stop?.() } catch { /* ignore */ }
     committedNavRef.current = true
     loadingUrlRef.current = null
@@ -526,7 +664,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       failedNavRef.current = true
       setFailure(classifyStoppedFailure(pending))
     }
-  }, [])
+  }, [resetRetryState])
 
   const goBackPage = useCallback(() => {
     const wv = webview.current
@@ -576,6 +714,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       else if (key === 'zoom0') applyZoom('reset')
     }
     const onKey = (e: KeyboardEvent) => {
+      if (inExplorer(e)) return
       if (!e.ctrlKey && !e.shiftKey && !e.altKey && e.key === 'F5') { e.preventDefault(); handleKey('r'); return }
       if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); handleKey(e.key === 'ArrowLeft' ? 'alt+left' : 'alt+right'); return }
       if (!e.ctrlKey || e.altKey) return
@@ -588,7 +727,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       if (!e.shiftKey && lower === 'p' && ready) { e.preventDefault(); try { void webview.current?.print({ silent: false, printBackground: true }) } catch { /* ignore */ } }
     }
     window.addEventListener('keydown', onKey)
-    const off = window.viewportKeys.onShortcut(handleKey)
+    const off = window.viewportKeys.onShortcut(key => { if (forCanvas()) handleKey(key) })
     return () => { window.removeEventListener('keydown', onKey); off() }
   }, [active, mail, ready, failure, nav.back, nav.forward, applyZoom, reloadPage, goBackPage, openSuggestions, toggleBar])
 
@@ -1130,9 +1269,15 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
                 {active ? <Orb loop="vortex" size={hasPage ? 104 : 136} speed={1} /> : null}
                 <div className="flex max-w-full flex-col items-center gap-1">
                   <p className="text-base font-medium text-tx">
-                    {loadLabelHost(loadingUrl) ? `Loading ${loadLabelHost(loadingUrl)}` : 'Loading page'}
+                    {retrying
+                      ? (loadLabelHost(loadingUrl) ? `Retrying ${loadLabelHost(loadingUrl)}` : 'Retrying page')
+                      : (loadLabelHost(loadingUrl) ? `Loading ${loadLabelHost(loadingUrl)}` : 'Loading page')}
                   </p>
-                  {slowLoad ? (
+                  {retrying ? (
+                    <p className="text-sm text-ng">
+                      Temporary error ({retrying.reason}). Automatic retry {retrying.attempt} of {retrying.max}…
+                    </p>
+                  ) : slowLoad ? (
                     <p className="text-sm text-ng">Still waiting for a response. You can keep waiting, reload, or stop.</p>
                   ) : null}
                   {loadingUrl ? (
@@ -1140,9 +1285,9 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
                   ) : null}
                 </div>
                 <div className="mt-1 flex items-center justify-center gap-2">
-                  {slowLoad ? (
+                  {retrying || slowLoad ? (
                     <button type="button" className="btn btn-primary" onClick={reloadPage}>
-                      <RotateCw size={14} strokeWidth={1.5} />Reload
+                      <RotateCw size={14} strokeWidth={1.5} />{retrying ? 'Retry now' : 'Reload'}
                     </button>
                   ) : null}
                   <button type="button" className="btn btn-secondary" onClick={stopLoading}>

@@ -12,6 +12,7 @@ import { assertSafeLocalPath } from './files'
 import { probeAnnotateFrame, type FrameProbeRequest } from './annotateFrame'
 import { hermesCheckout, hermesHome } from './attach'
 import { readZipBinaryEntry } from './filePreview'
+import { registerExplorerIpc, stopExplorer, thumbResponse } from './explorer'
 import { registerFileIpc } from './files-ipc'
 import { type GatewayHost, startGateway } from './gateway'
 import { registerGraphIpc } from './graph/ipc'
@@ -20,9 +21,11 @@ import { stopTickets } from './hermesHttp'
 import { type InstancesController, registerInstancesIpc } from './instances'
 import { fillLogin, listLogins, removeLogin, saveLogin } from './logins'
 import { registerLoginOffersIpc } from './loginOffers'
-import { executePageMenuAction, type PageMenuClipRequest, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
+import { askAbout, askLink, askPage, askQuote } from '../shared/askText'
+import { executePageMenuAction, hostMenuPayload, type PageMenuClipRequest, type PageMenuDeps, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
 import { createPageMenuPopup } from './pageMenuPopup'
 import { readBookmarksFile } from './bookmarksImport'
+import { createFloats } from './floats'
 import { createPopouts, type PopoutSlots } from './popouts'
 import { registerTabDragIpc } from './tabDrag'
 import { BROWSER_PARTITIONS } from '../shared/browserProfiles'
@@ -31,6 +34,8 @@ import { cleanAnnotatePins } from '../shared/annotate'
 import { createAsker } from './windowAsk'
 import { invalidateModelCatalog, modelCatalog } from './openrouter'
 import { clearModelLabKeyCache, registerModelLabIpc, stopAllModelLabRuns } from './modelLab'
+import { registerModelLabRunsIpc } from './modelLabRuns'
+import { registerKanbanIpc, restartKanbanStream, stopKanbanStream } from './kanban'
 import { registerRapidAskIpc, stopAllRapidAskRuns } from './rapidAsk'
 import { desktopRunning, registerOpsIpc } from './ops'
 import { opsPulse } from './opsPulse'
@@ -243,6 +248,20 @@ const popouts = createPopouts({
   },
   closed: slot => { farReady.delete(slot); if (farTabs.delete(slot)) tellFarTabs() }
 })
+// Popups of the Workstation window in windows of their own (floats.ts). They are drawn by the Workstation's page and are no app windows.
+const floats = createFloats({
+  owner: () => win,
+  screens: () => ({ areas: screen.getAllDisplays().map(d => d.workArea), pointer: screen.getCursorScreenPoint() }),
+  ...(app.isPackaged ? {} : { icon: join(app.getAppPath(), 'build', 'icon.ico') }),
+  fromOwner: event => fromMainWindow(event),
+  opened: (w, name) => {
+    w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' } })
+    w.webContents.on('will-navigate', event => event.preventDefault())
+    w.webContents.on('context-menu', (_event, params) => { const payload = buildHostContextMenu(params); if (payload) win?.webContents.send('spell:menu', { ...payload, float: name }) })
+    attachPttForwarder(w.webContents, { source: 'main' }, ev => voiceControlMain?.emitPtt(ev), w)
+  }
+})
+floats.register(ipcMain)
 // What each browser window last said its tabs are (revision 52), in memory only: the Workstation window names them to Hermes.
 const farTabs = new Map<string, RemoteTab[]>()
 // Slots whose PopoutApp has mounted and reported live tabs (so popout:ask waits briefly during initial window boot instead of racing).
@@ -295,26 +314,8 @@ function fromAppWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEven
 }
 
 function buildHostContextMenu(params: Electron.ContextMenuParams) {
-  const hasSpell = Boolean(params.isEditable && params.misspelledWord)
-  const selectionText = params.selectionText ?? ''
-  const hasSelection = selectionText.trim().length > 0
-  const isEditable = Boolean(params.isEditable)
-  if (!hasSpell && !hasSelection && !isEditable) return null
-  return {
-    x: params.x,
-    y: params.y,
-    word: hasSpell ? params.misspelledWord : '',
-    suggestions: hasSpell ? params.dictionarySuggestions.slice(0, 6) : [],
-    selectionText,
-    isEditable,
-    editFlags: {
-      canCut: Boolean(params.editFlags?.canCut),
-      canCopy: Boolean(params.editFlags?.canCopy || hasSelection),
-      canPaste: Boolean(params.editFlags?.canPaste),
-      canDelete: Boolean(params.editFlags?.canDelete),
-      canSelectAll: Boolean(params.editFlags?.canSelectAll)
-    }
-  }
+  const menu = hostMenuPayload(params)
+  return menu.word || menu.selectionText?.trim() || menu.isEditable ? menu : null
 }
 
 function createWindow() {
@@ -355,7 +356,7 @@ function createWindow() {
         detail: 'Save your open file tabs first (Ctrl+S), or discard those edits and close Hermes Workstation.'
       })
       if (choice === 1) { allowDirtyClose = true; win.close() }
-      else popouts.clearQuitting() // the quit is off: a browser window closed by hand from now on closes for good
+      else { popouts.clearQuitting(); floats.setQuitting(false) } // the quit is off: a browser window closed by hand from now on closes for good
       return
     }
     try { writeFileSync(WINDOW_FILE, JSON.stringify({ bounds: win.getNormalBounds(), maximized: win.isMaximized() })) } catch { /* losing the position is harmless */ }
@@ -372,6 +373,7 @@ function createWindow() {
           })
       }
     }
+    floats.closeAll()
     win = null; allowDirtyClose = false; dirtyTabCount = 0; setAwake(false)
   })
   // Recover automatically if the renderer crashes or freezes (A2).
@@ -419,15 +421,17 @@ function createWindow() {
   win.on('focus', () => { void clipHistory.sample({ includeImages: true }) })
   win.on('blur', () => win?.webContents.send('win:focus', false))
   // Links never navigate the app window; they open in the default browser.
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.setWindowOpenHandler(details => { const float = floats.allow(details); if (float) return float; if (/^https?:/.test(details.url)) void shell.openExternal(details.url); return { action: 'deny' } })
+  win.webContents.on('did-create-window', (child, details) => floats.adopt(child, details))
   win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.on('did-navigate', () => floats.closeAll()) // not at the start of one: a navigation that is refused leaves the page, and its popups, as they are
   // A reload (the two below, or a development reload) leaves old shells and voice streams running: end them, the new page starts its own.
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) {
-      killAllTerminals(); instancesCtrl?.disconnectRemote(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
+      killAllTerminals(); instancesCtrl?.disconnectRemote(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
     }
   })
-  win.webContents.on('render-process-gone', () => { stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns() })
+  win.webContents.on('render-process-gone', () => { floats.closeAll(); stopExplorer(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream() })
   // Right-click on selected text, editable fields, or misspelled words in any part of the window (ui/SpellMenu).
   win.webContents.on('context-menu', (_event, params) => {
     const payload = buildHostContextMenu(params)
@@ -523,11 +527,21 @@ ipcMain.handle('logins:remove', (event, id: unknown) => { fromAppWindow(event); 
 // `host` is the window that asked (the Workstation window unless a browser window of its own is named): a window reaches only its own pages.
 const guestPage = (id: unknown, host: WebContents | undefined = win?.webContents) => {
   const page = typeof id === 'number' ? webContents.fromId(id) : null
-  if (!page || page.getType() !== 'webview' || !host || page.hostWebContents !== host) throw new Error('that page is not open')
+  // A page in one of the Workstation's popup windows is the Workstation's own page too.
+  const own = page && (page.hostWebContents === host || (host === win?.webContents && floats.nameOf(page.hostWebContents)))
+  if (!page || page.getType() !== 'webview' || !host || !own) throw new Error('that page is not open')
   return page
 }
 // The fill runs here: the password goes from the keystore into the guest page and never reaches the window.
 ipcMain.handle('logins:fill', (event, id: unknown, contentsId: unknown) => { fromAppWindow(event); return fillLogin(String(id), guestPage(contentsId, event.sender)) })
+// Whether the built-in PDF viewer has read its file. It fits the page only then, and undoes any zoom set before (8.8 s for 147 MB).
+// A question for a password, and a viewer that no longer keeps this count, both answer yes: what waits must never cover them for good.
+ipcMain.handle('file:pdf-ready', async (event, id: unknown): Promise<boolean> => {
+  fromAppWindow(event)
+  const viewer = guestPage(id, event.sender).mainFrame.framesInSubtree.find(f => f.url.startsWith('chrome-extension://'))
+  if (!viewer) return false
+  return Boolean(await viewer.executeJavaScript('(() => { const v = document.querySelector("pdf-viewer"); return !v ? false : v.showPasswordDialog_ === true || typeof v.loadProgress_ !== "number" || v.loadProgress_ >= 100 || v.loadProgress_ < 0 })()').catch(() => true))
+})
 // The page inspector of a guest page: open it, or close it.
 ipcMain.handle('webview:devtools', (event, id: unknown) => {
   fromAppWindow(event)
@@ -574,7 +588,8 @@ ipcMain.handle('edit:action', (event, action: unknown, contentsId?: unknown) => 
 
 // The chosen correction replaces the misspelled word under the caret in either the app window or a canvas <webview>;
 // "add to dictionary" updates both the window and browser sessions so learned words stick everywhere.
-const spellTarget = (contentsId: unknown, host: WebContents) => (typeof contentsId === 'number' ? guestPage(contentsId, host) : host)
+// A name instead of a number: the popup window (floats.ts) the click was in.
+const spellTarget = (contentsId: unknown, host: WebContents) => (typeof contentsId === 'number' ? guestPage(contentsId, host) : (typeof contentsId === 'string' && host === win?.webContents && floats.pageOf(contentsId)) || host)
 ipcMain.handle('spell:replace', (event, word: unknown, contentsId?: unknown) => {
   if (!isAppWindow(event.sender) || typeof word !== 'string' || word.length > 100) return
   spellTarget(contentsId, event.sender).replaceMisspelling(word)
@@ -646,6 +661,25 @@ const onPageMenuClip = (req: PageMenuClipRequest) => {
   })()
 }
 
+/** "Ask in chat" from a page or from a browser window of its own: the text goes into the Workstation's message field and switches focus there. */
+function askInChat(text: string): boolean {
+  if (!win || win.isDestroyed() || !text.trim()) return false
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  win.webContents.focus() // the click was in a page: the window alone would leave the keyboard there
+  win.webContents.send('chat:ask', text.slice(0, 32_000))
+  return true
+}
+ipcMain.handle('chat:ask', (event, text: unknown) => { fromAppWindow(event); return typeof text === 'string' && askInChat(text) })
+const onPageMenuAsk: PageMenuDeps['onAsk'] = (kind, contents, rec) => {
+  const title = contents.getTitle(), url = contents.getURL()
+  if (kind === 'link') return askInChat(askLink(rec.linkText, rec.linkURL))
+  if (kind === 'image') return askInChat(askAbout(`the image ${rec.srcURL} on ${url}`))
+  if (kind === 'page') return askInChat(askPage(title, url))
+  return askInChat(askQuote(rec.selectionText, `"${title}" (${url})`))
+}
+
 ipcMain.handle('vault:clip', async (event, input: unknown) => {
   fromAppWindow(event)
   const raw = (input ?? {}) as Record<string, unknown>
@@ -656,6 +690,7 @@ ipcMain.handle('vault:clip', async (event, input: unknown) => {
       text: typeof raw.text === 'string' ? raw.text : undefined,
       url: typeof raw.url === 'string' ? raw.url : undefined,
       title: typeof raw.title === 'string' ? raw.title : undefined,
+      file: typeof raw.file === 'string' ? raw.file.slice(0, 1024) : undefined,
       linkUrl: typeof raw.linkUrl === 'string' ? raw.linkUrl : undefined,
       linkText: typeof raw.linkText === 'string' ? raw.linkText : undefined,
       profile: raw.profile === 'personal' ? 'personal' : raw.profile === 'work' ? 'work' : undefined,
@@ -672,9 +707,9 @@ ipcMain.handle('vault:clip', async (event, input: unknown) => {
 })
 
 // The right-click menu of a browser tab's page: drawn in a non-focus-stealing popup window (`pageMenuPopup.ts`) so clicks never blur the guest `<webview>`.
-registerPageMenuIpc(ipcMain, isAppWindow, guestPage, clipboard, learnWord, openPageMenuWindow, onPageMenuClipboard, onPageMenuClip)
+registerPageMenuIpc(ipcMain, isAppWindow, guestPage, clipboard, learnWord, openPageMenuWindow, onPageMenuClipboard, onPageMenuClip, onPageMenuAsk)
 const pageMenuPopup = createPageMenuPopup(ipcMain, isAppWindow, (host, guest, actionId) =>
-  executePageMenuAction(host, guest, actionId, { clipboard, learnWord, openWindow: openPageMenuWindow, onClipboard: onPageMenuClipboard, onClip: onPageMenuClip })
+  executePageMenuAction(host, guest, actionId, { clipboard, learnWord, openWindow: openPageMenuWindow, onClipboard: onPageMenuClipboard, onClip: onPageMenuClip, onAsk: onPageMenuAsk })
 )
 setPageMenuPresenter((host, guest, payload) => {
   pageMenuPopup.show(host as WebContents, guest as WebContents, payload)
@@ -857,16 +892,17 @@ ipcMain.handle('popout:handoff', async (event, pins: unknown, url: unknown) => {
   win.focus()
   return answer.result
 })
-app.on('before-quit', () => popouts.setQuitting())
+app.on('before-quit', () => { popouts.setQuitting(); floats.setQuitting(true) })
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
 hardenWebviews(app, () => win, isAppWindow, undefined, ev => voiceControlMain?.emitPtt(ev), c => popouts.slotOf(c), () => {
   if (!pageMenuPopup.isVisible()) return false
   pageMenuPopup.hide()
   return true
-})?.registerIpc(ipcMain)
+}, c => floats.nameOf(c))?.registerIpc(ipcMain)
 registerGraphIpc(ipcMain, fromMainWindow)
 registerFileIpc(ipcMain, () => win, isAppWindow)
+registerExplorerIpc(ipcMain, () => win, () => floats.focused())
 registerTerminalIpc(ipcMain, () => win)
 registerSysInfoIpc(ipcMain, fromMainWindow)
 const workflowRecorder = registerWorkflowRecordIpc(ipcMain, () => win, guestPage, () => join(app.getPath('userData'), 'recordings'))
@@ -880,7 +916,7 @@ registerHermesApiIpc(ipcMain, () => win, async line => {
   })
   return response === 0
 }, () => gatewayRef?.getRemoteAdapter()?.searchSessions ?? null)
-app.on('will-quit', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
+app.on('will-quit', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); clipHistory.stop(); voiceControlMain?.stop(); releaseVoiceLease(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream(); stopTickets(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive')) })
 /** Catalog artwork for the Capabilities cards, without opening the window's CSP to remote images:
  *  `hw-file://catalog/plugin/<entry name>` is the art of an entry in the catalog Hermes last answered (main holds the
  *  address, https on a GitHub host only), `hw-file://catalog/art/<file>.jpg` is Hermes's own editorial art in its checkout. */
@@ -919,6 +955,7 @@ app.whenReady().then(() => {
   // Read-only local media/image handler so ImageView, MediaView and hover previews work identically in dev & packaged builds.
   protocol.handle('hw-file', async request => {
     const host = new URL(request.url).hostname
+    if (host === 'thumb') return thumbResponse(request.url).catch(() => new Response(null, { status: 404 }))
     if (host === 'catalog') return catalogArtResponse(request.url).catch(() => new Response('Not found', { status: 404 }))
     if (host === 'favicon') {
       const ses = session.fromPartition('persist:hw-browser')
@@ -959,7 +996,7 @@ app.whenReady().then(() => {
   createWindow()
   clipHistory.start()
   // The Workstation window is the app: when it closes, destroy hidden auxiliary windows (pageMenuPopup, voice HUD) and close popouts so window-all-closed fires cleanly.
-  win?.on('closed', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); voiceControlMain?.stop(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); popouts.closeForQuit() })
+  win?.on('closed', () => { pageMenuPopup.destroy(); instancesCtrl?.disconnectRemote(); voiceControlMain?.stop(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream(); popouts.closeForQuit() })
   popouts.restore()
   const gateway = startGateway(() => win, app.getVersion(), desktopRunning, () => {
     stopAllVoiceStreams()
@@ -968,19 +1005,22 @@ app.whenReady().then(() => {
     invalidateSettingsCaches()
     opsPulse.invalidate()
     clearModelLabKeyCache()
+    restartKanbanStream() // after stopTickets: it needs a ticket of the new process
   })
   gatewayRef = gateway
   instancesCtrl = registerInstancesIpc(ipcMain, () => win, gateway, app.getVersion())
   registerSettingsIpc(ipcMain, gateway, () => win)
   registerOpsIpc(ipcMain, () => win, gateway)
   registerModelLabIpc(ipcMain, () => win)
+  registerModelLabRunsIpc(ipcMain, () => win)
   registerRapidAskIpc(ipcMain, () => win)
+  registerKanbanIpc(ipcMain, () => win)
   registerProjectIpc(ipcMain, () => win, gateway)
   registerVoiceIpc(ipcMain, () => win, gateway)
   voiceControlMain = registerVoiceControlIpc(
     ipcMain,
     () => win,
-    () => Boolean((win && !win.isDestroyed() && win.isFocused()) || popouts.windows().some(w => w.isFocused()))
+    () => Boolean((win && !win.isDestroyed() && win.isFocused()) || popouts.windows().some(w => w.isFocused()) || floats.focused())
   )
   startTabBridge(() => win)
   const streamDeck = startStreamDeck({

@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, BookPlus, ClipboardPaste, Copy, Download, ExternalLink, Image, Link, RotateCw, Scissors, Search, SpellCheck, TextCursorInput, TextSelect, Trash2, Type } from 'lucide-react'
+import { MessageSquarePlus, AppWindow, ArrowLeft, ArrowRight, BookPlus, ClipboardPaste, Copy, Download, ExternalLink, Image, Link, RotateCw, Scissors, Search, SpellCheck, TextCursorInput, TextSelect, Trash2, Type } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type PageMenuPayload, pageMenuModel } from '../../shared/pageMenu'
 import { focusWebviewByContentsId } from '../viewport/webviews'
@@ -15,7 +15,8 @@ const ICONS: Record<string, typeof Copy> = {
   'media-open': ExternalLink, 'media-save': Download, 'media-copy-address': Link,
   'selection-copy': Copy, 'selection-search': Search,
   'edit-cut': Scissors, 'edit-copy': Copy, 'edit-paste': ClipboardPaste, 'edit-delete': Trash2, 'edit-select-all': TextSelect,
-  'page-back': ArrowLeft, 'page-forward': ArrowRight, 'page-reload': RotateCw, 'page-copy-url': Link
+  'page-back': ArrowLeft, 'page-forward': ArrowRight, 'page-reload': RotateCw, 'page-copy-url': Link,
+  'selection-ask': MessageSquarePlus, 'link-ask': MessageSquarePlus, 'image-ask': MessageSquarePlus, 'page-ask': MessageSquarePlus
 }
 
 /** The right-click menu of a page in a canvas browser tab (web and mail): spelling, link, image, media, selection, field and page rows, drawn here in the
