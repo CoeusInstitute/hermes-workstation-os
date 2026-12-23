@@ -1,18 +1,26 @@
 <div align="center">
 
-<img src="build/icon.png" alt="Hermes-Workstation icon" width="88" height="88" />
-
-# Hermes-Workstation
+<h1>
+  <a href="https://hermes-workstation.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/wordmark-on-dark.svg" />
+      <img src="docs/images/brand/wordmark-on-light.svg" alt="Hermes-Workstation" width="440" />
+    </picture>
+  </a>
+</h1>
 
 **Widescreen Operating System for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) on Windows 11.**
 
-[![Version](https://img.shields.io/badge/version-1.1.6-3b82f6?style=for-the-badge)](package.json)
-[![GitHub Stars](https://img.shields.io/github/stars/CoeusInstitute/hermes-workstation-os?style=for-the-badge&logo=github&color=c89b3c&label=Stars)](https://github.com/CoeusInstitute/hermes-workstation-os/stargazers)
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0f172a?style=for-the-badge&logo=windows11&logoColor=white)](#requirements-and-caveats)
-[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-dc2626?style=for-the-badge)](LICENSE)
-[![Stack](https://img.shields.io/badge/Electron%2044-React%20%C2%B7%20Three.js%20%C2%B7%20WebGPU-475569?style=for-the-badge)](docs/ARCHITECTURE.md)
+### [hermes-workstation.app](https://hermes-workstation.app) &nbsp;&middot;&nbsp; [Watch the 20 minute walkthrough](https://hermes-workstation.app/#walkthrough)
+
+[![Version](https://img.shields.io/badge/version-1.1.6-8f6b2c?style=for-the-badge&labelColor=1c1a19)](package.json)
+[![GitHub Stars](https://img.shields.io/github/stars/CoeusInstitute/hermes-workstation-os?style=for-the-badge&logo=github&color=8f6b2c&labelColor=1c1a19&label=Stars)](https://github.com/CoeusInstitute/hermes-workstation-os/stargazers)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-8f6b2c?style=for-the-badge&labelColor=1c1a19&logo=windows11&logoColor=white)](#requirements-and-caveats)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-8f6b2c?style=for-the-badge&labelColor=1c1a19)](LICENSE)
+[![Stack](https://img.shields.io/badge/Electron%2044-React%20%C2%B7%20Three.js%20%C2%B7%20WebGPU-8f6b2c?style=for-the-badge&labelColor=1c1a19)](docs/ARCHITECTURE.md)
 
 <p>
+  <a href="https://hermes-workstation.app">Website</a> &bull;
   <a href="#easy-install">Easy Install</a> &bull;
   <a href="#walkthrough">Walkthrough</a> &bull;
   <a href="#whats-new-in-v116">What's New (v1.1.6)</a> &bull;
@@ -39,7 +47,9 @@ Hermes-Workstation is a widescreen alternative to the narrow chat-first window o
 
 [![Hermes Workstation OS widescreen UI walkthrough preview showing Thinking Orbs, parallel subagents, live 3D Matrix Sphere voice visualization, OpenRouter provider and model menus, Floating Session Files hover previews, dual-profile browser tabs and workbench drawer, Inspect and Annotate, Flow capture, standalone popout windows, collapsible panels, Obsidian 3D vault spheres, 19-section Settings, Capabilities hub, Status Bar customization, and Dark/Light Warm/Cool themes](docs/media/hermes-workstation-os-promo.webp)](docs/media/hermes-workstation-os-promo.mp4)
 
-> **Widescreen UI walkthrough** (real screen capture with synthetic demo data, Dark-Cool default). Click the preview above or [watch / download the full 2m 28s 1920x960 30fps H.264 MP4](docs/media/hermes-workstation-os-promo.mp4).
+> **[Watch the full narrated walkthrough on hermes-workstation.app](https://hermes-workstation.app/#walkthrough)** (20 minutes, with chapters and captions).
+>
+> **Short version** (real screen capture with synthetic demo data, Dark-Cool default). Click the preview above or [watch / download the full 2m 28s 1920x960 30fps H.264 MP4](docs/media/hermes-workstation-os-promo.mp4).
 
 ---
 
