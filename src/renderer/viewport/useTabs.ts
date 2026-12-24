@@ -6,6 +6,7 @@ import { useSettings } from '../settings/useSettings'
 import { normalizeProfile, type BrowserProfile } from '../../shared/browserProfiles'
 import { persistableFavicon, rememberHostFavicon } from '../../shared/favicon'
 import { isSlot } from '../../shared/popout'
+import { raiseFloat } from '../ui/host'
 import { invalidatePreview } from '../ui/previewCache'
 import { type LoadoutItem, webTabKey } from './loadouts'
 import { MAIL } from './mail'
@@ -45,6 +46,30 @@ export type Tab =
   | { id: string; kind: 'terminal'; n: number; cwd?: string }
 
 const GRAPH: Tab = { id: 'graph', kind: 'graph' }
+/** The name of a tab's own window (`TabFloat.tsx`), in the letters such a name may have. */
+export const floatName = (id: string): string => `tab:${id.replace(/[^\w-]/g, '-').slice(0, 48)}`
+/** The tab that comes into view when this one goes: the nearest before it that is in the strip. */
+const beside = (tabs: Tab[], id: string, out: Record<string, boolean>): string => tabs.slice(0, tabs.findIndex(t => t.id === id)).filter(t => !out[t.id]).at(-1)?.id ?? GRAPH.id
+/** Tabs closed in this window, newest last, for Reopen closed tab. Not terminals and conversations: a shell is over, and a conversation is in the list. */
+const shut: Tab[] = []
+export const hasClosed = (): boolean => shut.length > 0
+/** A tab that left for another window was moved, not closed. */
+export const notClosed = (id: string): void => { const at = shut.findIndex(t => t.id === id); if (at >= 0) shut.splice(at, 1) }
+export function reopenClosed(): void {
+  const tab = shut.pop()
+  if (!tab) return
+  const s = useTabs.getState()
+  if (tab.kind === 'web') { const id = s.openWeb(tab.url, false, true, undefined, tab.profile); s.patchTab(id, { title: tab.title, favicon: tab.favicon }) }
+  else if (tab.kind === 'mail') s.openMail(tab.account)
+  else if (tab.kind === 'file') s.openFile(tab.path)
+  else if (tab.kind === 'plugin') s.openPlugin(tab.pluginId)
+  else if (tab.kind === 'capabilities') s.openCapabilities(tab.section)
+  else if (tab.kind === 'settings') s.openSettings()
+  else if (tab.kind === 'artifacts') s.openArtifacts()
+  else if (tab.kind === 'project') s.openProject()
+  else if (tab.kind === 'model-lab') s.openModelLab()
+  else if (tab.kind === 'kanban') s.openKanban()
+}
 
 /** The tabs Hermes is told about and may drive over the tab bridge: pages, files and terminals. The graph, settings and
  *  workspace views are the window's own; settings in particular must stay completely out of the agent's reach. */
@@ -73,6 +98,9 @@ interface TabsState {
   owner: Record<string, string>
   /** Tabs to load although they have not been shown: a tab Hermes opened behind the one in view still has to have a page. */
   warm: Record<string, boolean>
+  /** Tabs that stand in a window of their own (`TabFloat.tsx`): still tabs of this canvas, but not in its strip. Never persisted: after a restart they are back in it. */
+  out: Record<string, boolean>
+  setOut(id: string, on: boolean): void
   /** Opens a file in the canvas, or goes back to its tab. `quiet` leaves the tab in view where it is. `id` preserves a tab's id across popout windows. */
   openFile(path: string, quiet?: boolean, id?: string): string
   /** `quiet` opens behind the tab in view (marked new, and loaded). `always` opens another tab even if the address is open. `profile` selects Work vs Personal partition. Returns the tab's id. */
@@ -130,6 +158,12 @@ export const useTabs = create<TabsState>()(
         rev: {},
         owner: {},
         warm: {},
+        out: {},
+        setOut: (id, on) => set(s => {
+          if (Boolean(s.out[id]) === on) return s
+          const { [id]: _was, ...rest } = s.out, out = on ? { ...rest, [id]: true } : rest
+          return { out, active: on && s.active === id ? beside(s.tabs, id, out) : s.active }
+        }),
         own: (id, session) => set(s => ({ owner: { ...s.owner, [id]: session } })),
         warmUp: id => set(s => (s.warm[id] ? s : { warm: { ...s.warm, [id]: true } })),
         coolDown: ids => set(s => {
@@ -176,7 +210,7 @@ export const useTabs = create<TabsState>()(
         openSettings: (page?: string, subpage?: string) => {
           if (page) useSettings.getState().setPage(page, subpage)
           const found = get().tabs.find(t => t.kind === 'settings')
-          if (found) set({ active: found.id })
+          if (found) get().activate(found.id)
           else add({ id: 'settings', kind: 'settings' })
         },
         openArtifacts: (quiet = false) => {
@@ -321,7 +355,10 @@ export const useTabs = create<TabsState>()(
             const { [id]: _gone, ...dirty } = s.dirty
             const { [id]: _owner, ...owner } = s.owner
             const { [id]: _warm, ...warm } = s.warm
-            return { tabs: s.tabs.filter(t => t.id !== id), dirty, owner, warm, active: s.active === id ? s.tabs[index - 1].id : s.active }
+            const { [id]: _out, ...out } = s.out
+            const tab = s.tabs[index]
+            if (tab.kind !== 'terminal' && tab.kind !== 'chat') { shut.push(tab); if (shut.length > 25) shut.shift() }
+            return { tabs: s.tabs.filter(t => t.id !== id), dirty, owner, warm, out, active: s.active === id ? beside(s.tabs, id, s.out) : s.active }
           }),
         receiveTab: (tab, insertAt) => {
           const state = get()
@@ -353,7 +390,8 @@ export const useTabs = create<TabsState>()(
             tabs.splice(to, 0, tabs.splice(from, 1)[0])
             return { tabs }
           }),
-        activate: id => set(s => (s.tabs.some(t => t.id === id) ? { active: id, fresh: s.fresh[id] ? { ...s.fresh, [id]: false } : s.fresh } : s)),
+        // One in a window of its own comes up there, without the keyboard: Hermes may be the one asking.
+        activate: id => get().out[id] ? void raiseFloat(floatName(id), true) : set(s => (s.tabs.some(t => t.id === id) ? { active: id, fresh: s.fresh[id] ? { ...s.fresh, [id]: false } : s.fresh } : s)),
         setDirty: (id, dirty) => set(s => (!!s.dirty[id] === dirty ? s : { dirty: { ...s.dirty, [id]: dirty } }))
       }
     },

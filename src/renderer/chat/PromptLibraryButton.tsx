@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Menu } from '../ui/Menu'
 import { useTwoClick } from '../ui/twoClick'
 import { filterAndSortPrompts, mergePromptIntoDraft, type SavedPrompt, usePromptLibrary } from './promptLibrary'
+import { useHost } from '../ui/host'
 
 interface Props {
   currentText: string
@@ -21,6 +22,7 @@ function PromptLibraryPanel({ currentText, onInsert, close }: Props & { close():
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<{ id?: string; title: string; text: string } | null>(null)
   const two = useTwoClick()
+  const host = useHost()
   const visible = useMemo(() => filterAndSortPrompts(prompts, query), [prompts, query])
 
   // While editing a prompt inside the popover, Escape cancels the editor instead of dismissing the whole Menu.
@@ -33,9 +35,9 @@ function PromptLibraryPanel({ currentText, onInsert, close }: Props & { close():
         setEditing(null)
       }
     }
-    window.addEventListener('keydown', onEsc, true)
-    return () => window.removeEventListener('keydown', onEsc, true)
-  }, [editing])
+    host.addEventListener('keydown', onEsc, true)
+    return () => host.removeEventListener('keydown', onEsc, true)
+  }, [editing, host])
 
   const startNew = (seedText = '') => setEditing({ title: '', text: seedText })
   const startEdit = (item: SavedPrompt) => setEditing({ id: item.id, title: item.title, text: item.text })

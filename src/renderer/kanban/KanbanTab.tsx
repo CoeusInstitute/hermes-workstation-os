@@ -18,6 +18,7 @@ import { type MenuAt, MenuLine, MenuRow, menuAt } from '../ui/ContextMenu'
 import { BoardMenu, CardMenu, type CardMenuPage, LaneMenu } from './KanbanMenus'
 import { TaskModal } from './TaskModal'
 import { noteContext, toast, useKanbanStore } from './useKanbanStore'
+import { useHost } from '../ui/host'
 
 const DONE_SHOWN = 12
 /** Lanes new work can be put in by hand: the others are reached by an agent or by a link. */
@@ -202,6 +203,7 @@ export default function KanbanTab({ active }: { active: boolean }) {
   const [allDone, setAllDone] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
+  const host = useHost()
   const now = useNow(active)
 
   useEffect(() => { void refreshAll(); startStream() }, [refreshAll, startStream])
@@ -219,7 +221,7 @@ export default function KanbanTab({ active }: { active: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       // Only from the board or from nowhere: a letter typed at another panel's button is not for this tab.
-      if (el && el !== document.body && !root.current?.contains(el)) return
+      if (el && el !== host.document.body && !root.current?.contains(el)) return
       if (el?.closest('input, textarea, [contenteditable=true]') || e.ctrlKey || e.metaKey || e.altKey) return
       const key = e.key.toLowerCase()
       if (key === 'n') { e.preventDefault(); requestNewTask('ready') }
@@ -227,9 +229,9 @@ export default function KanbanTab({ active }: { active: boolean }) {
       else if (key === 'r') { e.preventDefault(); void refreshAll() }
       else if (key === 'escape') setSelected([])
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [active, modal, requestNewTask, refreshAll, setSelected])
+    host.addEventListener('keydown', onKey)
+    return () => host.removeEventListener('keydown', onKey)
+  }, [active, modal, requestNewTask, refreshAll, setSelected, host])
 
   const lanes = useMemo(() => new Map(filterAndSortBoard(board, filters).map(c => [c.status as string, c.tasks])), [board, filters])
   const notes = useMemo(() => noteContext(orchestration, now), [orchestration, now])

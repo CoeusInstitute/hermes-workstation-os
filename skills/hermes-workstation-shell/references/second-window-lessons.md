@@ -5,7 +5,7 @@ Read before changing `src/main/popouts.ts`, `src/main/windowAsk.ts`, `src/render
 This reference is split to keep each load small:
 
 - `second-window-lessons.md`: Building the window; Connecting the window to Hermes; What the review of the connected window found (it passed the whole suite and every live probe)
-- `second-window-lessons-2.md`: Testing it; Give the diff to reviewers before the release
+- `second-window-lessons-2.md`: Testing it; Give the diff to reviewers before the release; Moves, drags and frames
 
 ## Building the window
 

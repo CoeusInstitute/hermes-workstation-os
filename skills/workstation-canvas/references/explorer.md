@@ -23,4 +23,7 @@ Proposal file: `{ "why": "one sentence", "changes": [{ "kind": "folder", "to": "
 - Only the conversation open in the window may move it. Others can read `state`.
 - The user can perform these directly in the explorer window: crop (saved as `<name>-cropped` beside the original), resize, rotate and convert pictures; select text in any open file, PDFs too, and right-click for web search or Notes-Vault.
 - A note saved from a file has `source_file` in its properties: read that path when asked where a clip came from.
+- The user can also, by right-click there: Extract all, Compress to zip, Duplicate, Properties, Change icon, and "More from Windows" (7-Zip, Notepad++ and other programs' rows). Text and icon size are at the bottom of the window. There is no `canvas explorer` verb for any of these: when asked to unpack or zip something, use your own tools, never overwrite, then show the folder with `canvas explorer open`.
+- `state` and the prompt tag describe the front explorer window and its active folder tab only. Other windows and tabs may be open, some in windows of their own.
+- `file picker waiting for the user` in the tag means a page or program is asking the user for a file. It cannot be answered from here; tell them it is waiting.
 - Not possible here: network shares (`\\server`), deleting for good, and any change in Hermes's own folder.

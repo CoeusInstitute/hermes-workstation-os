@@ -177,7 +177,7 @@ describe('rev 60 — unified TTS & STT configuration page and glass preset combo
     expect(screen.queryByLabelText('GEMINI_API_KEY')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Manage keys/i }))
     // The key panel mounts after the click's async work; a sync query races it on a loaded machine.
-    expect(await screen.findByLabelText('GEMINI_API_KEY')).toBeTruthy()
+    expect(await screen.findByLabelText('GEMINI_API_KEY', {}, { timeout: 8000 })).toBeTruthy()
     expect(screen.getByLabelText('GOOGLE_API_KEY')).toBeTruthy()
 
     // Essential active fields are shown; inactive providers & advanced knobs stay hidden until expanded

@@ -4,6 +4,7 @@ import { tokenHex } from '../ui/appearance'
 import { bufferText, commandFinished, keyAction, shellBusy, tailText } from './terminalLogic'
 import { type LiveTerminal, registerTerminal, terminalFor, terminalReady } from './terminalRegistry'
 import { useTabs } from './useTabs'
+import { hostOf } from '../ui/host'
 
 export { type LiveTerminal, terminalFor, terminalReady }
 
@@ -25,6 +26,10 @@ const readTheme = () => Object.fromEntries(Object.entries(THEME).map(([slot, tok
 
 const QUIET_MS = 500 // no output for this long, and the prompt back, is a finished command
 const FONT_SIZE = 13
+
+/** xterm draws in one animation frame at a time and asks for no other while one is owed. One asked of a window that has closed since never
+ *  comes, and the terminal would stand still: the shell answers, nothing is drawn. No public way to drop it (6.0.0). */
+const staleFrame = (term: Terminal): void => (term as unknown as { _core?: { _renderService?: { _renderDebouncer?: { dispose(): void } } } })._core?._renderService?._renderDebouncer?.dispose()
 
 /** Puts a terminal into `host` and starts the tab's PowerShell behind it. */
 export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
@@ -82,10 +87,10 @@ export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
     dead = true
     note(`PowerShell exited with code ${exit.code}. Press Enter to start it again.`)
   })
-  const observer = new ResizeObserver(refit)
+  let observer = new ResizeObserver(refit)
 
   const focusUnlessTyping = () => {
-    const at = document.activeElement as HTMLElement | null // by shape, not `instanceof`: a field may have been made in a popup's own window
+    const at = hostOf(host).document.activeElement as HTMLElement | null // by shape, not `instanceof`: a field may have been made in a popup's own window
     const typing = at && !host.contains(at) && (at.tagName === 'TEXTAREA' || at.tagName === 'INPUT' || at.isContentEditable)
     if (!typing) term.focus()
   }
@@ -137,6 +142,15 @@ export function mountTerminal(id: string, host: HTMLElement): LiveTerminal {
     busy: () => !dead && shellBusy(bufferText(term.buffer.active)),
     focus: () => term.focus(),
     show() { refit(); if (term.element) focusUnlessTyping() },
+    moved() {
+      if (gone || !term.element) return
+      term.open(host) // opened again, it only takes the window it stands in now: it draws and measures by that one
+      staleFrame(term)
+      observer.disconnect()
+      observer = new (hostOf(host).ResizeObserver)(refit)
+      observer.observe(host)
+      refit(); term.refresh(0, term.rows - 1); focusUnlessTyping()
+    },
     retheme() { term.options.theme = readTheme() },
     dispose() {
       gone = true

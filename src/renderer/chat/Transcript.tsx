@@ -1,4 +1,4 @@
-import { ArrowDown, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, Pin, PinOff, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, Undo2, Volume2, X } from 'lucide-react'
+import { ArrowDown, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, Pin, PinOff, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, TextCursor, Undo2, Volume2, X } from 'lucide-react'
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -30,6 +30,9 @@ import { excerptForPin, pinKeyForRow, useTurnPins } from './turnPins'
 import { OWN_SLASH_NAMES, type Row } from './useChat'
 import { focusCompose, useChatStore } from './ChatContext'
 import { useOpenTabs } from '../sessions/openTabs'
+import { hostOf, useHost } from '../ui/host'
+import { copyText, useRowMenu } from '../ui/rowMenu'
+import { askQuote } from '../../shared/askText'
 
 const scrollCache = new Map<string, { top: number; pinned: boolean }>()
 useOpenTabs.subscribe(state => {
@@ -418,6 +421,16 @@ function SpeakButton({ text }: { text: string }) {
   )
 }
 
+/** What the Branch button and the menu's row do. */
+async function branchFrom(store: ReturnType<typeof useChatStore>, row: Row): Promise<void> {
+    const out = await store.getState().branch(row)
+    if (!out.text) return
+    // The new conversation opens first: its message field is the one the text belongs in.
+    for (let i = 0; i < 40 && (store.getState().sessionId ?? '') !== out.child; i += 1) await new Promise(resolve => setTimeout(resolve, 100))
+    focusCompose(store) // a branch made in a pane opens in that pane: the text goes to its field
+    window.dispatchEvent(new CustomEvent('hw:compose', { detail: out.text }))
+}
+
 /** Branch from here (Desktop's Branch in new chat): a new conversation, opened as soon as Hermes has made it, holding everything up to
  *  and including a reply, or everything before one of the user's own messages with that message in the message field to change and send.
  *  The original is not touched. Needs the message's stored id and an idle session, like Edit and Rewind. */
@@ -426,14 +439,7 @@ function BranchButton({ row, dead, block, run, fade }: { row: Row; dead: boolean
   return (
     <button type="button" className={`icon-btn !h-6 !w-6 ${fade ? `transition-opacity focus-visible:opacity-100 group-hover/msg:opacity-100 ${dead && !block ? 'opacity-100' : 'opacity-0'}` : ''}`} disabled={dead} aria-label="Branch from here"
       title={block || (row.role === 'user' ? 'Open a new conversation from everything before this message. This message goes in its message field to change and send. This conversation stays as it is.' : 'Open a new conversation from everything up to this reply. This conversation stays as it is.')}
-      onClick={() => run(async () => {
-        const out = await useChat.getState().branch(row)
-        if (!out.text) return
-        // The new conversation opens first: its message field is the one the text belongs in.
-        for (let i = 0; i < 40 && (useChat.getState().sessionId ?? '') !== out.child; i += 1) await new Promise(resolve => setTimeout(resolve, 100))
-        focusCompose(useChat) // a branch made in a pane opens in that pane: the text goes to its field
-        window.dispatchEvent(new CustomEvent('hw:compose', { detail: out.text }))
-      })}>
+      onClick={() => run(() => branchFrom(useChat, row))}>
       <GitBranch size={13} strokeWidth={1.5} />
     </button>
   )
@@ -649,8 +655,25 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
     if (!canPin || !sessionId) return
     useTurnPins.getState().toggle(sessionId, { key: pinKey, rowId: row.row_id, index, role: 'user', excerpt: excerptForPin(shown) })
   }
+  const startEdit = () => { setDraft(shown); setError(''); setEditing(true) }
+  const goBack = async () => {
+    const out = await rewind(row)
+    // The text goes back into the message field through the palette's channel, so nothing typed is lost.
+    if (out.text) { focusCompose(useChat); window.dispatchEvent(new CustomEvent('hw:compose', { detail: out.text })) }
+  }
+  const actions = useRowMenu()
+  const onMenu = (e: React.MouseEvent) => editing ? undefined : actions.open(e, 'Message', () => askQuote(shown, 'my message'), [
+    { icon: Copy, label: 'Copy message', on: () => copyText(shown) },
+    canPin && { icon: isPinned ? PinOff : Pin, label: isPinned ? 'Unpin' : 'Pin', on: togglePin },
+    stored && 'line',
+    stored && { icon: Pencil, label: 'Edit and send again', off: dead, on: startEdit },
+    branchable(row) && { icon: GitBranch, label: 'Branch from here', off: dead, on: () => run(() => branchFrom(useChat, row)) },
+    stored && { icon: RotateCcw, label: 'Retry from here', off: dead, sure: 'Click again: removes what follows', on: () => run(() => retry(row)) },
+    stored && { icon: Undo2, label: 'Rewind to here', off: dead, sure: 'Click again: removes this and after', on: () => run(goBack) }
+  ])
   return (
-    <div data-query={index} data-pin-key={pinKey || undefined} className="group/msg flex flex-col items-end gap-1 pt-2">
+    <div data-query={index} data-pin-key={pinKey || undefined} className="group/msg flex flex-col items-end gap-1 pt-2" onContextMenu={onMenu}>
+      {actions.menu}
       {editing ? (
         <div className="w-[85%] space-y-1.5">
           <textarea autoFocus className="input text-sm" rows={Math.min(8, Math.max(2, draft.split('\n').length))} value={draft} aria-label="Edit this message" disabled={working}
@@ -689,13 +712,9 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
                 {isPinned ? <PinOff size={13} strokeWidth={1.6} /> : <Pin size={13} strokeWidth={1.5} />}
               </button>
             ) : null}
-            {stored ? <button type="button" className="icon-btn !h-6 !w-6" disabled={dead} aria-label="Edit message" title={block || 'Edit this message and send it again. Sending removes the messages after it.'} onClick={() => { setDraft(shown); setError(''); setEditing(true) }}><Pencil size={13} strokeWidth={1.5} /></button> : null}
+            {stored ? <button type="button" className="icon-btn !h-6 !w-6" disabled={dead} aria-label="Edit message" title={block || 'Edit this message and send it again. Sending removes the messages after it.'} onClick={startEdit}><Pencil size={13} strokeWidth={1.5} /></button> : null}
             {stored ? guarded('retry', 'Retry from here', 'Ask again from here?', RotateCcw, () => retry(row)) : null}
-            {stored ? guarded('rewind', 'Rewind to here', 'Remove this and everything after?', Undo2, async () => {
-              const out = await rewind(row)
-              // The text goes back into the message field through the palette's channel, so nothing typed is lost.
-              if (out.text) { focusCompose(useChat); window.dispatchEvent(new CustomEvent('hw:compose', { detail: out.text })) }
-            }) : null}
+            {stored ? guarded('rewind', 'Rewind to here', 'Remove this and everything after?', Undo2, goBack) : null}
             {branchable(row) ? <BranchButton row={row} dead={dead} block={block} run={run} /> : null}
             <CopyButton text={shown} label="Copy this message" />
           </div>
@@ -754,8 +773,22 @@ const ReplyRow = memo(function ReplyRow({ row, index }: { row: Row; index: numbe
     setWorking(true)
     task().catch(e => setError(String((e as Error)?.message ?? e))).finally(() => setWorking(false))
   }
+  const actions = useRowMenu()
+  const onMenu = (e: React.MouseEvent) => {
+    if (!row.text) return
+    const text = row.text, plain = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.prose-hw')?.innerText ?? text, dead = Boolean(block) || working
+    actions.open(e, 'Reply', () => askQuote(plain, 'your reply'), [
+      { icon: Copy, label: 'Copy reply', on: () => copyText(text) },
+      { icon: TextCursor, label: 'Copy as plain text', on: () => copyText(plain) },
+      { icon: Volume2, label: 'Read aloud', on: () => speak(text, `menu:${row.row_id ?? index}`).catch(e => window.dispatchEvent(new CustomEvent('hw:toast', { detail: `Read aloud failed: ${String((e as Error)?.message ?? e)}` }))) },
+      'line',
+      canPin && { icon: isPinned ? PinOff : Pin, label: isPinned ? 'Unpin' : 'Pin', on: togglePin },
+      branchable(row) && { icon: GitBranch, label: 'Branch from here', off: dead, on: () => run(() => branchFrom(useChat, row)) }
+    ])
+  }
   return (
-    <div data-pin-key={pinKey || undefined} className={`group/msg space-y-1 ${row.text ? '' : 'proc'} ${isPinned ? 'float-card-ac rounded-md px-2.5 py-1.5' : ''}`}>
+    <div onContextMenu={onMenu} data-pin-key={pinKey || undefined} className={`group/msg space-y-1 ${row.text ? '' : 'proc'} ${isPinned ? 'float-card-ac rounded-md px-2.5 py-1.5' : ''}`}>
+      {actions.menu}
       {row.reasoning ? <Thought text={row.reasoning} /> : null}
       {row.text ? (
         <>
@@ -920,6 +953,7 @@ interface Tick { index: number; top: number; text: string }
 /** One tick per question beside the scrollbar, as in native Desktop: hover shows the question, click jumps to it. */
 function QueryTicks({ box, rows }: { box: React.RefObject<HTMLDivElement | null>; rows: Row[] }) {
   const [ticks, setTicks] = useState<Tick[]>([])
+  const host = useHost()
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
@@ -930,11 +964,11 @@ function QueryTicks({ box, rows }: { box: React.RefObject<HTMLDivElement | null>
       })))
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new (hostOf(el).ResizeObserver)(measure)
     observer.observe(el)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => observer.disconnect()
-  }, [box, rows])
+  }, [box, rows, host])
   if (ticks.length < 2) return null
   return (
     <div className="pointer-events-none absolute bottom-2 right-[11px] top-2 w-3" aria-label="Questions in this conversation">
@@ -1001,6 +1035,10 @@ export function Transcript() {
   const { sessionId, rows, turn, loading, error, olderCursor, loadingOlder, storedFiles } = useChat()
   const loadOlder = useChat(s => s.loadOlder)
   const sessionCwd = useSessions(s => (sessionId ? s.rows.find(r => r.session_id === sessionId)?.cwd : undefined))
+  const peerAudit = useSessions(s => (sessionId ? s.peerAudit?.[sessionId] : undefined))
+  useEffect(() => {
+    if (sessionId) void useSessions.getState().refreshPeerAudit?.()
+  }, [sessionId])
   // Extract only streamed text steps that actually carry a delivery/image marker so ordinary token deltas never re-run file scanning.
   const liveFileKey = turn.steps.reduce((acc, s) => {
     if (s.kind !== 'text' || !s.text) return acc
@@ -1062,16 +1100,16 @@ export function Transcript() {
   }, [loadingOlder, rows])
   // While a turn runs the end is where it happens: a tree opened there, the strip under the box growing, a picture loading all
   // change the height without a new step, and the newest line (the one in progress) would slip under the edge.
-  const busy = turn.busy
+  const busy = turn.busy, host = useHost()
   useEffect(() => {
     const el = box.current
     if (!el || !busy) return
     const stay = () => { if (pinned.current) el.scrollTop = el.scrollHeight }
-    const observer = new ResizeObserver(stay)
+    const observer = new (hostOf(el).ResizeObserver)(stay)
     observer.observe(el)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => observer.disconnect()
-  }, [busy, sessionId])
+  }, [busy, sessionId, host])
   const jumpBottom = () => {
     pinned.current = true
     setScrolledUp(false)
@@ -1136,6 +1174,9 @@ export function Transcript() {
           {sessionId && !loading && !turn.busy ? <ChangedFiles rows={rows} /> : null}
           {rows.slice(cut).map((row, i) => <StoredRow key={`r${i}`} row={row} index={cut + i} />)}
           {sessionId && !loading && !turn.busy && turn.reviewing ? <ReviewActive /> : null}
+          {sessionId && !loading && peerAudit ? (
+            <p data-peer-audit className="num text-xs text-tx3" title={peerAudit.ts ? `Recorded at ${peerAudit.ts}` : undefined}>{peerAudit.label}</p>
+          ) : null}
           {error ? <p role="alert" className="pt-2 text-sm text-rk">{error}</p> : null}
           {turn.error ? <p role="alert" className="pt-2 text-sm text-rk">{turn.error}</p> : null}
         </div>

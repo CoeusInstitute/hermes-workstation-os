@@ -1,6 +1,6 @@
 # Lessons from adding a second app window (browser windows of their own) (part 2 of 2)
 
-Continues `second-window-lessons.md`. Sections here: Testing it; Give the diff to reviewers before the release.
+Continues `second-window-lessons.md`. Sections here: Testing it; Give the diff to reviewers before the release; Moves, drags and frames.
 
 ## Testing it
 
@@ -19,3 +19,10 @@ Also when every gate and live probe is green: checkpoint commit, one reviewer fo
 - **Before colouring a native window border, check what owns it and read window edges off the screen (`dipToScreenRect`) across display scales (`100%`, `125%`, `150%`).** Why: third-party desktop theming utilities override `DwmSetWindowAttribute` and Windows draws a 1–2 px native line over a `y=0` CSS border while high-DPI rounding clips bottom/right edges. Fix: measure `rim` in `ui/frame.ts` (`--rim-top`, `--rim-far`), save `useFloat` geometry as asked instead of reading Windows' inflated pixel frame back, call `window.shell.copy` across windows, use `dialogOpen()` instead of `.scrim` queries, and verify with `ImageGrab` around `dipToScreenRect`.
 
 - **After a release that changes popups or asset loading, verify the packaged `app.asar` build as well as dev against an isolated profile (`HERMES_WORKSTATION_DATA_DIR`), and never steal the user's keyboard or leave test clipboard data behind.** Why: asar paths, bundled stylesheets, and utilityProcess chunks (`fxHelper`) can fail only when packaged, and agent-triggered explorer opens must not steal composer focus. Fix: pass `agentAt` to skip mount focus, restore clipboard after probes, and stop dev/debug processes before closing.
+
+## Moves, drags and frames
+
+- **Drop an animation frame that was asked of a window that has closed.** Why: a library that owes one frame at a time (xterm's `RenderDebouncer`) waits for ever for the frame of a closed window; the shell answered and nothing was drawn, one command late, which read like a probe error. Fix: clear the owed frame on every move, and probe with a command typed after EACH leg of three round trips, reading the drawn rows.
+- **End a drag at the drop when the dragged tab is drawn anew elsewhere.** Why: its element is gone before `dragend`, so `holdPages` stayed on and every page ignored the pointer. Fix: clear the drag state in the drop handler and in `onTabTransferred`.
+- **Dwell at the target before releasing a CDP mouse drag.** Why: drag events lag behind fast `Input.dispatchMouseEvent` moves, so a release at once gave no `drop` and looked like a broken reorder. Fix: 90 ms per step and six small moves on the target first.
+- **Look at the corners as well as the edges of a frameless window, in screen pixels.** Why: a square 1 px line passed every edge check and was cut off by Windows' 8 px corner. Fix: crop 28 px around each corner from `ImageGrab`, sample the line's colour along the arc, keep the old style as the control; do it normal, snapped and maximised, because an outline drawn by a theming utility can stay round on a snapped window that is itself square.

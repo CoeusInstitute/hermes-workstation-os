@@ -326,7 +326,7 @@ function buildRouteContext(locked: LockedTarget, prefs: VoiceControlPrefs) {
     installedApps: state.installedApps,
     pinnedFolders: state.pinnedFolders,
     usedSites: knownSites().map(s => s.host),
-    explorerOpen: useExplorer.getState().windows.length > 0
+    explorerOpen: Boolean(frontWindow())
   }
 }
 

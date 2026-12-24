@@ -1,8 +1,11 @@
 import { BrowserWindow, session } from 'electron'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { BROWSER_PARTITIONS, FILE_PARTITION, isBrowserPartition, PERSONAL_PARTITION, WORK_PARTITION, type BrowserProfile } from '../shared/browserProfiles'
 import { createBrowserPermissions, isSafeExternalUrl, originOf, type BrowserPermissionsController } from './browserPermissions'
+import { siteName } from '../shared/voiceControl'
 import { forgetPageMenu, hostMenuPayload, recordPageMenu } from './pageMenu'
+import { holdDownload } from './picker'
+import { watchUploads } from './uploads'
 import { attachPttForwarder } from './windowsControl'
 import type { VoicePttEvent } from '../shared/types'
 
@@ -41,9 +44,21 @@ export const isGoogleAuthUrl = (rawUrl: string): boolean => hostIn(GOOGLE_AUTH_H
 export const isMicrosoftTeamsUrl = (rawUrl: string): boolean => hostIn(MICROSOFT_TEAMS_HOSTS, rawUrl)
 const stripElectronToken = (ua: string): string => ua.replace(/\s+Electron\/[\d.]+/g, '')
 
-/** The user agent a request to one address carries: Google's sign-in hosts Electron's whole native one (revision 47), Microsoft sign-in & Teams hosts the clean one without `Electron/x`, everything else the clean one. */
+/** Sites whose filter refuses a browser that names Electron (seen on some Akamai-filtered sites): they get the user agent without it.
+ *  shortcut: learned at a refusal and kept until the app closes; store them if the extra load on a first visit ever bothers. */
+const refusing = new Set<string>()
+export const setRefusing = (site: string, on: boolean): void => { if (on) refusing.add(site); else refusing.delete(site) }
+/** The site an address belongs to ('login.example.com' is 'example.com'); '' for a number address or none. */
+export function refusalSite(rawUrl: string): string {
+  try { const { domain } = siteName(new URL(rawUrl).hostname.toLowerCase()); return /\.[a-z][a-z0-9-]*$/.test(domain) ? domain : '' } catch { return '' }
+}
+/** The refusal page of Akamai's filter, and only that one: a site's own "Access Denied" and Cloudflare's checks (which need the name) are not it. */
+export const isRefusalPage = (title: string, text: string): boolean =>
+  title === 'Access Denied' && /^\s*Access Denied\s+You don.t have permission to access .*server\.\s+Reference #?[\da-f.]+/.test(text)
+
+/** The user agent a request to one address carries: Google's sign-in hosts Electron's whole native one (revision 47), Microsoft sign-in & Teams hosts and sites that refuse Electron the clean one without `Electron/x`, everything else the clean one. */
 export const userAgentFor = (url: string, nativeUa: string, cleanUa: string): string =>
-  isGoogleAuthUrl(url) && nativeUa ? nativeUa : (hostIn(MICROSOFT_AUTH_HOSTS, url) || isMicrosoftTeamsUrl(url)) ? stripElectronToken(cleanUa) : cleanUa
+  isGoogleAuthUrl(url) && nativeUa ? nativeUa : (hostIn(MICROSOFT_AUTH_HOSTS, url) || isMicrosoftTeamsUrl(url) || refusing.has(refusalSite(url))) ? stripElectronToken(cleanUa) : cleanUa
 
 /** Overwrites any existing User-Agent header in place (preserving casing) instead of creating duplicate keys. */
 export function setUserAgentHeader(headers: Record<string, string>, value: string): void {
@@ -152,6 +167,22 @@ export function hardenWebviews(
   const partitionOfContents = (wc: Electron.WebContents): string =>
     profileForSession(wc.session) === 'personal' ? PERSONAL_PARTITION : WORK_PARTITION
 
+  // The wire: scope header interception strictly to the 7 auth/Teams hosts and the sites that refuse Electron, so ordinary HTTPS subresources bypass main IPC.
+  const hookUserAgent = () => {
+    for (const partition of BROWSER_PARTITIONS) {
+      session.fromPartition(partition).webRequest.onBeforeSendHeaders({ urls: [...UA_OVERRIDE_URLS, ...[...refusing].map(site => `*://*.${site}/*`)] }, (details, callback) => {
+        const ua = userAgentFor(details.url, nativeUa, cleanUa)
+        if (ua !== cleanUa) {
+          const headers = { ...details.requestHeaders }
+          setUserAgentHeader(headers, ua)
+          callback({ requestHeaders: headers })
+          return
+        }
+        callback({ requestHeaders: details.requestHeaders })
+      })
+    }
+  }
+
   app.on('web-contents-created', (_e, contents) => {
     contents.on('will-attach-webview', (event, webPreferences, params) => {
       delete webPreferences.preload
@@ -178,10 +209,27 @@ export function hardenWebviews(
       if (details.isSameDocument || !details.isMainFrame || contents.isDestroyed()) return
       if (!profileForSession(contents.session)) return
       const base = cleanUa || cleanBrowserUserAgent(contents.session.getUserAgent())
-      const wanted = isGoogleAuthUrl(details.url) && nativeUa ? nativeUa : isMicrosoftTeamsUrl(details.url) ? stripElectronToken(base) : base
+      const wanted = isGoogleAuthUrl(details.url) && nativeUa ? nativeUa : isMicrosoftTeamsUrl(details.url) || refusing.has(refusalSite(details.url)) ? stripElectronToken(base) : base
       if (contents.getUserAgent() !== wanted) contents.setUserAgent(wanted)
     }
     contents.on('did-start-navigation', alignUserAgent)
+    // Refused for its name: the same page again without it. Marriott's filter lets it in at the second try only; still refused after that,
+    // the name was not the reason and the site gets it back.
+    let tries = 0
+    contents.on('did-finish-load', () => void (async () => {
+      const url = contents.getURL(), site = refusalSite(url)
+      if (!site || !profileForSession(contents.session)) return
+      if (contents.getTitle() !== 'Access Denied') { tries = 0; return }
+      const text = String(await contents.executeJavaScript("(document.body?.innerText ?? '').slice(0, 600)"))
+      if (!isRefusalPage('Access Denied', text)) return
+      if (tries === 1) await new Promise(done => setTimeout(done, 1500)) // Marriott's filter refuses a second try that comes at once (measured)
+      if (contents.isDestroyed() || contents.getURL() !== url) return
+      const again = tries < 2
+      tries = again ? tries + 1 : 0
+      setRefusing(site, again)
+      hookUserAgent()
+      if (again) await contents.loadURL(url)
+    })().catch(() => { /* the user went on to another page meanwhile */ }))
     if (contents.getType() === 'webview') {
       // The app window this page is shown in (the Workstation window, or a browser window of its own): what it asks for goes there.
       const hostPage = (): Electron.WebContents | null => {
@@ -198,6 +246,8 @@ export function hardenWebviews(
           onPtt({ ...ev, source: slot ? 'popout' : 'webview', slot, contentsId: contents.id })
         })
       }
+      // Upload fields of signed-in pages are answered by the Workstation's explorer (`uploads.ts`).
+      if (profileForSession(contents.session)) watchUploads(contents, text => getWindow?.()?.webContents.send('pick:note', text))
       // Keys typed inside the guest page never reach the host window's keydown listener.
       contents.on('before-input-event', (event, input) => {
         if (input.type === 'keyDown' && onGuestMenuInteract) {
@@ -309,29 +359,25 @@ export function hardenWebviews(
           cleanUa = cleanBrowserUserAgent(nativeUa)
         }
         ses.setUserAgent(cleanUa)
-        // The wire: scope header interception strictly to the 7 auth/Teams hosts so ordinary HTTPS subresources bypass main IPC.
-        ses.webRequest.onBeforeSendHeaders({ urls: UA_OVERRIDE_URLS }, (details, callback) => {
-          const ua = userAgentFor(details.url, nativeUa, cleanUa)
-          if (ua !== cleanUa) {
-            const headers = { ...details.requestHeaders }
-            setUserAgentHeader(headers, ua)
-            callback({ requestHeaders: headers })
-            return
-          }
-          callback({ requestHeaders: details.requestHeaders })
-        })
       }
       perms.attachSession(ses, partition === FILE_PARTITION, partition === PERSONAL_PARTITION ? 'personal' : 'work')
       ses.on('will-download', (_event, item, source) => {
+        const saving = holdDownload(item, source) // where it goes is asked in the Workstation's explorer; null: Windows asks
+        const name = item.getFilename()
         item.once('done', (_doneEvent, state) => {
           // Told to the app window whose page started it (a browser window of its own says so itself), otherwise to the Workstation window.
           const host = source && !source.isDestroyed() ? source.hostWebContents : null
-          const win = getWindow?.()
-          const target = host && !host.isDestroyed() && isHost?.(host) ? host : win && !win.isDestroyed() ? win.webContents : null
-          target?.send('browser:download', { filename: item.getFilename(), path: item.getSavePath(), failed: state !== 'completed' })
+          const tell = (path: string, failed: boolean) => {
+            const win = getWindow?.()
+            const target = host && !host.isDestroyed() && isHost?.(host) ? host : win && !win.isDestroyed() ? win.webContents : null
+            target?.send('browser:download', { filename: path ? basename(path) : name, path, failed })
+          }
+          if (saving) void saving.then(saved => tell(saved.path, !saved.ok))
+          else tell(item.getSavePath(), state !== 'completed')
         })
       })
     }
+    hookUserAgent()
   })
   app.on('before-quit', () => {
     perms.clearAll()

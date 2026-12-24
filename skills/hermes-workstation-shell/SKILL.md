@@ -46,7 +46,7 @@ Search the lesson files for the symptom or function name first, then load only t
 | Synthetic input, DOM/clip/tooltip audits, cleanup | `references/probing-3.md` |
 | Whole-window audit | `references/audit-sweep.md`, `references/audit-sweep-2.md` |
 | Plugin install, update, consent, remove | `references/plugin-lifecycle-contract.md` |
-| Browser windows of their own | `references/second-window-lessons.md`, `references/second-window-lessons-2.md` |
+| Browser, tab and popup windows of their own; corners, drags, xterm moves | `references/second-window-lessons.md`, `references/second-window-lessons-2.md` |
 | Browser, canvas, guest navigation, login, focus | `references/lessons-canvas-browser-1.md` |
 | User agent, passkeys, bot checks, engine swap, page menus, favicons, frames, window moves, webview sleep & load hardening | `references/lessons-canvas-browser-2.md`, `references/lessons-canvas-browser-3.md`, `references/lessons-canvas-browser-4.md` |
 | Build, packaging, line endings, test runner | `references/lessons-release.md`, `references/lessons-release-2.md` |
@@ -59,6 +59,12 @@ Search the lesson files for the symptom or function name first, then load only t
 ## Helpers (`scripts/`)
 
 `references/helper-index.md` describes this skill's `scripts/`. The repo's own `scripts/` folder is separate. Run every probe against the development copy only. `chat-probe.mjs`, `queue-probe.mjs`, `split-probe.mjs`, `gateway-events-probe.mjs` and `voice-probe.mjs` **send real turns** to the user's backend: run them only with the user's consent, then delete the sessions they print.
+
+## Delivery and browser expectations
+
+- **Release each `src` change in the same turn and tell the user the app restarts.** Only `npm run release` installs a build. If it did not finish, say first that the changes are not in their app and that reopening it will not load them. Confirm `RELEASED` before pointing them at features.
+- **A website that refuses the built-in browser is a defect to fix.** Find the cause in fresh sessions (`references/lessons-canvas-browser-1.md`), keep working sites unchanged, and say that no browser can guarantee all.
+- **A new part of the app needs its agent route in the same change:** `cli/canvas.mjs`, `bridgeHost.ts`, `canvasPilot.ts`, and the surface map in skill `workstation-canvas`.
 
 ## Verification
 

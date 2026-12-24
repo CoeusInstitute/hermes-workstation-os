@@ -87,6 +87,13 @@ describe('a popup that goes into a window of its own', () => {
     tell({ name: last().name, type: 'gone' })
     fireEvent.click(screen.getByText('count 0')); expect(screen.getByText('count 1')).toBeTruthy()
   })
+  it('has round corners, as Windows gives it, and square ones only while it fills the screen', () => {
+    render(<Keeper first={PLACE} />)
+    const square = () => inside().document.body.hasAttribute('data-square')
+    expect(square()).toBe(false)
+    tell({ name: last().name, type: 'place', place: { ...PLACE, max: true } }); expect(square()).toBe(true)
+    tell({ name: last().name, type: 'place', place: PLACE }); expect(square()).toBe(false)
+  })
   it('stays where it is when no window can be had', () => {
     vi.mocked(window.open).mockReturnValue(null)
     render(<Popup place={PLACE} />)

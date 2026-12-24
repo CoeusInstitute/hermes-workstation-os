@@ -79,8 +79,12 @@ export interface ShellPort {
   sessionCosts(): Promise<Record<string, number>>
   /** Calls, cache share and billing platform of a stored session, read from Hermes's ledger without attaching to it. */
   sessionFigures(id: string): Promise<{ calls?: number; cache_hit_pct?: number; provider?: string }>
-  /** User-uploaded and Hermes-generated files across the whole session (including older pages and compacted turns). */
+    /** User-uploaded and Hermes-generated files across the whole session (including older pages and compacted turns). */
   sessionFiles(id: string): Promise<import('./sessionFiles').StoredSessionFiles>
+  /** Finished and live peer (`api_server`) sessions + metadata enriched from Hermes's store. */
+  peerSessions?(): Promise<{ sessions: Array<Record<string, unknown>>; meta: Record<string, { from?: string; firstBody?: string; isNoise: boolean }> }>
+  /** Latest successful peer steer/answer audit mark per session from `peerlink/control-audit.jsonl`. */
+  peerAudit?(): Promise<Record<string, import('./peerJobs').PeerAuditMark>>
   modelCatalog(force?: boolean): Promise<ModelCatalog>
   pickAttachments(): Promise<PickedAttachment[]>
   /** Files dropped on the window, read by the main process; the page never touches the disk. */
@@ -189,7 +193,7 @@ export interface ShellPort {
     dragStart?(tab: import('./popout').PopoutTab): Promise<boolean>
     dragCancel?(): Promise<boolean>
     claimDrop?(tabId: string, insertIndex?: number): Promise<{ ok: boolean; tab?: import('./popout').PopoutTab; insertIndex?: number }>
-    dropAt?(tab: import('./popout').PopoutTab, opts?: { outside?: boolean; singleTabPopout?: boolean }): Promise<{ outcome: import('./popout').PopoutDropOutcome }>
+    dropAt?(tab: import('./popout').PopoutTab, opts?: { outside?: boolean; above?: boolean; singleTabPopout?: boolean }): Promise<{ outcome: import('./popout').PopoutDropOutcome }>
     onReceiveTab?(listener: (transfer: import('./popout').TabTransfer) => void): () => void
     onTabTransferred?(listener: (event: { tabId: string }) => void): () => void
     /** From a browser window: what its tabs are now, so the Workstation window can name them to Hermes. */
@@ -637,6 +641,8 @@ export interface HermesInstance {
   note?: string
   dashboardUrl?: string | null
   error?: string
+  /** True when a LAN peer exposes `peerlink-control`; false when confirmed absent. */
+  peerControl?: boolean | null
 }
 export interface InstancesSnapshot {
   activeId: string

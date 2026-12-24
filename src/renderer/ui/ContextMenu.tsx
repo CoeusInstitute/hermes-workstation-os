@@ -50,11 +50,11 @@ export function ContextMenu({ at, label, onClose, children }: { at: MenuAt; labe
     </div>, host.document.body)
 }
 
-export function MenuRow({ icon: Icon, dot, label, hint, danger, current, more, onPick }: {
-  icon?: LucideIcon; dot?: string; label: string; hint?: string; danger?: boolean; current?: boolean; more?: boolean; onPick(): void
+export function MenuRow({ icon: Icon, dot, label, hint, danger, current, more, disabled, onPick }: {
+  icon?: LucideIcon; dot?: string; label: string; hint?: string; danger?: boolean; current?: boolean; more?: boolean; disabled?: boolean; onPick(): void
 }) {
   return (
-    <button type="button" role="menuitem" className={`menu-item ${danger ? 'hover:!text-rk focus-visible:!text-rk' : ''}`} aria-current={current || undefined} onClick={onPick}>
+    <button type="button" role="menuitem" className={`menu-item ${danger ? 'hover:!text-rk focus-visible:!text-rk' : ''}`} aria-current={current || undefined} disabled={disabled} onClick={onPick}>
       {Icon ? <Icon size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /> : null}
       {dot ? <span className="mx-[3px] h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} /> : null}
       <span className="min-w-0 flex-1 truncate">{label}</span>

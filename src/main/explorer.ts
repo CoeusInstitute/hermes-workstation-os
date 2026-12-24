@@ -5,10 +5,14 @@ import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { decodeMediaUrl, extension, isRunnable, viewerFor } from '../shared/canvasFiles'
-import type { FxDrive, FxFound, FxPacked, FxPlaces, FxSize } from '../shared/explorer'
+import type { FxDrive, FxFound, FxMenuItem, FxPacked, FxPlaces, FxSize } from '../shared/explorer'
 import type { FxAsk } from './fxHelper'
+import type { FxMenuAsk } from './fxMenu'
+import { showInExplorer } from './picker'
+import { guardHome } from './project'
 import helperPath from './fxHelper?modulePath'
-import { applyChanges, checkChanges, create, localPath, recycle, renameTo, saveImage, transfer, undoLast, type FxHooks } from './fxOps'
+import menuPath from './fxMenu?modulePath'
+import { applyChanges, checkChanges, compress, create, extract, localPath, recycle, renameTo, saveImage, transfer, undoLast, type FxHooks } from './fxOps'
 
 /** The file explorer's side in main: starts and restarts its helper processes, serves thumbnails, and lets the Workstation
  *  window alone change files (`fxOps.ts`). The helpers live only while an explorer window is open (`fx:idle`). */
@@ -17,13 +21,13 @@ import { applyChanges, checkChanges, create, localPath, recycle, renameTo, saveI
 
 interface Wait { resolve(value: unknown): void; reject(error: Error): void; part?(value: unknown): void; timer?: ReturnType<typeof setTimeout> }
 interface Helper { child: UtilityProcess; waits: Map<string, Wait> }
-type Seat = 'files' | 'thumb0' | 'thumb1'
+type Seat = 'files' | 'thumb0' | 'thumb1' | 'menu'
 const helpers = new Map<Seat, Helper>()
 
 function helper(seat: Seat): Helper {
   const running = helpers.get(seat)
   if (running) return running
-  const made: Helper = { child: utilityProcess.fork(helperPath, [], { serviceName: 'Hermes Workstation files', stdio: 'ignore' }), waits: new Map() }
+  const made: Helper = { child: utilityProcess.fork(seat === 'menu' ? menuPath : helperPath, [], { serviceName: 'Hermes Workstation files', stdio: 'ignore' }), waits: new Map() }
   helpers.set(seat, made)
   made.child.on('message', (m: { id: string; result?: unknown; part?: unknown; error?: string }) => {
     const wait = made.waits.get(m.id)
@@ -42,9 +46,10 @@ function end(seat: Seat, which: Helper, why: string): void {
   which.waits.clear()
   which.child.kill()
 }
-const endAll = () => { for (const [seat, h] of [...helpers]) end(seat, h, 'The explorer was closed.') }
+/** `menu` too only when the app goes: Windows' own Properties and Extract windows live in that process, and the user may have closed the explorer over them. */
+const endAll = (all = true) => { for (const [seat, h] of [...helpers]) if (all || seat !== 'menu') end(seat, h, 'The explorer was closed.') }
 
-function call<T>(seat: Seat, ask: Omit<FxAsk, 'id'> & { id?: string }, timeout = 0, part?: (value: unknown) => void): Promise<T> {
+function call<T>(seat: Seat, ask: (Omit<FxAsk, 'id'> | Omit<FxMenuAsk, 'id'>) & { id?: string }, timeout = 0, part?: (value: unknown) => void): Promise<T> {
   const h = helper(seat)
   const id = ask.id ?? randomUUID()
   return new Promise<T>((resolve, reject) => {
@@ -167,6 +172,12 @@ export function registerExplorerIpc(ipcMain: Electron.IpcMain, getWindow: () => 
     const path = folder(raw)
     const real = await realpath(path)
     if (/^[\\/]{2}/.test(real)) throw new Error('Only local files can be opened')
+    // A shortcut to a folder opens here too, not in Windows Explorer.
+    if (/\.lnk$/i.test(path)) {
+      let aim = ''
+      try { aim = localPath(shell.readShortcutLink(path).target) } catch { /* not readable as a shortcut, or it leads off this machine */ }
+      if (aim && (await stat(aim).catch(() => null))?.isDirectory()) return showInExplorer(aim)
+    }
     if (isRunnable(path) || isRunnable(real)) {
       const { response } = await dialog.showMessageBox(front?.() ?? win, { type: 'question', title: 'Run a program', message: `Run ${basename(real)}?`, detail: `${real}\n\nThis is a program, a shortcut or a script. Opening it runs it.`, buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true })
       if (response !== 0) return
@@ -175,6 +186,15 @@ export function registerExplorerIpc(ipcMain: Electron.IpcMain, getWindow: () => 
     if (failed) throw new Error(failed)
   })
   handle('fx:open-with', (_win, path) => { execFile(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe'), ['shell32.dll,OpenAs_RunDLL', folder(path)], () => {}) })
+
+  // Windows' own menu. The rows come back with numbers, and a number of the menu that is open is all the window can ask for.
+  const shown = (raw: unknown) => { const list = strings(raw).slice(0, 200).map(folder); if (!list.length) throw new Error('Nothing is selected.'); for (const path of list) guardHome(path); return list }
+  handle('fx:menu', async (_win, paths) => { const token = randomUUID(); return { token, items: await call<FxMenuItem[]>('menu', { op: 'menu', token, paths: shown(paths) }, 15_000) } })
+  handle('fx:menu-run', (_win, token, item) => call<void>('menu', { op: 'run', token: String(token), item: Number(item) }))
+  handle('fx:properties', (_win, paths) => call<void>('menu', { op: 'verb', verb: 'properties', paths: strings(paths).slice(0, 200).map(folder) }, 15_000))
+  const archive = async <T>(id: unknown, label: string, work: (hooks: FxHooks) => Promise<T>): Promise<T> => { try { return await hold(work(hooksFor(String(id), label))) } finally { stopping.delete(String(id)) } }
+  handle('fx:extract', (_win, id, path, dir) => archive(id, 'Extracting', hooks => extract(path, dir, hooks)))
+  handle('fx:compress', (_win, id, paths) => archive(id, 'Compressing', hooks => compress(strings(paths), hooks)))
 
   handle('fx:bytes', async (_win, raw) => {
     const path = folder(raw)
@@ -185,8 +205,8 @@ export function registerExplorerIpc(ipcMain: Electron.IpcMain, getWindow: () => 
     return new Uint8Array(await readFile(real))
   })
   handle('fx:save-image', (_win, source, ext, bytes, cropped) => saveImage(source, ext, bytes, cropped === true))
-  ipcMain.on('fx:idle', event => { theWindow(event); endAll(); cache.clear(); cached = 0 })
-  app.on('will-quit', endAll)
+  ipcMain.on('fx:idle', event => { theWindow(event); endAll(false); cache.clear(); cached = 0 })
+  app.on('will-quit', () => endAll())
 }
 /** A reload or crash of the window ends its searches with it. */
-export const stopExplorer = endAll
+export const stopExplorer = () => endAll(false)

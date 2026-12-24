@@ -2,7 +2,7 @@
 
 Comprehensive catalog of every feature, UI component, capability, and integration shipped in **Hermes-Workstation OS** (`CoeusInstitute/hermes-workstation-os`), compared side-by-side against **Native `hermes-desktop`**, with the exact open-source release version each capability was added.
 
-- **Current Release:** `v1.1.6`
+- **Current Release:** `v1.1.7`
 - **Release History:** See [`CHANGELOG.md`](../CHANGELOG.md) for chronological upgrade notes.
 - **Quick Start & Overview:** See [`README.md`](../README.md).
 
@@ -30,6 +30,12 @@ Comprehensive catalog of every feature, UI component, capability, and integratio
 | **Five-Column Kanban Workbench (`kanban`)** | `v1.1.6` | Official Kanban board view | Five-column widescreen board (**Plan / Ready / In progress / Needs you / Done**) + list view, live WS auto-reconnect, AI **Specify** & **Decompose**, Dependency editor, Active Workers & Fleet Diagnostics, **Discuss with Hermes**, `canvas kanban` view controls, and bundled `kanban` skill |
 | **Floating File Explorer & Workspaces (`Ctrl+Shift+E`)** | `v1.1.6` | Not included (external OS Explorer) | Up to 6 floating explorer windows with folder tabs, split panes, thumbnails/columns/details, recursive search DSL, Workspaces, inline text/Office/image editing & crop (`gifenc`), Recycle Bin undo, and human-approved `canvas explorer propose` |
 | **Ask in Chat Everywhere** | `v1.1.6` | Basic message controls | Right-click **Ask in chat** across files, folders, tabs, drives, pages, links, selections, sessions, bookmarks, Kanban, Model Lab, terminals, and status bar (never auto-sends) |
+| **Tear-Off Canvas & Folder Tabs** | `v1.1.7` | Not compared | Drag a tab off its strip to give it its own window; terminals, Kanban, Model Lab, Project and conversations keep running in it |
+| **Right-Click Menus on Rows & Cards** | `v1.1.7` | Not compared | Messages, Project files and changes, scheduled jobs, memory entries, notes, capability cards, attachments and main-list rows, with fuller tab, terminal and file-chip menus |
+| **Peer Jobs & Peer Answers** | `v1.1.7` | Not compared | Jobs sent by another Hermes instance stay listed in a collapsed group; LAN peers running `peerlink-control` can be answered from the window, with an "Answered by" line |
+| **Workstation File Picker** | `v1.1.7` | Not compared | Attach, website upload, download, save, export and import open in the explorer, with a **Windows dialog** button and automatic fallback |
+| **Explorer Archives, Windows Menu & Icons** | `v1.1.7` | Not compared | Extract all, zip, "More from Windows", Properties, chosen icons and colours, text and icon sizes |
+| **Optional Windows "Open with"** | `v1.1.7` | Not compared | Off by default; once switched on, lists the app under "Open with" and Default apps for the current user without changing any default |
 | **Native Desktop Exclusives** | — | **Quick Entry, Starmap, Pet overlay, Radio, Webhooks, Routines, Inbox, Marketplace Themes** | Not duplicated; native `hermes-desktop` stays installed and untouched alongside Workstation |
 
 ---
@@ -48,6 +54,8 @@ Comprehensive catalog of every feature, UI component, capability, and integratio
 | **Browser Flow Capture (`/learn`)** | `v1.0.0` | Manual prompt or plugin CLI | Built-in CDP **`Flow`** composer button recording live browser demonstrations with two-layer secret masking (`{SECRET:<name>}`) and staging `/learn` into chat |
 | **Agent Browser Piloting (`canvas` CLI)** | `v1.0.0` | Preview pane tools | Single-call `canvas snap`, filtered `look`, `click`, `fill`, `key`, `insert`, `js`, `shot`, live on-page `canvas annotate` pins, foreground/background ownership, 60 s claim locks, and login-vs-script isolation |
 | **Active Agent Robot Badge, Take Over Click-Blocker & Shadow DOM / Iframe Traversal** | `v1.1.5` | Not included | Pulsing robot badge on any tab actively read or driven by any agent session, transparent click-blocking shield + **Take Over** handback dialog while an agent drives a page (refusing remaining calls until the turn ends or the user sends a new prompt), and deep open Shadow DOM + same-origin iframe traversal across `read`/`snap`/`look`/`click`/`fill`/`wait`/`js` |
+| **Refusal-Page Recovery for Electron** | `v1.1.7` | Not compared | A site whose filter answers "Access Denied" to Electron is reloaded without the name and remembered until the app closes; other sites keep the same user agent |
+| **Downloads Button** | `v1.1.7` | Not compared | Toolbar button that opens the Downloads folder in the explorer, from popped-out browser windows too |
 
 ---
 

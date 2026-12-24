@@ -23,6 +23,10 @@ canvas read -t N --max 2000
 - `wait [text] [--ms N]`: bounded wait for text/load, clamped to 500–15000 ms. A page loaded is not necessarily app data ready; wait for an outcome-specific label.
 - `shot`: PNG path and dimensions; call `vision_analyze` on the path. A hidden tab is not painted: foreground may show it first; background must not bypass show refusals.
 
+### A page that says "Access Denied"
+
+Some sites refuse a browser that names Electron. The Workstation notices that refusal page and loads the address again by itself, up to twice. So wait about 5 seconds and read again before calling a site blocked, and do not switch browsers or change the user agent. A form refused this way comes back as a plain page and has to be sent again. A site that still refuses is a defect to report to the user with its address.
+
 ## JavaScript escape hatch
 
 `canvas -t N js 'document.title'` reads a value. In Bash use single quotes so `$` and backticks are not expanded by the shell. Prefer small return values, counts and filtered JSON, never whole DOMs or base64 blobs. When invoking `canvas` from Python `subprocess.run` on Windows, pass `stdin=subprocess.DEVNULL` and call `node` directly on `<workstation-repo>/release/win-unpacked/resources/cli/canvas.mjs` (fallback `<workstation-repo>/cli/canvas.mjs`) instead of `canvas.cmd`: `.cmd` wrappers invoke `cmd.exe` even without `shell=True`, so newlines, `&`, `|`, and `>` (including JS arrow functions `=>` and CSS child combinators `>`) split or redirect the command, while direct `node canvas.mjs` passes multi-line JS and operators verbatim.

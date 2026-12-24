@@ -1,3 +1,5 @@
+import { isPeerNoiseSession, parsePeerEnvelope, peerDisplayTitle } from '../../shared/peerJobs'
+
 export interface SessionRow {
   session_id: string; title: string; source: string; model: string; message_count: number
   running: boolean; pinned?: boolean; started_at: number; last_active_at?: number
@@ -6,6 +8,12 @@ export interface SessionRow {
   live?: boolean
   /** Set by the store: how many sub-agents are working for this session right now. Its own turn may be over. */
   subs?: number
+  /** Peer origin extracted from the first peer message (`from=<name>`). */
+  peerFrom?: string
+  /** Unwrapped first user prompt body for fallback peer titles. */
+  peerBody?: string
+  /** True when the peer session is a health check or benchmark ping. */
+  peerNoise?: boolean
 }
 /** `key` is unique within one grouping (it keys the fold state); `hint` is a tooltip for the heading (a folder's whole path). */
 export interface SessionGroup { key: string; label: string; rows: SessionRow[]; hint?: string }
@@ -172,11 +180,19 @@ export interface Filters extends Marks { statuses?: StatusId[]; folders?: string
 export const matchesFilters = (r: SessionRow, f: Filters): boolean =>
   (!f.statuses?.length || f.statuses.includes(statusOf(r, f))) && (!f.folders?.length || f.folders.includes(folderGroup(r.cwd).key))
 /** What a row is called: its title, else the start of its first message. Hermes cuts that preview at 60 characters, which can leave the workstation tag open, so the tag is dropped from its first bracket on. */
-export const rowLabel = (r: { title?: string; preview?: string }): string => r.title || (r.preview ?? '').replace(/\s*\[workstation-ui:[\s\S]*$/, '')
-const matchesQuery = (r: SessionRow, query: string | undefined): boolean => !query || `${r.title ?? ''} ${rowLabel({ preview: r.preview })} ${r.model ?? ''} ${r.session_id}`.toLowerCase().includes(query.trim().toLowerCase())
+export const rowLabel = (r: { title?: string; preview?: string; source?: string; peerFrom?: string; peerBody?: string }): string => {
+  if (r.source === 'api_server' || /^\[PEERLINK\b/i.test(r.preview ?? '') || /^\[PEERLINK\b/i.test(r.title ?? '')) {
+    return peerDisplayTitle({ title: r.title, preview: r.preview, firstMessage: r.peerBody, peerFrom: r.peerFrom })
+  }
+  return r.title || (r.preview ?? '').replace(/\s*\[workstation-ui:[\s\S]*$/, '')
+}
+const isNoisePeer = (r: SessionRow): boolean =>
+  r.source === 'api_server' && (r.peerNoise ?? isPeerNoiseSession({ title: r.title, preview: r.preview, firstMessage: r.peerBody }))
+const matchesQuery = (r: SessionRow, query: string | undefined): boolean =>
+  !query || `${r.title ?? ''} ${rowLabel(r)} ${r.peerFrom ?? ''} ${r.model ?? ''} ${r.session_id}`.toLowerCase().includes(query.trim().toLowerCase())
 /** How many rows the list would show but for the Status and Project filters (scheduled runs and the search are not counted: they are their own switches). */
 export const hiddenByFilters = (rows: SessionRow[], o: Filters & { includeCron?: boolean; query?: string }): number =>
-  rows.filter(r => (o.includeCron || r.source !== 'cron') && matchesQuery(r, o.query) && !matchesFilters(r, o)).length
+  rows.filter(r => (o.includeCron || r.source !== 'cron') && !isNoisePeer(r) && matchesQuery(r, o.query) && !matchesFilters(r, o)).length
 
 /** The gateway serves the sidebar as two lists (live and stored) that do not overlap by design; live wins on a clash. */
 export function mergeSessions(live: SessionRow[], stored: SessionRow[]): SessionRow[] {
@@ -219,6 +235,7 @@ export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filt
   const named = new Map<string, SessionGroup>()
   for (const r of rows) {
     if (!opts.includeCron && r.source === 'cron') continue
+    if (!r.pinned && r.source === 'api_server') continue
     if (!matchesFilters(r, opts) || !matchesQuery(r, opts.query)) continue
     if (r.pinned) { pinned.rows.push(r); continue }
     if (group === 'date') { dated[buckets.findIndex(([, test], i) => i > 0 && test(r)) - 1].rows.push(r); continue }
@@ -235,6 +252,28 @@ export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filt
   if (group !== 'date') rest.sort((a, b) => Number(a.key === '') - Number(b.key === '') || byRank(a.rows[0], b.rows[0]))
   if (group === 'folder') tellApart(rest)
   return [pinned, ...rest].filter(g => g.rows.length > 0)
+}
+
+/** Unpinned peer (`api_server`) sessions, excluding health checks and benchmark pings, filtered and sorted newest-first for the quiet bottom group. */
+export function peerJobRows(rows: SessionRow[], opts: Filters & { query?: string; order?: ListOrder; costs?: Record<string, number>; manual?: string[] } = {}): SessionRow[] {
+  const order = opts.order ?? 'active'
+  const rank = order === 'cost' ? (r: SessionRow) => opts.costs?.[r.session_id] ?? 0 : order === 'manual' ? () => 0 : ORDER_KEY[order]
+  const byRank = order === 'manual' ? manualBy(opts.manual ?? []) : (a: SessionRow, b: SessionRow) => rank(b) - rank(a) || lastActive(b) - lastActive(a)
+  return rows
+    .filter(r => !r.pinned && r.source === 'api_server' && !isNoisePeer(r) && matchesFilters(r, opts) && matchesQuery(r, opts.query))
+    .sort(byRank)
+}
+
+/** Concise comma-separated origin names (`cloud-box`, ...) for the Peer jobs group header. */
+export function peerOriginSummary(rows: SessionRow[]): string {
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const r of rows) {
+    const raw = (r.peerFrom ?? parsePeerEnvelope(r.peerBody ?? r.preview).from ?? '').trim()
+    if (raw && !seen.has(raw)) { seen.add(raw); names.push(raw) }
+  }
+  if (names.length === 0) return ''
+  return names.length <= 2 ? names.join(', ') : `${names[0]} +${names.length - 1}`
 }
 
 /** "in 9 min", "in 19 hr", "in 3 d", or "due" for a time that has passed. */

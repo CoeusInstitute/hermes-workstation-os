@@ -1,4 +1,4 @@
-import { GripHorizontal, Loader, Pause, Pencil, Play, Plus, Square, Trash2, X, Zap } from 'lucide-react'
+import { Copy, GripHorizontal, History, Loader, MessageSquare, Pause, Pencil, Play, Plus, Square, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { useSessions } from '../sessions/useSessions'
@@ -10,6 +10,8 @@ import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import type { CronRun } from '../../shared/types'
 import { cronProblem, formNewJob, formOf, formUpdates, humanSchedule, isFinished, isPaused, latestRunFor, NEW_JOB, nextRunLabel, runLabel, statusTone, statusWord, type CronJob, type JobForm } from './cronLogic'
+import { askAbout } from '../../shared/askText'
+import { copyText, useRowMenu } from '../ui/rowMenu'
 
 interface CronPanelState { open: boolean; setOpen(open: boolean): void }
 export const useCronPanel = create<CronPanelState>(set => ({ open: false, setOpen: open => { if (open) raiseFloat('cron'); set({ open }) } }))
@@ -191,8 +193,8 @@ export function CronPanel() {
   const complete = !!values.name.trim() && !!values.schedule.trim() && (!!editor?.id || !!values.prompt.trim() || !!values.script.trim())
   const set = (patch: Partial<JobForm>) => setValues(v => ({ ...v, ...patch }))
 
-  const removeJob = async (job: CronJob) => {
-    if (!twoClick.confirm(job.job_id)) return
+  const removeJob = async (job: CronJob) => { if (twoClick.confirm(job.job_id)) await dropJob(job) }
+  const dropJob = async (job: CronJob) => {
     setBusy(job.job_id); setError(null)
     try {
       await cronCall({ action: 'remove', name: job.job_id || job.name })
@@ -203,6 +205,7 @@ export function CronPanel() {
     } finally { setBusy(null) }
   }
 
+  const actions = useRowMenu()
   if (!open) return null
   return (
     <div className="scrim fixed inset-0 z-[95] flex items-start justify-center pt-[10vh]" role="dialog" aria-modal="true" aria-label="Scheduled jobs" {...scrimHandlers}>
@@ -271,7 +274,18 @@ export function CronPanel() {
             const sessionId = history[0] ? (history[0].source === 'cron' ? history[0].id : undefined) : latestRunFor(job, rows)?.session_id
             const last = job.last_run_at ? Date.parse(job.last_run_at) : null
             return (
-              <div key={job.job_id} className="rounded-lg px-2 py-2 hover:bg-tx/[0.06]">
+              <div key={job.job_id} className="rounded-lg px-2 py-2 hover:bg-tx/[0.06]" onContextMenu={e => actions.open(e, job.name, askAbout(`the scheduled job "${job.name}"`), [
+                started ? { icon: Square, label: 'Stop this run', on: () => stop(job) } : { icon: Zap, label: 'Run now', off: paused || finished, on: () => runNow(job) },
+                { icon: Pencil, label: 'Edit', off: formLocked, on: () => editJob(job) },
+                { icon: paused ? Play : Pause, label: paused ? 'Resume' : 'Pause', off: busy === job.job_id || finished, on: () => toggle(job) },
+                'line',
+                Boolean(sessionId) && { icon: MessageSquare, label: 'Open last run', on: () => { setOpen(false); useSessions.getState().select(sessionId!) } },
+                history.length > 0 && { icon: History, label: openRuns === job.job_id ? 'Hide recent runs' : 'Show recent runs', on: () => setOpenRuns(id => (id === job.job_id ? null : job.job_id)) },
+                { icon: Copy, label: 'Copy name', on: () => copyText(job.name) },
+                Boolean(cronProblem(job)) && { icon: Copy, label: 'Copy the error', on: () => copyText(cronProblem(job)!) },
+                'line',
+                { icon: Trash2, label: 'Delete', off: busy === job.job_id, sure: 'Click again: cannot be undone', on: () => dropJob(job) }
+              ])}>
                 <div className="flex items-center gap-2">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot[tone]}`} title={dotTip[tone] ?? tone} />
                   <span className="min-w-0 flex-1 truncate text-sm text-tx">{job.name}</span>
@@ -318,6 +332,7 @@ export function CronPanel() {
             )
           })}
         </div>
+        {actions.menu}
         {error ? <p role="alert" className="px-4 pb-2 text-xs text-rk">{error}</p> : null}
         <div className="divider" />
         <p className="px-4 py-2 text-xs text-tx3">Run now runs a job once, as Hermes runs it on schedule; its schedule stays as it is. Edit saves only what you change. Pause stops future runs; resuming keeps the schedule. Jobs run without this window, so closing it changes nothing.</p>

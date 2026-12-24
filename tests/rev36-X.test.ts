@@ -347,7 +347,7 @@ describe('rev 36 X: the plumbing the other canvas tabs have', () => {
 
   it("the window draws it: an icon, the session's own title, and the pane in the canvas", () => {
     const view = read('src/renderer/viewport/Viewport.tsx')
-    expect(view).toMatch(/tab\.kind === 'chat' \? \(mounted\(tab\.id\) \? <ChatPane tab=\{tab\} active=\{tab\.id === active\} \/> : null\)/)
+    expect(view).toMatch(/tab\.kind === 'chat' \? \(mounted\(tab\.id\) \? <ChatPane tab=\{tab\} active=\{inView\(tab\.id\)\} \/> : null\)/)
     expect(view).toMatch(/tab\.kind === 'chat' \? <ChatTabLabel tab=\{tab\} \/>/)
     expect(view).toMatch(/tab\.kind === 'chat' \? <MessageSquare /)
   })

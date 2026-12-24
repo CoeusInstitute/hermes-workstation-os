@@ -18,8 +18,10 @@ import { useTwoClick } from '../ui/twoClick'
 import { openCapabilities, openFile, openPlugin, openWeb } from '../viewport/useTabs'
 import type { AboutInfo, BackendStatus } from '../../shared/types'
 import type { SettingField } from '../../shared/settings'
+import logo from '../assets/hermes-workstation-icon.svg'
 import { SettingRow } from './SettingRow'
 import { useSettings } from './useSettings'
+import { FILE_KINDS, type FileTypesState } from '../../shared/fileTypes'
 
 export interface EnvVarMeta {
   is_set?: boolean; redacted_value?: string | null; description?: string; url?: string | null
@@ -1000,6 +1002,39 @@ export function MemoryCuratorCard() {
   )
 }
 
+/** Settings, Workspace, Files: the Workstation among the programs Windows can open a kind of file with. */
+export function FileTypesCard() {
+  const [state, setState] = useState<FileTypesState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const load = useCallback(() => { void window.files.types?.().then(setState).catch(e => setError(ipcMessage(e))) }, [])
+  // The user chooses in Windows' Settings: what the user chose is read when the user comes back.
+  useEffect(() => { load(); window.addEventListener('focus', load); return () => window.removeEventListener('focus', load) }, [load])
+  const set = (on: boolean) => { setBusy(true); setError(''); void window.files.setTypes?.(on).then(setState).catch(e => setError(ipcMessage(e))).finally(() => setBusy(false)) }
+  if (!window.files.types) return null
+  return (
+    <section className="set-card" aria-label="Opening files from Windows" data-file-types>
+      <div className="set-card-head"><div className="min-w-0 flex-1">
+        <h3 className="text-base font-medium text-tx">Opening files from Windows</h3>
+        <p className="mt-0.5 text-xs text-tx2">Files you double-click in Windows can open in the canvas. Windows lets only you choose the default for each kind.</p>
+      </div></div>
+      <div className="set-row flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0 flex-1"><div className="text-sm font-medium text-tx">Offer Hermes Workstation</div><p className="mt-0.5 text-xs text-tx2">{state && !state.can ? 'Only the installed app can be offered, not a development copy.' : 'It is in the "Open with" list and in Default apps. Your defaults stay as they are.'}</p></div>
+        <div className="segmented">
+          <button type="button" aria-pressed={state?.on === true} disabled={busy || !state?.can} title="Show the Workstation among the programs that open these files" onClick={() => set(true)}>On</button>
+          <button type="button" aria-pressed={state?.on === false} disabled={busy || !state?.can} title="Take the Workstation out of Windows' lists" onClick={() => set(false)}>Off</button>
+        </div>
+      </div>
+      <div className="set-row flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0 flex-1"><div className="text-sm font-medium text-tx">Make it the default</div><p className="mt-0.5 text-xs text-tx2">{state?.mine.length ? `Windows opens these here now: ${state.mine.map(x => `.${x}`).join(', ')}` : 'Windows opens none of these here yet.'}</p></div>
+        <button type="button" className="btn" disabled={!state?.on} title="Open Windows' Settings on the page of the Workstation, where each kind of file has its own choice" onClick={() => void window.files.chooseTypes?.().catch(e => setError(ipcMessage(e)))}><ExternalLink size={13} strokeWidth={1.5} />Choose in Windows</button>
+      </div>
+      {FILE_KINDS.map(k => <div key={k.id} className="set-row flex items-baseline gap-4 !py-2 text-xs"><span className="w-32 shrink-0 text-tx2">{k.name}</span><span className="num min-w-0 text-tx3">{k.exts.map(x => `.${x}`).join('  ')}</span></div>)}
+      {error ? <p role="alert" className="px-4 py-2 text-xs text-rk">{error}</p> : null}
+    </section>
+  )
+}
+
 export function AppearanceSettingsSubpage() {
   const appearance = useAppearance()
   const autopredict = useComposerAutopredict()
@@ -1602,6 +1637,11 @@ export function KeybindsSubpage() {
   )
 }
 
+const LINKS = [
+  { name: 'hermes-workstation.app', url: 'https://hermes-workstation.app/', icon: <Globe size={14} strokeWidth={1.5} /> },
+  { name: 'GitHub', url: 'https://github.com/CoeusInstitute/hermes-workstation-os', icon: <svg width={14} height={14} viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" /></svg> },
+]
+
 export function AboutSubpage() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -1749,7 +1789,15 @@ export function AboutSubpage() {
       </section>
 
       <section className="set-card" aria-label="About Hermes Workstation">
-        <div className="set-card-head"><h3 className="text-base font-medium text-tx">About Hermes Workstation</h3></div>
+        <div className="set-card-head flex-wrap items-center gap-4">
+          <img src={logo} alt="" width={56} height={56} className="shrink-0" />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-medium text-tx">About Hermes Workstation</h3>
+            <div className="-ml-2 mt-1 flex flex-wrap gap-1">
+              {LINKS.map(l => <button key={l.url} type="button" className="btn btn-quiet !h-7 !px-2 text-xs" title={`Open ${l.url} in a canvas tab`} onClick={() => openWeb(l.url)}>{l.icon}{l.name}</button>)}
+            </div>
+          </div>
+        </div>
         <div className="set-row space-y-4">
           <dl className="grid grid-cols-[minmax(120px,auto)_minmax(0,1fr)] gap-x-6 gap-y-2">
             {rows.map(([k, v]) => (

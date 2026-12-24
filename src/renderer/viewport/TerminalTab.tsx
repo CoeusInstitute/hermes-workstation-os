@@ -1,21 +1,27 @@
 import '@xterm/xterm/css/xterm.css'
-import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
+import { AppWindow, ClipboardPaste, Copy, Eraser, PanelTop, SquareTerminal, TextSelect } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAppearance } from '../ui/appearance'
 import { askAbout, askQuote } from '../../shared/askText'
 import { AskRow } from '../ui/ContextMenu'
 import { menuKeys } from '../ui/Menu'
 import { type LiveTerminal, mountTerminal } from './terminals'
+import { useHost } from '../ui/host'
+import { copyText } from '../ui/rowMenu'
+import { tabFloat } from './TabFloat'
+import { openTerminal } from './useTabs'
 
 const ICON = { size: 14, strokeWidth: 1.5, className: 'shrink-0 text-tx3' } as const
 
 /** A Windows PowerShell in a tab. Copy and paste live on the keys every console uses and on the right-click menu. */
-export function TerminalTab({ tab, active }: { tab: { id: string }; active: boolean }) {
+export function TerminalTab({ tab, active }: { tab: { id: string; cwd?: string }; active: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const terminal = useRef<LiveTerminal | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; selection: boolean } | null>(null)
   const appearance = useAppearance()
+  const win = useHost()
+  const stood = useRef(win)
 
   useEffect(() => {
     const mounted = mountTerminal(tab.id, host.current!)
@@ -24,14 +30,15 @@ export function TerminalTab({ tab, active }: { tab: { id: string }; active: bool
   }, [tab.id])
   useEffect(() => { terminal.current?.retheme() }, [appearance])
   useEffect(() => { if (active) terminal.current?.show() }, [active])
+  useEffect(() => { if (stood.current !== win) { stood.current = win; terminal.current?.moved() } }, [win]) // it went into a window of its own, or came back
 
   useEffect(() => {
     if (!menu) return
     panel.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus()
     const onDown = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) setMenu(null) }
-    window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
-  }, [menu])
+    win.addEventListener('mousedown', onDown)
+    return () => win.removeEventListener('mousedown', onDown)
+  }, [menu, win])
 
   // The keyboard goes back to the shell after every pick, and after Escape.
   const done = (action?: (t: LiveTerminal) => void) => {
@@ -52,9 +59,9 @@ export function TerminalTab({ tab, active }: { tab: { id: string }; active: bool
       <div ref={host} className="term-host h-full" data-terminal={tab.id}
         onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, selection: terminal.current?.hasSelection() ?? false }) }} />
       {menu ? (
-        // 224 x about 150: kept inside the window.
+        // 224 x about 290: kept inside the window.
         <div ref={panel} role="menu" aria-label="Terminal actions" className="menu-panel fixed z-50 w-56"
-          style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 228)), top: Math.max(4, Math.min(menu.y, window.innerHeight - 188)) }}
+          style={{ left: Math.max(4, Math.min(menu.x, win.innerWidth - 228)), top: Math.max(4, Math.min(menu.y, win.innerHeight - 300)) }}
           onKeyDown={e => menuKeys(e, () => done())}>
           {item('Copy', 'Ctrl+C', <Copy {...ICON} />, t => t.copy(), !menu.selection)}
           {item('Paste', 'Ctrl+V', <ClipboardPaste {...ICON} />, t => t.paste())}
@@ -62,6 +69,10 @@ export function TerminalTab({ tab, active }: { tab: { id: string }; active: bool
           <div className="divider my-1" />
           {item('Select all', '', <TextSelect {...ICON} />, t => t.selectAll())}
           {item('Clear', '', <Eraser {...ICON} />, t => t.clear())}
+          <div className="divider my-1" />
+          {item('Copy all output', '', <Copy {...ICON} />, t => copyText(t.text().trimEnd()))}
+          {item('New terminal', '', <SquareTerminal {...ICON} />, () => { openTerminal(tab.cwd) })}
+          {tabFloat(tab.id) ? (win === window ? item('Move to new window', '', <AppWindow {...ICON} />, () => tabFloat(tab.id)?.moveOut()) : item('Back to the canvas', '', <PanelTop {...ICON} />, () => tabFloat(tab.id)?.dock())) : null}
         </div>
       ) : null}
     </div>

@@ -287,7 +287,7 @@ export function Maintenance() {
                 {run.archive && !run.running && run.code === 0 ? (
                   <div className="mt-2 flex items-center gap-2 text-xs text-tx2">
                     <span className="num min-w-0 flex-1 truncate" title={run.archive}>Saved to {run.archive}</span>
-                    <button type="button" className="btn btn-quiet" onClick={() => void window.files.reveal(run.archive!)}><FolderOpen {...ICON} />Reveal in Explorer</button>
+                    <button type="button" className="btn btn-quiet" onClick={() => { setOpen(false); void window.files.reveal(run.archive!) }}><FolderOpen {...ICON} />Reveal in Explorer</button>
                   </div>
                 ) : null}
               </Section>

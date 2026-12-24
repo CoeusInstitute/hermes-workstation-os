@@ -37,6 +37,8 @@ import { IDLE, parsePrefs, wordsOf } from './voiceLoop'
 import { audioConstraints, useVoicePrefs } from './voicePrefs'
 import { useVoiceControl } from './voiceControlEngine'
 import { dialogOpen } from '../ui/host'
+import { fileItems, useRowMenu } from '../ui/rowMenu'
+import { referenceFor } from '../viewport/projectLogic'
 
 const RECOMMENDED_SUFFIX_RE = /\s*\(recommended\)\s*$/i
 
@@ -985,6 +987,7 @@ function QueueStrip() {
 
 /** `pane`: the message field of a conversation open beside the right column. Its Listening menu has no Read replies aloud or Conversation (they follow the right column), and it does not take the focus by itself. */
 export function Composer({ pane = false }: { pane?: boolean }) {
+  const actions = useRowMenu() // of the attachments
   const useChat = useChatStore()
   // Subscribe only to fields Composer renders so streamed text/reasoning/tool deltas never re-render the entire 1,400-line Composer.
   const sessionId = useChat(s => s.sessionId)
@@ -1477,7 +1480,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     },
     hasDraft: () => sdRef.current.canSend,
     hasAttachments: () => sdRef.current.hasAttachments,
-    isFocused: () => document.activeElement === box.current,
+    isFocused: () => Boolean(box.current) && box.current!.ownerDocument.activeElement === box.current,
     submitDraft: async () => {
       if (!sdRef.current.canSend) return { ok: false, reason: 'draft is empty' }
       const ok = await sdRef.current.submit()
@@ -1589,6 +1592,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
         onDragLeave={e => { if (e.currentTarget === e.target) setDropping(false) }}
         onDrop={e => void drop(e)}>
         <QueueStrip />
+        {actions.menu}
         {attachments.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-2">
             {attachments.map((a, i) => {
@@ -1605,6 +1609,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
                   <button
                     type="button"
                     disabled={!a.path}
+                    onContextMenu={e => { if (a.path) actions.open(e, a.name, referenceFor(a.path, false), [...fileItems(a.path), 'line', { icon: X, label: 'Remove from the message', on: () => detach(i) }]) }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors enabled:hover:text-tx"
                     title={a.path ? `Open ${a.name} in a canvas tab` : a.name}
                     onClick={() => { if (a.path) openFile(a.path) }}

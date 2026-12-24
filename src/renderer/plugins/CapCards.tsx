@@ -1,9 +1,11 @@
-import { ChevronLeft, ChevronRight, GripHorizontal, type LucideIcon, Star, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, GripHorizontal, Info, Star, type LucideIcon, X } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FloatButtons } from '../ui/floatWindow'
 import { keysOf } from '../ui/host'
 import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
+import { askAbout } from '../../shared/askText'
+import { copyText, type Item, useRowMenu } from '../ui/rowMenu'
 
 /** Catalog artwork, served by main (index.ts, `catalogArtResponse`): the window names an entry and never holds an address. */
 export const pluginArt = (name: string): string => `hw-file://catalog/plugin/${encodeURIComponent(name)}`
@@ -66,13 +68,17 @@ export interface CapCardProps {
   onOpen?: () => void
   /** Switched off: the picture is dimmed. */
   off?: boolean
+  /** Rows of its right-click menu, between Details and Copy name. */
+  items?: Item[]
 }
 
-export function CapCard({ title, mono, by, description, icon: Icon, tintKey, art, chips, action, note, onOpen, off }: CapCardProps) {
+export function CapCard({ title, mono, by, description, icon: Icon, tintKey, art, chips, action, note, onOpen, off, items = [] }: CapCardProps) {
+  const actions = useRowMenu()
   const pictured = art !== undefined
   const face = `block max-w-full truncate text-left text-base font-medium text-tx ${mono ? 'num' : ''}`
   return (
-    <article className="cap-card" data-cap-card data-off={off || undefined}>
+    <article className="cap-card" data-cap-card data-off={off || undefined} onContextMenu={e => actions.open(e, title, askAbout(`"${title}" in Capabilities`), [onOpen && { icon: Info, label: 'Details', on: onOpen }, ...items, { icon: Copy, label: 'Copy name', on: () => copyText(title) }, Boolean(description) && { icon: Copy, label: 'Copy description', on: () => copyText(description!) }])}>
+      {actions.menu}
       {pictured ? <Art key={art ?? 'blank'} src={art} icon={Icon} tintKey={tintKey} /> : null}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-3.5">
         <div className="flex min-w-0 items-center gap-2.5">

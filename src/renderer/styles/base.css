@@ -405,7 +405,8 @@ input[type='checkbox'] { accent-color: var(--ac); }
   html[data-dragging] webview { pointer-events: none; } /* `holdPages` in ui/frame.ts */
   /* A popup in a window of its own (`ui/floatWindow.tsx`): it fills it, and its header is what Windows moves it by. */
   body[data-float] { overflow: hidden; background: var(--float-chrome); }
-  body[data-float] > [data-float-box] > :first-child { position: fixed !important; inset: var(--rim-top, 1px) var(--rim-far, 0) var(--rim-far, 0) 0 !important; width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; transform: none !important; resize: none; border-radius: 0; box-shadow: none; }
+  body[data-float] > [data-float-box] > :first-child { position: fixed !important; inset: var(--rim-top, 1px) var(--rim-far, 0) var(--rim-far, 0) 0 !important; width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; transform: none !important; resize: none; border-radius: 8px; box-shadow: none; } /* Windows' own corner: a square line is cut off by it */
+  body[data-float][data-square] > [data-float-box] > :first-child { border-radius: 0; }
   body[data-float] > [data-float-box] > .modal-card:not(.flex) { overflow-y: auto; }
   body[data-float] > [data-float-box] > .modal-card > :is(form, [role='dialog']) { height: 100%; }
   body[data-float] > [data-float-box] > .modal-card > :is(form, [role='dialog']) > .modal-body { flex: 1; min-height: 0; overflow-y: auto; }
@@ -415,6 +416,11 @@ input[type='checkbox'] { accent-color: var(--ac); }
   /* What it leaves behind: a dialog that waits for an answer still holds the app, any other lets it be used. */
   .scrim:has(> [data-float-away]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .scrim:has(> [data-float-away='free']) { pointer-events: none; }
+  /* The file picker (explorer/FilePicker.tsx): the explorer fills the dialog, and its menus and notices stand over it. */
+  [data-fx-pick] .modal-body { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+  .pick-body { height: min(560px, 68vh); }
+  body[data-float] [data-fx-pick] .pick-body { flex: 1; height: auto; }
+  body:has([data-fx-pick]) > :is(.menu-panel, .glass-menu[role='status']) { z-index: 128; }
   /* Dragged past the edge of the window: let go here, it goes there. */
   [data-float-box][data-leaving] > :first-child { opacity: 0.6; outline: 2px dashed var(--ac); outline-offset: -2px; }
   /* The canvas's file viewers inside the explorer's preview: their bar folds into as many rows as it needs, and leaves out

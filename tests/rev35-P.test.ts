@@ -350,7 +350,7 @@ describe('revision 35, project: the tab is wired as Artifacts is, and no Hermes 
     expect(host).toMatch(/kind === 'project'\) \{\s*id = state\.openProject\(quiet\)/)
     expect(host).toMatch(/tab\.kind === 'artifacts' \|\| tab\.kind === 'project'/)
     const view = read('src/renderer/viewport/Viewport.tsx')
-    expect(view).toMatch(/tab\.kind === 'project' \? \(mounted\(tab\.id\) \? <ProjectTab active=\{tab\.id === active\} \/>/)
+    expect(view).toMatch(/tab\.kind === 'project' \? \(mounted\(tab\.id\) \? <ProjectTab active=\{inView\(tab\.id\)\} \/>/)
     expect(view).toMatch(/openProject, 'files, changes'/)
     expect(read('cli/canvas.mjs')).toMatch(/low === 'project'\) return \{ kind: 'project'/)
   })

@@ -1,4 +1,4 @@
-import { ArrowLeft, BookMarked, ExternalLink, FileText, Folder, Globe, RotateCw, Search, Tag, X } from 'lucide-react'
+import { ArrowLeft, BookMarked, BookOpen, ExternalLink, FileText, Folder, Globe, Link2, RotateCw, Search, Tag, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -8,6 +8,9 @@ import { safeMarkdownUrl } from '../ui/LinkContextMenu'
 import { TerminalLoader } from '../ui/TerminalLoader'
 import { openFile } from '../viewport/useTabs'
 import type { VaultGraphPayload } from './VaultGraph3D'
+import { useHost } from '../ui/host'
+import { copyText, fileItems, useRowMenu } from '../ui/rowMenu'
+import { referenceFor } from '../viewport/projectLogic'
 
 const VaultGraph3D = lazy(() => import('./VaultGraph3D'))
 
@@ -114,6 +117,7 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
     setLoadingNote(false)
   }, [])
 
+  const host = useHost()
   // Press Escape while reading a note (only while this tab is active) to jump straight back to the 3D vault graph.
   useEffect(() => {
     if (!active || !selectedId) return
@@ -123,9 +127,9 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
       e.preventDefault()
       backToGraph()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [active, selectedId, backToGraph])
+    host.addEventListener('keydown', onKey)
+    return () => host.removeEventListener('keydown', onKey)
+  }, [active, selectedId, backToGraph, host])
 
   const wanted = useRef('')
   const openNote = useCallback(async (id: string) => {
@@ -172,8 +176,10 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
 
   const absNotePath = (relPath: string) => (activeVault ? `${activeVault.path.replace(/[\\/]+$/, '')}\\${relPath.replace(/\//g, '\\')}` : relPath)
 
+  const actions = useRowMenu()
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg" data-plugin-tab="obsidian">
+      {actions.menu}
       <div className="flex shrink-0 flex-wrap items-center gap-3 bg-bg px-6 pb-3 pt-4 shadow-[inset_0_-1px_0_var(--ln-soft)]">
         <BookMarked size={18} strokeWidth={1.5} className="shrink-0 text-ac" />
         <div className="min-w-0 flex-1">
@@ -232,7 +238,7 @@ export function ObsidianTab({ active = true }: { active?: boolean } = {}) {
             ) : filtered.length === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-tx3">No notes match.</p>
             ) : filtered.slice(0, 300).map(n => (
-              <button key={n.id} type="button" title={`Read the note ${n.name}${n.folder ? ` in ${n.folder}` : ''} on the right`} onClick={() => void openNote(n.id)}
+              <button key={n.id} type="button" onContextMenu={e => { const path = absNotePath(n.id); actions.open(e, n.name, referenceFor(path, false), [{ icon: BookOpen, label: 'Read', on: () => openNote(n.id) }, ...fileItems(path), { icon: Link2, label: 'Copy as a link', hint: '[[ ]]', on: () => copyText(`[[${n.name}]]`) }, { icon: ExternalLink, label: 'Open in Obsidian', on: () => window.shell.openUrl(`obsidian://open?path=${encodeURIComponent(path)}`) }]) }} title={`Read the note ${n.name}${n.folder ? ` in ${n.folder}` : ''} on the right`} onClick={() => void openNote(n.id)}
                 className={`mb-0.5 flex w-full flex-col rounded-md px-2.5 py-2 text-left transition-colors ${selectedId === n.id ? 'bg-sf3 text-tx' : 'text-tx2 hover:bg-sf2'}`}>
                 <div className="flex items-center gap-1.5">
                   <FileText size={12} strokeWidth={1.5} className={selectedId === n.id ? 'shrink-0 text-ac' : 'shrink-0 text-tx3'} />

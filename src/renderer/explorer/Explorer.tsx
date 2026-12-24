@@ -1,7 +1,7 @@
-import { AppWindow, ArrowDown, ArrowUp, Bot, Check, ChevronLeft, Columns2, Download, Files, FileText, Film, Folder, FolderSearch, GripHorizontal, HardDrive, Home as HomeIcon, Image, Layers, type LucideIcon, Monitor, Music, PanelRight, X } from 'lucide-react'
-import { type DragEvent, memo, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
+import { AppWindow, ArrowDown, ArrowUp, Bot, Check, ChevronLeft, Columns2, Download, Files, FileText, Film, Folder, FolderSearch, GripHorizontal, HardDrive, Home as HomeIcon, Image, Layers, Monitor, Music, PanelRight, type LucideIcon, X } from 'lucide-react'
+import { type CSSProperties, type DragEvent, memo, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { baseName, type FxChecked, type FxDrive, parentOf, previewWidth, samePath, sizeText, viewerOf } from '../../shared/explorer'
+import { baseName, type FxChecked, type FxDrive, parentOf, previewWidth, samePath, viewerOf } from '../../shared/explorer'
 import { askAbout } from '../../shared/askText'
 import { AskRow, ContextMenu, menuAt, type MenuAt, MenuRow } from '../ui/ContextMenu'
 import { useChat } from '../chat/useChat'
@@ -16,8 +16,9 @@ import { useTwoClick } from '../ui/twoClick'
 import { useTabs } from '../viewport/useTabs'
 import { ExplorerPane, useDrop } from './ExplorerPane'
 import { ExplorerPreview } from './ExplorerPreview'
+import { Glyph, pathKey } from './icons'
 import { DriveFacts, PlaceMenu } from './Places'
-import { activeTab, answerProposal, closeExplorer, focusedPane, type FxWindow, go, liveOf, loadPlaces, movePin, moveSearch, openExplorer, openSearch, openWorkspace, patchWindow, placeName, previewTab, raise, refreshShown, removeSearch, removeWorkspace, saveWorkspace, showExplorer, togglePanes, transfer, useExplorer } from './useExplorer'
+import { activeTab, answerProposal, closeExplorer, focusedPane, type FxWindow, go, liveOf, loadPlaces, movePin, moveSearch, openExplorer, openSearch, openWorkspace, patchWindow, placeName, plain, previewTab, raise, refreshShown, removeSearch, removeWorkspace, saveWorkspace, showExplorer, togglePanes, transfer, useExplorer } from './useExplorer'
 
 /** The explorer's floating windows, as Rapid Response floats: over the canvas, moved by the title bar, sized at any edge, and out into a
  *  window of their own for another screen (`ui/floatWindow.tsx`), which they then fill. */
@@ -33,10 +34,11 @@ interface PlaceProps { icon: React.ReactNode; name: string; path: string; here: 
 function Place({ icon, name, path, here, onOpen, onMenu, hint, tip = true, move }: PlaceProps) {
   const { over, drop } = useDrop(path)
   const [slot, setSlot] = useState<'above' | 'below' | null>(null)
+  const { text, icon: big } = useExplorer(s => s.sizes)
   const mine = (e: DragEvent) => Boolean(move && e.dataTransfer.types.includes(`${SHORTCUT}-${move.kind}`))
   const below = (e: DragEvent) => { const b = e.currentTarget.getBoundingClientRect(); return e.clientY > b.y + b.height / 2 }
   return (
-    <button type="button" data-fx-place={path || name} className={`relative flex h-7 w-full items-center gap-2 rounded px-2 text-left text-sm ${over ? 'bg-ac/25 text-tx' : here ? 'is-sel text-tx' : 'text-tx2 hover:bg-sf3 hover:text-tx'}`} title={tip ? path || name : undefined} onClick={onOpen} onContextMenu={onMenu} {...drop}
+    <button type="button" data-fx-place={path || name} style={{ height: Math.max(28, big + 8, Math.round(text * 1.5) + 8), fontSize: text, '--fx-side': `${big - 1}px` } as CSSProperties} className={`relative flex w-full items-center gap-2 rounded px-2 text-left [&>svg]:h-[var(--fx-side)] [&>svg]:w-[var(--fx-side)] ${over ? 'bg-ac/25 text-tx' : here ? 'is-sel text-tx' : 'text-tx2 hover:bg-sf3 hover:text-tx'}`} title={tip ? path || name : undefined} onClick={onOpen} onContextMenu={onMenu} {...drop}
       draggable={Boolean(move)} onDragStart={move ? e => { e.dataTransfer.setData(`${SHORTCUT}-${move.kind}`, move.id); e.dataTransfer.effectAllowed = 'move' } : undefined}
       onDragOver={e => { if (!mine(e)) { drop.onDragOver?.(e); return } e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setSlot(below(e) ? 'below' : 'above') }}
       onDragLeave={() => { setSlot(null); drop.onDragLeave?.() }}
@@ -67,7 +69,7 @@ function DrivePlace({ d, ...place }: { d: FxDrive } & Omit<PlaceProps, 'icon' | 
   )
 }
 
-function Sidebar({ w, width }: { w: FxWindow; width: number }) {
+export function Sidebar({ w, width }: { w: FxWindow; width: number }) {
   const places = useExplorer(s => s.places), pins = useExplorer(s => s.pins), smart = useExplorer(s => s.smart)
   const [menu, setMenu] = useState<{ at: MenuAt; path?: string; search?: string } | null>(null)
   const two = useTwoClick()
@@ -77,7 +79,8 @@ function Sidebar({ w, width }: { w: FxWindow; width: number }) {
   const head = (text: string) => <h3 className="px-2 pb-1 pt-3 text-xs text-tx3">{text}</h3>
   const quiet = 'shrink-0 text-tx3'
   const slot = smart.findIndex(x => x.id === menu?.search)
-  const iconOf = (path: string) => { const Icon = places?.drives.some(d => samePath(d.root, path)) ? HardDrive : (places?.home.some(h => samePath(h.path, path)) && KNOWN[placeName(path)]) || Folder; return <Icon {...ICON} className={quiet} /> }
+  const icons = useExplorer(s => s.icons)
+  const iconOf = (path: string) => { const own = icons[pathKey(path)]; if (own) return <Glyph icon={own} size={14} />; const Icon = places?.drives.some(d => samePath(d.root, path)) ? HardDrive : (places?.home.some(h => samePath(h.path, path)) && KNOWN[placeName(path)]) || Folder; return <Icon {...ICON} className={quiet} /> }
   return (
     <nav aria-label="Places" style={{ width }} className="flex shrink-0 flex-col bg-sb">
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -277,7 +280,7 @@ function Conflicts() {
   const answer = (how: 'replace' | 'both' | 'skip') => void transfer(kind, paths, dir, how)
   const one = conflicts.length === 1
   return (
-    <Modal title={one ? `${baseName(dir)} already has "${baseName(conflicts[0])}"` : `${baseName(dir)} already has ${conflicts.length} of these`} subtitle={`${kind === 'copy' ? 'Copying' : 'Moving'} ${paths.length === 1 ? '1 item' : `${paths.length} items`}. Nothing has been changed yet.`} icon={<Files {...ICON} />} scrimClass="fixed inset-0 z-[95]" onClose={close} dataAttr={{ 'data-fx-conflicts': true }}
+    <Modal title={one ? `${baseName(dir)} already has "${baseName(conflicts[0])}"` : `${baseName(dir)} already has ${conflicts.length} of these`} subtitle={`${kind === 'copy' ? 'Copying' : 'Moving'} ${paths.length === 1 ? '1 item' : `${paths.length} items`}. Nothing has been changed yet.`} icon={<Files {...ICON} />} scrimClass="fixed inset-0 z-[118]" onClose={close} dataAttr={{ 'data-fx-conflicts': true }}
       footer={<><button type="button" className="btn btn-secondary" onClick={close}>Cancel</button>{paths.length > conflicts.length ? <button type="button" className="btn btn-secondary" onClick={() => answer('skip')}>Skip {one ? 'it' : 'these'}</button> : null}<button type="button" className="btn btn-danger" onClick={() => answer('replace')}>Replace</button><button type="button" className="btn btn-primary" onClick={() => answer('both')}>Keep both</button></>}>
       {one ? null : <ul className="mb-3 max-h-40 list-disc overflow-y-auto pl-4">{conflicts.slice(0, 50).map(c => <li key={c} className="break-all">{baseName(c)}</li>)}</ul>}
       <p>Replace sends what is there now to the Recycle Bin. Keep both adds "Copy" to the new name.</p>
@@ -286,8 +289,9 @@ function Conflicts() {
 }
 
 export function ExplorerWindows() {
-  const windows = useExplorer(s => s.windows)
-  const open = windows.length > 0
+  const all = useExplorer(s => s.windows)
+  const windows = plain(all) // a file picker is drawn by `FilePickers`
+  const open = all.length > 0
   // Ctrl+Shift+E, from anywhere in the window and in those of the popups. No watcher holds a folder open: what is on screen asks for its folder's date.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.shiftKey && !e.altKey && !e.repeat && e.key.toLowerCase() === 'e') { e.preventDefault(); showExplorer() } }
@@ -300,5 +304,5 @@ export function ExplorerWindows() {
     const off = inEveryWindow(host => { host.addEventListener('focus', refreshShown); return () => host.removeEventListener('focus', refreshShown) })
     return () => { clearInterval(timer); off() }
   }, [open])
-  return <>{windows.map((w, i) => <ExplorerWindow key={w.id} w={w} z={80 + i} front={i === windows.length - 1} />)}{open ? null : <Conflicts />}</>
+  return <>{windows.map((w, i) => <ExplorerWindow key={w.id} w={w} z={80 + i} front={i === windows.length - 1} />)}{windows.length ? null : <Conflicts />}</>
 }

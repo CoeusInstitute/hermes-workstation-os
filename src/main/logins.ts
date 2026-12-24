@@ -1,9 +1,10 @@
-import { app, dialog, safeStorage, type BrowserWindow } from 'electron'
+import { app, safeStorage, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { MAX_CSV_BYTES, parseLoginCsv } from '../shared/loginCsv'
 import { fillLoginScript, hostOf, loginMatches } from '../shared/loginFill'
+import { pickOpen } from './picker'
 
 /**
  * Saved logins for the browser tabs.
@@ -244,7 +245,7 @@ export function importLoginsFromCsvText(
 /** Opens a native CSV picker in main, reads and encrypts directly in main, and returns counts only (zero passwords cross IPC). */
 export async function importLoginsCsvDialog(win: BrowserWindow | null): Promise<CsvImportSummary> {
   if (!win || win.isDestroyed()) return { canceled: true, added: 0, updated: 0, unchanged: 0, skipped: 0, total: 0 }
-  const picked = await dialog.showOpenDialog(win, {
+  const picked = await pickOpen(win, {
     title: 'Import browser passwords (CSV)',
     filters: [{ name: 'CSV files', extensions: ['csv'] }, { name: 'All files', extensions: ['*'] }],
     properties: ['openFile']

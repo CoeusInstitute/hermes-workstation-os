@@ -205,7 +205,7 @@ export function ExplorerPreview({ w, moving = false, e, picked, width, sized, on
           <AskRow text={referenceFor(menu.e.path, menu.e.dir)} onClose={() => setMenu(null)} />
           <MenuLine />
           {menu.e.dir ? null : <><MenuRow icon={PanelTop} label="Open in canvas" onPick={act(e => { openFile(e.path); bringHome() })} /><MenuRow icon={ExternalLink} label="Open in its own app" onPick={act(e => openOutside(e.path))} /></>}
-          <MenuRow icon={FolderOpen} label="Show in Windows Explorer" onPick={act(e => void window.files.reveal(e.path))} />
+          <MenuRow icon={FolderOpen} label="Show in Windows Explorer" onPick={act(e => void window.files.revealInWindows(e.path))} />
         </ContextMenu>
       ) : null}
     </aside>

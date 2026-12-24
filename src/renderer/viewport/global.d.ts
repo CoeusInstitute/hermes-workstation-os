@@ -16,7 +16,19 @@ declare global {
       copyImage(path: string): Promise<boolean>
       /** Whether the PDF viewer in this guest page has read its file: before that it undoes any zoom. */
       pdfReady(contentsId: number): Promise<boolean>
+      /** Shows a folder, or a file in its folder, in the Workstation's own explorer. */
       reveal(path: string): Promise<void>
+      /** The Downloads folder in the Workstation's explorer. */
+      openDownloads(): Promise<void>
+      /** The same in Windows' Explorer: only for the rows of the Workstation's explorer that name it. */
+      revealInWindows(path: string): Promise<void>
+      onReveal(listener: (at: { dir: string; select?: string }) => void): () => void
+      /** A file or folder asked of the user in the explorer, instead of Windows' Open and Save windows (`main/picker.ts`). */
+      onPick(listener: (ask: import('../../shared/picker').PickAsk) => void): () => void
+      onPickWithdrawn(listener: (id: string) => void): () => void
+      onPickNote(listener: (text: string) => void): () => void
+      pickShown(id: string): void
+      pickDone(id: string, answer: import('../../shared/picker').PickAnswer): Promise<import('../../shared/picker').PickReply>
       /** Copies the file object to the Windows clipboard (CF_HDROP) so it can be pasted into Explorer, email, or chat. */
       copyFile(path: string): Promise<boolean>
       /** Asks where, then copies the file there. The chosen path, or null when cancelled. */
@@ -25,8 +37,15 @@ declare global {
       openExternal(path: string): Promise<void>
       /** Asks where, then writes the text for the file kind chosen there. The saved path, or null when cancelled. */
       saveText(name: string, variants: Record<string, string>): Promise<string | null>
-      pick(): Promise<string[]>
+      pick(kinds?: string[]): Promise<string[]>
       pickDirectory(): Promise<string | null>
+      /** A file or folder was opened with the Workstation from Windows: `handedOver` gives what waits, once. */
+      onHandedOver?(listener: () => void): () => void
+      handedOver?(): Promise<Array<{ path: string; dir: boolean }>>
+      /** The Workstation in Windows' list of programs for a kind of file (`main/fileTypes.ts`). */
+      types?(): Promise<import('../../shared/fileTypes').FileTypesState>
+      setTypes?(on: boolean): Promise<import('../../shared/fileTypes').FileTypesState>
+      chooseTypes?(): Promise<void>
     }
   }
 }

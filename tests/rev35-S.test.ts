@@ -300,7 +300,7 @@ describe('rev 35, lane S: the wiring', () => {
     expect(transcript).toMatch(/<BranchButton row=\{row\} dead=\{Boolean\(block\) \|\| working\} block=\{block\} run=\{run\} fade \/>[\s\S]*?<SpeakButton text=\{row\.text\} \/><CopyButton/)
     expect(transcript).toMatch(/aria-label="Branch from here"\s+title=\{block \|\| \(row\.role === 'user' \? 'Open a new conversation from everything before this message/)
     expect(transcript).toContain("window.dispatchEvent(new CustomEvent('hw:compose', { detail: out.text }))")
-    expect(transcript.match(/branchable\(row\)/g)).toHaveLength(2)
+    expect(transcript.match(/branchable\(row\)/g)).toHaveLength(4) // each has its button and its row in the right-click menu
     expect(transcript).toMatch(/error \? <p role="alert" className="text-xs text-rk">\{error\}<\/p>/) // the failure sits under the reply, as under a message of the user's
   })
 

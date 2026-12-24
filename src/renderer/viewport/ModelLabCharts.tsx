@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { JUDGE_CRITERIA, type JudgeCriterion, type JudgeScore, type Sample } from '../../shared/modelLabRecord'
+import { useHost } from '../ui/host'
 
 /** The colour that stands for a model wherever it is drawn. */
 export const seriesColor = (i: number): string => (i >= 0 && i < 4 ? `var(--series-${i + 1})` : 'var(--series-rest)')
@@ -39,16 +40,17 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
 /** The element's own size, so a chart is drawn in real pixels and its text is never stretched. Hidden, it keeps the last one. */
 export function useSize<T extends HTMLElement>(): [RefObject<T | null>, { w: number; h: number }] {
   const ref = useRef<T>(null)
+  const host = useHost()
   const [size, setSize] = useState({ w: 0, h: 0 })
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const read = () => el.clientWidth && setSize(s => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }))
-    const observer = new ResizeObserver(read)
+    const observer = new host.ResizeObserver(read)
     observer.observe(el)
     read()
     return () => observer.disconnect()
-  }, [])
+  }, [host])
   return [ref, size]
 }
 

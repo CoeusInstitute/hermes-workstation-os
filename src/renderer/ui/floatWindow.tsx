@@ -23,7 +23,7 @@ export interface Float {
   /** Called while the popup is dragged: past the window's edge it shows that letting go moves it out. */
   dragged(e: { clientX: number; clientY: number }): void
   /** A drag of the popup ended: let go outside the window, it goes there. `grab`: the point of the popup that was held. */
-  dropped(e: { clientX: number; clientY: number }, grab: { x: number; y: number }): boolean
+  dropped(e: { clientX: number; clientY: number }, grab: { x: number; y: number }, /** It goes there from inside the window too. */ anywhere?: boolean): boolean
   wrap(node: ReactNode): ReactNode
 }
 
@@ -83,12 +83,13 @@ const newBox = () => { const el = document.createElement('div'); el.style.displa
 
 export function useFloat(options: {
   /** Its own for as long as it is open: letters, digits, `:` and `-`. */ name: string; title: string; open: boolean; min?: { w: number; h: number }
-  /** Where it stood in a window of its own when it was last seen; null or none: in the Workstation window. */ place?: FloatPlace | null
+  /** Where it stood in a window of its own when it was last seen, or where it is to open in one; null or none: in the Workstation window. */ place?: FloatPlace | FloatSpec | null
   onPlace?(place: FloatPlace | null): void
   /** The window's own close was used. */ onClose(): void
   /** A dialog that waits for an answer: the Workstation stays held while it stands elsewhere. */ holds?: boolean
   onFocus?(): void
   /** Asked when it opens: Hermes opened it, so it must not take the keyboard. */ quiet?(): boolean
+  /** The size of its own window, from the room it takes now (nothing while it is out of sight). None: as large as it is. */ size?(now: DOMRect): { width: number; height: number }
 }): Float {
   const { open, title } = options
   const now = useRef(options)
@@ -132,7 +133,7 @@ export function useFloat(options: {
     const made = own.current = { id, host, stop: look.stop }
     handlers.set(id, event => {
       const root = host.document.documentElement
-      if (event.type === 'place' && event.place) now.current.onPlace?.(event.place)
+      if (event.type === 'place' && event.place) { host.document.body.toggleAttribute('data-square', Boolean(event.place.max)); now.current.onPlace?.(event.place) }
       else if (event.type === 'close') {
         setFront(id, true) // what it says to this is said here, and if it stays (unsaved edits) it comes up
         now.current.onClose()
@@ -175,13 +176,13 @@ export function useFloat(options: {
     return () => { scrim.removeEventListener('mousedown', up); scrim.removeEventListener('click', up) }
   }, [child])
 
-  const size = () => (box.firstElementChild ?? box).getBoundingClientRect()
+  const size = () => { const r = (box.firstElementChild ?? box).getBoundingClientRect(), as = now.current.size?.(r); return as ? { left: r.width ? r.left : 80, top: r.width ? r.top : 80, ...as } : r }
   const outside = (e: { clientX: number; clientY: number }) => can && !own.current && (e.clientX < 0 || e.clientY < 0 || e.clientX > parent.innerWidth || e.clientY > parent.innerHeight)
   const moveOut = () => { const r = size(); start({ w: r.width, h: r.height, ...(outer.name ? { x: parent.screenX + r.left, y: parent.screenY + r.top } : { dx: r.left, dy: r.top }) }, true) }
   const dragged = (e: { clientX: number; clientY: number }) => { box.toggleAttribute('data-leaving', outside(e)) }
-  const dropped = (e: { clientX: number; clientY: number }, grab: { x: number; y: number }) => {
+  const dropped = (e: { clientX: number; clientY: number }, grab: { x: number; y: number }, anywhere = false) => {
     box.removeAttribute('data-leaving')
-    if (!outside(e)) return false
+    if (!outside(e) && !(anywhere && can && !own.current)) return false
     const r = size()
     return start({ w: r.width, h: r.height, gx: grab.x, gy: grab.y }, true)
   }

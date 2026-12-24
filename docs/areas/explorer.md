@@ -14,6 +14,29 @@ Built to replace spawning separate Windows File Explorer windows across daily wo
 | `src/main/explorer.ts` | IPC (`fx:*`), the helpers' lives, the thumbnail address `hw-file://thumb/` |
 | `src/renderer/explorer/` | `useExplorer.ts` (store), `Explorer.tsx` (windows, sidebar, proposals), `Places.tsx` (menu of a shortcut or drive, the drive card), `ExplorerPane.tsx` (list, views, menus), `ExplorerPreview.tsx`, `CropBox.tsx`, `imageTools.ts`, `explorerBridge.ts` (Hermes) |
 
+## "Show in folder" (revision 124)
+
+- Every "Show in folder" or "Reveal" control calls `window.files.reveal`; main sends the folder to the Workstation window (`showInExplorer` in `src/main/picker.ts`), so a new control gets this by calling it. the user, 2026-12-23.
+- A folder opens itself; a file opens its folder with the file selected and in sight. A tab already on that folder comes up, else the folder gets a new tab (`revealFolder`), so the user's tabs and a workspace's layout stay.
+- The same holds for a folder opened "in default app", a folder shortcut opened from the explorer, and Downloads or Documents asked for as an app by voice.
+- Windows Explorer opens only where the user names it: the "Show in Windows Explorer" rows inside this explorer (`window.files.revealInWindows`) and a voice command that says Windows.
+
+## The file picker (revision 125)
+
+the user, 2026-12-23: replace the Windows picker for attaching files, website uploads and Save a copy, make it robust, and "if the workstation is closed windows explorer will work as it should".
+
+- `src/main/picker.ts` is the one place that opens a file window: `pickOpen` and `pickSave` take what `dialog.showOpenDialog` / `showSaveDialog` take. The window draws `FilePicker.tsx` (this explorer in a `Modal`, a store window marked `pick`).
+- Nothing of Windows is changed. Windows' own window opens instead whenever the Workstation window is gone, hidden, still loading, crashed, or has not said within 4 s that the picker is on screen, and when the user presses "Windows dialog" (network shares, phones, anything not listed here).
+- Main checks every answer (`check`): local paths only, the kind asked for, one unless several were asked, a name Windows can hold.
+- A picker a page raised takes no keyboard unless the user is at that page: not focused, the app not in front, or `canvas act` running or just run (`atHand`, `whileDriving`), and it comes up `quiet`. A key already on its way when any picker appears chooses nothing. One picker shows at a time.
+- Replacing takes a second, deliberate click (`useTwoClick`), and the old file goes to the Recycle Bin (`makeWay`). A download that was not told to replace takes a spare name, so two of one name never overwrite each other.
+- A picker is the user's alone. It is not in `plain()` windows, so `canvas explorer`, voice and "Show in folder" do not reach it; the prompt tag only says one is waiting. Nothing is preselected.
+- Website uploads (`uploads.ts`): a debugger on each signed-in `<webview>` intercepts the chooser and fills the field, frames from other sites included. It enables `Page` and `Target` only, never `Runtime` (a page can detect that). The workflow recorder shares the connection (`sharesDebugger`).
+- Interception makes Chromium cancel `showOpenFilePicker`, `showSaveFilePicker` and `showDirectoryPicker`, so `shared/fileAccess.ts` lifts it around those calls and Windows' window opens. One that slips past (a same-site frame) says so, and the next click works.
+- Downloads run under a `*.hwdownload` name in Downloads while the user chooses (Electron takes a path only at once), then move; a finished one the user never answered is kept in Downloads, and a half one never gets the real name. A locked file is tried again, another drive gets a `.part` copy first, and a dropped connection is resumed three times. A crash leaves the `.hwdownload` file, as a browser leaves its partial files.
+- An upload field in another site's frame is named with that site: "Upload to other.example (inside mail.google.com)".
+- Still Windows' own: pop-up windows a page opens, upload fields inside local HTML files shown in file tabs, the File System Access pickers above, and printing.
+
 ## Changing files
 
 - Nothing is overwritten. `shift` looks again right before every rename, because Windows' own replaces silently.
@@ -31,6 +54,14 @@ Built to replace spawning separate Windows File Explorer windows across daily wo
 - A name that is taken asks first, before anything is touched.
 - An edited picture is always a new file beside the original: `<name> (edited)`, and a crop `<name>-cropped`, then `-cropped-2` (numbered `-cropped-N`).
 - Opening a program, script or shortcut asks in a dialog of main's own.
+
+## Archives and Windows' own menu (revision 126)
+
+- Zip is packed and unpacked by .NET, everything else by 7-Zip when it is installed, else by Windows' `tar.exe`. Not `tar.exe` for zip: the one Windows ships (bsdtar 3.8.9) crashes on names outside the system's language.
+- An archive is unpacked as `*.part` and takes its name when it is whole. Paths that lead out of the folder are refused. A locked archive says so and points at the archive program's own row.
+- "More from Windows" is read by `fxMenu.ts` in a process of its own, because shell extensions can be slow (about a second for 170 rows) or crash. The window gets numbered rows and sends a number back, never a command. Rows this menu has already, and doubles, are left out; rows that wipe take a second click.
+- Icons are kept by path and by kind (`icons` in the store); a path wins over its kind, and a chosen icon over a thumbnail. Sizes (`sizes`) hold for every explorer window; every row height is reckoned from them.
+- A folder tab that moves to another window is drawn anew there, so its `dragend` never comes: `dropFolderTab` ends the drag, or every page would stay deaf to the pointer (`holdPages`).
 
 ## Speed
 

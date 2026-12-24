@@ -13,6 +13,7 @@ import { homedir } from 'node:os'
 import { basename, join, win32 as winPath } from 'node:path'
 import type { VoicePttEvent, WindowsActionRequest, WindowsActionResult } from '../shared/types'
 import { fixedAppOf, matchInstalledApp } from '../shared/voiceControl'
+import { showInExplorer } from './picker'
 import { setTicketIdleMs, TICKET_IDLE_MS } from './hermesHttp'
 
 export interface DisplayWorkArea {
@@ -450,7 +451,8 @@ async function openApprovedWindowsApp(name: string, allowedApps?: readonly strin
   if (spec.folder) {
     const dir = spec.folder()
     if (!existsSync(dir)) return { ok: false, summary: `${spec.label} folder was not found.` }
-    return launchDetached(explorer, [dir], spec.label)
+    await showInExplorer(dir)
+    return { ok: true, summary: `Opened ${spec.label}` }
   }
 
   const candidates: string[] = []

@@ -6,6 +6,86 @@ For a complete side-by-side capability comparison against native `hermes-desktop
 
 ---
 
+## v1.1.7 (2026-12-24)
+
+### Major Feature Additions
+- **The Workstation explorer is the file picker (`src/main/picker.ts`, `uploads.ts`, `src/renderer/explorer/FilePicker.tsx`):** Attach, website upload, download, save, export and import open in the Workstation explorer. A "Windows dialog" button, and a closed or unresponsive window, fall back to Windows' own.
+- **Tabs that tear off (`src/renderer/viewport/TabFloat.tsx`):** Drag a canvas or folder tab off its strip to give it a window of its own, with the terminal, Kanban board, Model Lab or conversation still running in it.
+- **Fuller explorer (`src/main/fxMenu.ts`, `fxOps.ts`):** Extract all, zip, Windows' own "More from Windows" menu, Properties, chosen icons, and text and icon sizes.
+- **Windows "Open with" (`src/main/fileTypes.ts`):** Switch it on in Settings, Workspace, Files to list the app under "Open with" and Default apps for the current user. Off until you turn it on, and no default program is changed.
+- **Peer jobs (`src/shared/peerJobs.ts`):** Work sent by another Hermes instance stays listed after it finishes, and LAN peers running the optional `peerlink-control` plugin can be answered from the window.
+
+### Enhancements & Bug Fixes
+- **Sites that refuse Electron** are recognised by their refusal page and loaded again without the name. Every other site is unchanged.
+- **Downloads button** in the browser toolbar, and a logo with site and repository links in Settings, About.
+- **Right-click menus** on messages, Project files, scheduled jobs, memory entries, notes, capability cards, attachments and the main list.
+- **"Show in folder"** opens the Workstation explorer. Windows Explorer opens only where it is named.
+- **Sidebar** main list scrolls after ten rows and Instances folds to its heading.
+- **Popped-out window borders** follow Windows' rounded corners.
+- **Bundled skills** refreshed, including a map of every part of the app and its agent route for `workstation-canvas`.
+
+---
+
+<details>
+<summary>Detailed Revision Log (Revisions 123–128)</summary>
+
+---
+
+## Revision 128 (2026-12-24): the border of popped-out windows goes round the corners
+
+- The thin line was drawn with square corners since revision 120, and Windows' rounded corner cut it off. It now has the same curve, and is square only while the window is maximised.
+
+---
+
+## Revision 127 (2026-12-24): sites that refuse Electron, a Downloads button, and the About page
+
+- **Sites that answered "Access Denied":** Some large sites refuse a browser that names Electron. The browser knows that refusal page, loads it again without the name and remembers the site until the app closes. Every other site gets the same user agent as before, because Cloudflare's check needs the name.
+- **Downloads button** between the star and the key in the browser's toolbar: opens the Downloads folder in the explorer, from a browser window of its own too.
+- **Settings, About:** the logo, and links to hermes-workstation.app, and the public repository.
+
+---
+
+## Revision 126 (2026-12-24): fuller right-click menus, tabs that tear off, and files opened from Windows
+
+- **Explorer menus:** Extract all here, Extract all to, Compress to zip, Duplicate, Copy name, Terminal here and Properties. "More from Windows" shows the rows other programs add (7-Zip, Notepad++, VS Code, Defender and so on).
+- **Icons and sizes:** "Change icon" sets an icon, a colour or a picture for one item or for all of its kind. Text and icon size are in the footer, the View menu, on Ctrl+wheel and on Ctrl+plus, minus and 0.
+- **Folder tabs** change places by dragging, move to another explorer window's strip, and get a window with that folder alone when let go elsewhere.
+- **Canvas tabs** let go off the tab row get a window of their own: pages and files as before, and now terminals, Kanban, Model Lab, Project, conversations and plugin pages, with what runs in them. Not the graph, Settings, Artifacts and Capabilities.
+- **Tab menu:** Reload, Duplicate, Copy address, Close other tabs, Close tabs to the right, Reopen closed tab, and for files Open with, Copy file, Save a copy and Properties.
+- **New right-click menus:** messages and replies, Project files and changes, scheduled jobs, memory entries, Obsidian notes, capability cards, attachments and the rows of the main list. The terminal's and the file chips' menus have more rows.
+- **Sidebar:** the main list stops at ten rows and scrolls; Instances folds to its heading.
+- **Windows:** once switched on, the Workstation is offered in "Open with" and Default apps for web pages, PDFs, pictures, video, sound, text and Office files (Settings, Workspace, Files). No default is changed: Windows lets only you choose.
+
+---
+
+## Revision 125 (2026-12-23): the Workstation explorer is the file picker
+
+- Attaching files, website uploads, downloads ("Save as"), "Save a copy", exports, imports and "Choose a folder" now open the Workstation explorer in a dialog, with the same sidebar, tabs, search and thumbnails. From a popped-out browser window or a minimized Workstation it opens in a window of its own.
+- A "Windows dialog" button in the picker hands that one request to Windows.
+- With the Workstation window closed, hidden or not answering, Windows' own window and Windows Explorer open as before. No Windows setting is changed.
+- Pop-up windows opened by sites, local HTML files in file tabs, and web apps that use their own file API still get Windows' window.
+
+---
+
+## Revision 124 (2026-12-23): "Show in folder" opens the Workstation explorer
+
+- Every "Show in folder" and "Reveal" button (browser Downloads drawer, file tabs, chat and Artifacts menus, Project, Kanban, Model Lab, Maintenance, status bar) now opens the Workstation's file explorer, not Windows Explorer, from popped-out browser windows too. A file is shown selected in its folder, and an explorer already open gets a new tab so nothing you had there moves.
+- A folder opened "in default app", a folder shortcut opened from the explorer, and voice "Downloads" or "Documents" asked for as an app follow the same route.
+- "Show in Windows Explorer" inside the Workstation explorer and voice commands that say Windows still open Windows Explorer.
+
+---
+
+## Revision 123 (2026-12-23): Peer jobs, live approval clicks, LAN peerlink-control, and peer audit line
+
+- Sessions sent by another Hermes instance (`source: api_server`) stay visible after finishing in a collapsed **Peer jobs** group below your own sessions, showing the sender (`cloud-box`) and a readable title stripped of `[PEERLINK ...]` wrappers. Waiting peer jobs surface automatically with the normal `Needs you` mark, while health checks and sleep/timing pings stay hidden. Right-click menus on the group header and every peer row include **Ask in chat**.
+- Opening a peer job works as a normal session: live progress streams in, approval cards resolve directly when clicked in the window, **Stop** interrupts the running turn, and typing into the composer continues the session.
+- Home-network LAN peer adapters (`createLanAdapter`) now use `GET /api/peerlink/v1/state` for live runs and `POST /api/peerlink/v1/sessions/{id}/respond` for answers whenever the peer runs the `peerlink-control` plugin; peers without the plugin keep the existing behavior and explain plainly in the sidebar and chat that prompts must be answered directly on that machine.
+- Sessions answered or steered by another instance (`peerlink/control-audit.jsonl`) show a quiet line at the bottom of the transcript, such as `Answered by cloud-box` or `Steered by cloud-box`.
+
+</details>
+
+---
+
 ## v1.1.6 (2026-12-22)
 
 ### Major Feature Additions

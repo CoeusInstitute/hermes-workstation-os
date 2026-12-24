@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest'
 import {
   cleanBrowserUserAgent,
   isGoogleAuthUrl,
+  isRefusalPage,
+  refusalSite,
+  setRefusing,
   setUserAgentHeader,
   userAgentFor
 } from '../src/main/browser'
@@ -66,5 +69,24 @@ describe('rev 45/47: Google sign-in honest native UA on auth hosts and clean UA 
       expect(userAgentFor(url, native, clean)).toBe(clean)
     }
     expect(userAgentFor('https://accounts.google.com/', '', clean)).toBe(clean) // before the native one is known
+  })
+
+  it('revision 127: a site that refused Electron gets no Electron, on all its hosts, until it is taken back', () => {
+    const clean = 'Mozilla/5.0 Chrome/152.0.7977.169 Electron/44.11.1 Safari/537.36', plain = 'Mozilla/5.0 Chrome/152.0.7977.169 Safari/537.36'
+    expect(refusalSite('https://login.example.com/login?x=1')).toBe('example.com')
+    expect(refusalSite('https://shop.example.co.uk/')).toBe('example.co.uk')
+    for (const none of ['http://192.168.1.1/', 'http://localhost:3000/', 'about:blank', 'nope']) expect(refusalSite(none)).toBe('')
+    setRefusing('example.com', true)
+    for (const url of ['https://example.com/', 'https://login.example.com/login']) expect(userAgentFor(url, clean, clean)).toBe(plain)
+    for (const url of ['https://notexample.com/', 'https://example.com.evil.test/', 'https://dash.cloudflare.com/login']) expect(userAgentFor(url, clean, clean)).toBe(clean)
+    setRefusing('example.com', false)
+    expect(userAgentFor('https://example.com/', clean, clean)).toBe(clean)
+  })
+
+  it("revision 127: only the filter's own refusal page counts", () => {
+    expect(isRefusalPage('Access Denied', 'Access Denied\nYou don\'t have permission to access "http://login.example.com/login" on this server.\n\nReference #18.0a0a0a0a.1700000000.0b0b0b0b\n\nhttps://errors.edgesuite.net/18.0a0a0a0a')).toBe(true)
+    expect(isRefusalPage('Access Denied', "Access Denied\nYou don't have permission to access this server.\n\nReference 0.2b7fd117.1798134010.a8dd277f")).toBe(true)
+    expect(isRefusalPage('Access Denied', "Access Denied\nYou don't have permission to access this folder. Ask its owner.")).toBe(false)
+    expect(isRefusalPage('Just a moment...', 'Verify you are human')).toBe(false)
   })
 })

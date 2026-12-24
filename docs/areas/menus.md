@@ -8,6 +8,7 @@ Rules for popups, keyboard in menus and the spelling menu. `AGENTS.md` holds the
 - A menu closes when the window blurs, as well as on a press outside it and on a resize (`ui/Menu` and the session row menu): a click into a canvas page raises no `mousedown` in the window, only the blur.
 - A menu opened from the keyboard focuses its first enabled row; closing returns focus to the trigger when it was inside the panel. A mouse open moves no focus.
 - Every right-click menu has the row "Ask in chat" (revision 121): `AskRow` from `ui/ContextMenu.tsx`, with the text from `src/shared/askText.ts` or `referenceFor` for files and folders. `askInChat` (`ui/askInChat.ts`) opens the right column, brings the Workstation up when the menu was in another window, and puts the text into the message field. It never sends. Page menus go through main (`chat:ask`), which reads the address it recorded itself. A new right-click menu gets the row from the start.
+- A right-click menu of a row, card or message is `useRowMenu` (`ui/rowMenu.tsx`, revision 126): a list of items, `sure` for what cannot be undone, "Ask in chat" last by itself. It leaves fields and marked text to the text menu, and does nothing where a link or chip inside opened its own. `fileItems` is what any row that stands for a file can do.
 
 ## Tooltips
 

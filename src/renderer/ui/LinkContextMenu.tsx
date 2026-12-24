@@ -1,13 +1,16 @@
-import { Copy, Download, ExternalLink, Files, FileText, FolderOpen, Globe } from 'lucide-react'
+import { AppWindow, Copy, Download, ExternalLink, Files, FileText, FolderOpen, Globe, Info, PackageOpen, PanelTop } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { asWindowsPath, isFilePath, isRunnable } from '../../shared/canvasFiles'
-import { fileUrlPath, openFile, openWeb } from '../viewport/useTabs'
+import { asWindowsPath, extension, isFilePath, isRunnable } from '../../shared/canvasFiles'
+import { fileUrlPath, openFile, openWeb, useTabs } from '../viewport/useTabs'
 import { askLink } from '../../shared/askText'
 import { referenceFor } from '../viewport/projectLogic'
-import { AskRow } from './ContextMenu'
+import { ARCHIVES } from '../../shared/explorer'
+import { extractFiles } from '../explorer/useExplorer'
+import { AskRow, MenuRow } from './ContextMenu'
 import { ipcMessage } from './ipcMessage'
 import { menuKeys } from './Menu'
+import { useHost } from './host'
 
 export type LinkMenuTarget = { kind: 'file'; path: string } | { kind: 'url'; url: string }
 
@@ -49,6 +52,7 @@ const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast',
 
 /** Glass right-click context menu for agent-created files and links: Reveal in File Explorer, Copy location, Open in canvas, Open externally. */
 export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTarget; x: number; y: number; onClose(): void }) {
+  const host = useHost()
   const box = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
@@ -57,28 +61,28 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
     const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close.current() }
     const onGone = () => close.current()
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('resize', onGone)
-    window.addEventListener('blur', onGone)
+    host.addEventListener('keydown', onKey)
+    host.addEventListener('mousedown', onDown)
+    host.addEventListener('resize', onGone)
+    host.addEventListener('blur', onGone)
     return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('resize', onGone)
-      window.removeEventListener('blur', onGone)
+      host.removeEventListener('keydown', onKey)
+      host.removeEventListener('mousedown', onDown)
+      host.removeEventListener('resize', onGone)
+      host.removeEventListener('blur', onGone)
     }
-  }, [])
+  }, [host])
 
   const isFile = target.kind === 'file'
   const canOpenExternal = isFile && !isRunnable(target.path)
   const locationText = isFile ? target.path : target.url
-  const selectedText = typeof window !== 'undefined' ? (window.getSelection?.()?.toString() ?? '') : ''
+  const selectedText = host.getSelection?.()?.toString() ?? ''
   const hasSelection = selectedText.trim().length > 0
-  const rowCount = (isFile ? (canOpenExternal ? 7 : 6) : 4) + (hasSelection ? 1 : 0)
+  const rowCount = (isFile ? (canOpenExternal ? 9 : 8) + (ARCHIVES.has(extension(target.path)) ? 1 : 0) : 5) + (hasSelection ? 1 : 0)
   const width = 216
   const height = rowCount * 32 + (hasSelection ? 26 : 17)
-  const left = Math.max(8, Math.min(x, window.innerWidth - width - 8))
-  const top = Math.max(8, Math.min(y, window.innerHeight - height - 8))
+  const left = Math.max(8, Math.min(x, host.innerWidth - width - 8))
+  const top = Math.max(8, Math.min(y, host.innerHeight - height - 8))
 
   const copyLocation = () => {
     onClose()
@@ -103,7 +107,7 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
       <AskRow text={isFile ? referenceFor(target.path, false) : askLink('', target.url)} onClose={onClose} />
       {isFile ? (
         <>
-          <button type="button" role="menuitem" className="menu-item" title="Show this file in Windows File Explorer"
+          <button type="button" role="menuitem" className="menu-item" title="Show this file in the Workstation's file explorer"
             onClick={() => { onClose(); void window.files.reveal(target.path).catch(err => toast(`Could not open in File Explorer: ${ipcMessage(err)}`)) }}>
             <FolderOpen size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in File Explorer</span>
           </button>
@@ -128,12 +132,20 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
               <ExternalLink size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in default app</span>
             </button>
           ) : null}
+          {window.fx ? (
+            <>
+              <MenuRow icon={AppWindow} label="Open with…" onPick={() => { onClose(); void window.fx!.openWith(target.path).catch(err => toast(ipcMessage(err))) }} />
+              {ARCHIVES.has(extension(target.path)) ? <MenuRow icon={PackageOpen} label="Extract all here" onPick={() => { onClose(); void extractFiles([target.path]) }} /> : null}
+              <MenuRow icon={Info} label="Properties" onPick={() => { onClose(); void window.fx!.properties([target.path]).catch(err => toast(ipcMessage(err))) }} />
+            </>
+          ) : null}
         </>
       ) : (
         <>
           <button type="button" role="menuitem" className="menu-item" title="Open this link in a browser tab in the canvas" onClick={() => { onClose(); openWeb(target.url) }}>
             <Globe size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in canvas</span>
           </button>
+          <MenuRow icon={PanelTop} label="Open behind this tab" onPick={() => { onClose(); useTabs.getState().openWeb(target.url, true) }} />
           <button type="button" role="menuitem" className="menu-item" title="Open this link in your default browser" onClick={() => { onClose(); void window.shell.openUrl(target.url) }}>
             <ExternalLink size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Open in browser</span>
           </button>
@@ -144,6 +156,6 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
         </>
       )}
     </div>,
-    document.body
+    host.document.body
   )
 }

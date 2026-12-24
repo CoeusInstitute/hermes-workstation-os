@@ -1,9 +1,10 @@
 /** Main-process Kanban bridge: typed, zero-trust IPC over Hermes's authenticated `/api/plugins/kanban/*` REST & WS routes.
  *  Tickets never leave main; file pickers, attachment bytes, and board archive paths are mediated strictly inside main. */
 
-import { dialog, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
+import { makeWay, pickOpen, pickSave } from './picker'
 import {
   holdPatch,
   type KanbanEvent,
@@ -458,12 +459,13 @@ export function registerKanbanIpc(ipcMain: IpcMain, getWindow: () => BrowserWind
   ipcMain.handle('kanban:board-export', async (ev, slug: string, suggestedName?: string) => {
     const win = assertMain(ev, getWindow)
     const s = safeSlug(slug)
-    const picked = await dialog.showSaveDialog(win, {
+    const picked = await pickSave(win, {
       title: `Export board "${s}"`,
       defaultPath: suggestedName || `${s}-board.tar.gz`,
       filters: [{ name: 'Hermes board archive', extensions: ['tar.gz', 'tgz'] }],
     })
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
+    if (picked.replace) await makeWay(picked.filePath)
     const out = await hermesFetchJson<Record<string, unknown>>(`${BASE}/boards/${s}/export`, {
       method: 'POST',
       body: { output: picked.filePath, attachments: true, logs: false },
@@ -474,7 +476,7 @@ export function registerKanbanIpc(ipcMain: IpcMain, getWindow: () => BrowserWind
 
   ipcMain.handle('kanban:board-import', async (ev) => {
     const win = assertMain(ev, getWindow)
-    const picked = await dialog.showOpenDialog(win, {
+    const picked = await pickOpen(win, {
       title: 'Import Hermes Kanban board archive',
       properties: ['openFile'],
       filters: [{ name: 'Hermes board archive', extensions: ['tar.gz', 'tgz'] }],
@@ -546,7 +548,7 @@ export function registerKanbanIpc(ipcMain: IpcMain, getWindow: () => BrowserWind
     const win = assertMain(ev, getWindow)
     const id = safeTaskId(taskId)
     const b = optBoard(board)
-    const picked = await dialog.showOpenDialog(win, {
+    const picked = await pickOpen(win, {
       title: 'Attach file to Kanban task',
       properties: ['openFile'],
     })
@@ -575,12 +577,13 @@ export function registerKanbanIpc(ipcMain: IpcMain, getWindow: () => BrowserWind
     const win = assertMain(ev, getWindow)
     const id = safeIntId(attachmentId, 'attachment id')
     const b = optBoard(board)
-    const picked = await dialog.showSaveDialog(win, {
+    const picked = await pickSave(win, {
       title: 'Save Kanban attachment',
       defaultPath: suggestedName || `attachment-${id}`,
     })
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
     const { buffer } = await hermesFetchBuffer(`${BASE}/attachments/${id}${qs({ board: b })}`)
+    if (picked.replace) await makeWay(picked.filePath)
     await writeFile(picked.filePath, buffer)
     return { ok: true, path: picked.filePath }
   })

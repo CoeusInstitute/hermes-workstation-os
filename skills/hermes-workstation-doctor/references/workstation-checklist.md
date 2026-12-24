@@ -20,7 +20,7 @@ Use this checklist during Phase 3 of `/hermes-workstation-doctor` alongside `scr
 - [ ] User-Agent rules intact (`src/main/browser.ts`):
   - Google auth (`accounts.google.com`, `accounts.youtube.com`): honest unmodified `nativeUa` (no Chromium/Sec-CH spoofing). Post-auth Google pages get the normal UA.
   - Microsoft auth (`login.microsoftonline.com`, `login.live.com`) and Microsoft Teams (`teams.microsoft.com`, `teams.cloud.microsoft`, `teams.live.com`): `Electron/x` stripped so passkeys work and Teams does not serve a blank page.
-  - All other sites, including Cloudflare Turnstile: `Electron/x` preserved and default headers intact.
+  - All other sites, including Cloudflare Turnstile: `Electron/x` preserved and default headers intact, except a site whose filter answered with its refusal page (`refusing`, `isRefusalPage`), which is loaded again without it until the app closes.
 - [ ] `src/preload/guest.ts` exposes zero globals to pages and disables broken WebAuthn conditional mediation without disabling explicit passkeys.
 - [ ] Bookmarks bar renders folders, links, and generous legible dropdown width.
 - [ ] Hidden auto-peek bottom Browser Dock reveals cleanly on bottom hover, displays hover link URL (`[data-hover-url]`), History `Remove duplicates` (`removeDuplicates`), right-click context menus (`BarContextMenu`), and horizontal multi-column workbench grids.
@@ -29,9 +29,12 @@ Use this checklist during Phase 3 of `/hermes-workstation-doctor` alongside `scr
 - [ ] `BookmarksBar` and `BrowserDock` mount only on the active tab (no state loss, no hidden-tab DOM bloat). A background tab with queued Annotate pins holds off Tab Sleep (`setTabSleepHold`).
 - [ ] Tab Loadouts flush cookies, then save and restore main canvas tabs in their rail order after Graph, the active tab, and popped-out browser windows (geometry, maximized state, tabs, profiles).
 - [ ] Drag-to-popout and drag-back-to-dock preserve session owner and browser profile.
+- [ ] File explorer (`src/renderer/explorer/`, `src/main/{explorer,fxOps,fxMenu,picker}.ts`): folder tabs move and tear off; Extract all and zip, "More from Windows", chosen icons and sizes, and Open/Save windows with Windows' own as the fallback all work. Nothing is overwritten or deleted for good, and Hermes's own folder is refused.
+- [ ] Windows of their own (`ui/floatWindow.tsx`, `viewport/TabFloat.tsx`, `src/main/floats.ts`): a terminal keeps its shell and keeps drawing over a move out and back; the border follows the rounded corners and is square only when maximised.
+- [ ] Files opened from Windows (`src/main/fileTypes.ts`): listed for this user only, `UserChoice` never written, and not offered again after the user switched it off.
 
 ## 3. Agent Piloting (`canvas` CLI)
-- [ ] `canvas --help` executes cleanly from PATH (`%USERPROFILE%\.local\bin\canvas.cmd`), and `workstation-canvas` references match it.
+- [ ] `canvas --help` executes cleanly from PATH (`%USERPROFILE%\.local\bin\canvas.cmd`) with its `explorer`, `kanban` and `bookmarks` verbs, `workstation-canvas` references match it, and every part of the app has a row in that skill's `references/surface-map.md`.
 - [ ] `canvas snap -t N` returns bounded main-content text plus numbered in-view controls in one call.
 - [ ] `canvas look -t N --filter <text> --view --max <N>` filters accurately without token bloat.
 - [ ] `canvas open <url> --profile work|personal` opens in the requested isolated partition; `outlook`, `gmail`, `gmail-work` open the dedicated mailbox tabs.

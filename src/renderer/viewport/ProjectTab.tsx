@@ -1,7 +1,4 @@
-import {
-  ArrowDown, ArrowUp, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderSearch, FolderTree, GitBranch, GitCommitHorizontal,
-  GitPullRequest, History, Loader, MessageSquarePlus, Minus, Pencil, Plus, RotateCw, Search, Sparkles, Trash2, Undo2, Upload, X
-} from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderSearch, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, History, Loader, MessageSquarePlus, Minus, Pencil, Plus, RotateCw, Search, Sparkles, SquareTerminal, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectChanges, ProjectScope } from '../../shared/types'
 import { liveStores } from '../chat/panes'
@@ -16,7 +13,9 @@ import {
   pushRoot, readRoots, referenceFor, remap, renameEnd, tailPath, treeKey, type TreeKey, type TreeRow, within
 } from './projectLogic'
 import { turnBase } from './projectTurn'
-import { openFile, openWeb, useTabs } from './useTabs'
+import { openFile, openTerminal, openWeb, useTabs } from './useTabs'
+import { hostOf, useHost } from '../ui/host'
+import { copyText, fileItems, useRowMenu } from '../ui/rowMenu'
 
 const ROOTS_KEY = 'hermes-workstation:v1:project-roots'
 const VIEW_KEY = 'hermes-workstation:v1:project-view'
@@ -59,7 +58,8 @@ export function ProjectTab({ active }: { active: boolean }) {
     const stops = liveStores().map(s => s.subscribe((state, prev) => { if (prev.turn.busy && !state.turn.busy) setTick(t => t + 1) }))
     return () => { for (const stop of stops) stop() }
   }, [chatTabs, active])
-  useEffect(() => { window.addEventListener('focus', refresh); return () => window.removeEventListener('focus', refresh) }, [])
+  const host = useHost()
+  useEffect(() => { host.addEventListener('focus', refresh); return () => host.removeEventListener('focus', refresh) }, [host])
 
   const pick = () => { void window.files.pickDirectory().then(dir => { if (dir) setPicked(dir) }).catch(() => {}) }
   const show = (v: View) => { setView(v); store.set(VIEW_KEY, v) }
@@ -148,12 +148,12 @@ function FilesView({ root, live, tick }: { root: string; live: boolean; tick: nu
   useEffect(() => {
     const path = want.current
     if (!path) return
-    const at = document.activeElement
+    const doc = hostOf(box.current).document, at = doc.activeElement
     const el = box.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)
     if (!el) return
     want.current = null
     // Only when the focus is still in the tree: never take it from a field the user has moved to.
-    if (!at || at === document.body || box.current?.contains(at)) el.focus()
+    if (!at || at === doc.body || box.current?.contains(at)) el.focus()
   }, [rows, renaming])
 
   const rename = (row: TreeRow, name: string | null) => {
@@ -222,6 +222,8 @@ function FilesView({ root, live, tick }: { root: string; live: boolean; tick: nu
   }
 
   const rootList = listings[root]
+  const actions = useRowMenu()
+  const onMenu = (e: React.MouseEvent, row: TreeRow) => { setCursor(row.path); actions.open(e, row.name, referenceFor(row.path, row.dir), [...fileItems(row.path, row.dir), row.dir && { icon: SquareTerminal, label: 'Terminal here', on: () => openTerminal(row.path) }, 'line', { icon: Pencil, label: 'Rename', hint: 'F2', on: () => setRenaming(row.path) }, { icon: Trash2, label: 'Move to Recycle Bin', hint: 'Del', sure: 'Click again to recycle it', on: () => recycle(row) }]) }
   return (
     <>
       <div className="shrink-0 px-3 py-2">
@@ -251,6 +253,7 @@ function FilesView({ root, live, tick }: { root: string; live: boolean; tick: nu
             onDragEnd={() => { dragging.current = null; setDropOn(null) }}
             onDragOver={e => over(e, row.dir ? row.path : parentOf(row.path, root))} onDrop={e => drop(e, row.dir ? row.path : parentOf(row.path, root))}
             onFocus={e => { if (e.target === e.currentTarget) setCursor(row.path) }}
+            onContextMenu={e => { if (renaming !== row.path) onMenu(e, row) }}
             onClick={() => { setCursor(row.path); if (row.dir) toggle(row.path, !row.open); else openFile(row.path) }}>
             {row.dir ? <ChevronRight size={12} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${row.open ? 'rotate-90' : ''}`} /> : <span className="w-3 shrink-0" />}
             {row.dir ? (row.open ? <FolderOpen {...ICON} className="shrink-0 text-tx3" /> : <Folder {...ICON} className="shrink-0 text-tx3" />) : <FileIcon path={row.path} size={14} />}
@@ -272,6 +275,7 @@ function FilesView({ root, live, tick }: { root: string; live: boolean; tick: nu
           </div>
         ))}
       </div>
+      {actions.menu}
       {note ? <p role={note.bad ? 'alert' : 'status'} className={`max-h-24 shrink-0 overflow-y-auto whitespace-pre-wrap break-words px-3 py-1 text-xs ${note.bad ? 'text-rk' : 'text-tx3'}`}>{note.text}</p> : null}
     </>
   )
@@ -391,6 +395,18 @@ function ChangesView({ root, live, tick }: { root: string; live: boolean; tick: 
     )
   }
 
+  const actions = useRowMenu()
+  const onMenu = (e: React.MouseEvent, r: ChangeRow) => {
+    const path = absolute(r.path), dir = r.path.endsWith('/')
+    actions.open(e, r.name, referenceFor(path, dir), [
+      editable && r.group === 'staged' && { icon: Minus, label: 'Unstage', off: working, on: () => run('Unstaged', () => window.project.unstage(root, r.path)) },
+      editable && r.group !== 'staged' && { icon: Plus, label: 'Stage', off: working, on: () => run('Staged', () => window.project.stage(root, r.path)) },
+      editable && r.group !== 'staged' && { icon: Undo2, label: 'Discard changes', off: working, sure: 'Click again: cannot be undone', on: () => run('Discarded', () => window.project.discard(root, r.path)) },
+      editable && 'line',
+      ...(r.letter === 'D' ? [{ icon: Copy, label: 'Copy path', on: () => copyText(path, 'Path copied') }] : fileItems(path, dir)),
+      Boolean(r.section) && { icon: FileText, label: 'Copy the changes', on: () => copyText(diffLines(r.section!).lines.map(l => l.text).join('\n')) }
+    ])
+  }
   const row = (r: ChangeRow) => {
     const isOpen = Boolean(open[r.key])
     const armed = two.armed === `discard:${r.key}`
@@ -398,7 +414,7 @@ function ChangesView({ root, live, tick }: { root: string; live: boolean; tick: 
     const diff = r.section ? diffLines(r.section) : null
     return (
       <div key={r.key}>
-        <div className="proj-row" data-open={isOpen} data-armed={armed}>
+        <div className="proj-row" data-open={isOpen} data-armed={armed} onContextMenu={e => onMenu(e, r)}>
           <button type="button" className="proj-main" aria-expanded={isOpen} title={`${letterWord(r.letter)}: ${r.from ? `${r.from} → ` : ''}${r.path}`} onClick={() => setOpen(s => ({ ...s, [r.key]: !isOpen }))}>
             <ChevronRight size={12} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
             <span className={`num w-3 shrink-0 text-center ${letterClass(r.letter)}`}>{r.letter}</span>
@@ -467,6 +483,7 @@ function ChangesView({ root, live, tick }: { root: string; live: boolean; tick: 
       </div>
       {repo?.locked ? <p className="px-3 pb-1 text-xs text-tx3">This repository is inside Hermes's own folder, or holds it, so it is read only here.</p> : null}
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {actions.menu}
         {body}
         {repo?.note && groups.length ? <p role="alert" className="px-3 py-1 text-xs text-rk">{repo.note}</p> : null}
         {repo?.more ? <p className="px-3 py-1 text-xs text-tx3">{repo.more} more files are not listed.</p> : null}

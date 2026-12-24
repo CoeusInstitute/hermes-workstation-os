@@ -24,7 +24,7 @@ export interface RemoteGatewayAdapter {
   readonly instanceId: string
   status(): ConnStatus
   request(method: string, params: Record<string, unknown>): Promise<unknown>
-  respondRequest(requestId: string, result: Record<string, unknown>): boolean
+  respondRequest(requestId: string, result: Record<string, unknown>): boolean | Promise<boolean>
   searchSessions?(query: string): Promise<SessionHit[]>
   dispose(): void
 }

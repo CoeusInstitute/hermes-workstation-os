@@ -13,6 +13,7 @@ import {
   slugForUrl,
   type WorkflowRecording
 } from '../shared/workflowRecord'
+import { sharesDebugger } from './uploads'
 
 const MAX_PAYLOAD_CHARS = 16_384
 
@@ -46,7 +47,7 @@ export interface RecordDebugger {
   detach(): void
   isAttached(): boolean
   sendCommand(method: string, params?: Record<string, unknown>): Promise<any>
-  on(event: 'message', listener: (ev: unknown, method: string, params: Record<string, any>) => void): this
+  on(event: 'message', listener: (ev: unknown, method: string, params: Record<string, any>, sessionId?: string) => void): this
   once(event: 'detach', listener: (ev: unknown, reason: string) => void): this
   removeListener(event: string, listener: (...args: any[]) => void): this
 }
@@ -89,7 +90,7 @@ interface ActiveRecording {
   mainFrameId: string | null
   scriptId: string | null
   events: Record<string, unknown>[]
-  onMessage: (_ev: unknown, method: string, params: Record<string, any>) => void
+  onMessage: (_ev: unknown, method: string, params: Record<string, any>, sessionId?: string) => void
   onDetach: (_ev: unknown, reason: string) => void
   onDestroyed: () => void
 }
@@ -117,6 +118,15 @@ export function registerWorkflowRecordIpc(
   const sendToWindow = (channel: string, payload: unknown) => {
     const win = getWindow()
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+  }
+
+  /** Gives the debugger back: closed when the recorder opened it, else only what the recorder switched on is switched off. */
+  async function release(guest: RecordableGuest): Promise<void> {
+    try {
+      if (guest.isDestroyed() || !guest.debugger.isAttached()) return
+      if (sharesDebugger(guest)) await guest.debugger.sendCommand('Runtime.disable') // left on, a page could tell it is being driven
+      else guest.debugger.detach()
+    } catch { /* already gone */ }
   }
 
   function detachListeners(rec: ActiveRecording): void {
@@ -160,7 +170,7 @@ export function registerWorkflowRecordIpc(
         }
         await rec.guest.debugger.sendCommand('Runtime.evaluate', { expression: 'window.__hermesRecorderStop?.()' }).catch(() => {})
         await rec.guest.debugger.sendCommand('Runtime.removeBinding', { name: BINDING_NAME }).catch(() => {})
-        try { rec.guest.debugger.detach() } catch { /* already detached */ }
+        await release(rec.guest)
       }
       return finalize(rec, expectedReason)
     } finally {
@@ -172,9 +182,7 @@ export function registerWorkflowRecordIpc(
     if (active !== rec || stopping) return
     active = null
     detachListeners(rec)
-    try {
-      if (!rec.guest.isDestroyed() && rec.guest.debugger.isAttached()) rec.guest.debugger.detach()
-    } catch { /* ignore */ }
+    void release(rec.guest)
     let result: RecordStopResult
     try {
       result = finalize(rec, reason)
@@ -195,7 +203,8 @@ export function registerWorkflowRecordIpc(
     if (active || stopping) throw new Error('a workflow recording is already active')
     const guest = getGuestPage(contentsId) as RecordableGuest
     if (guest.isDestroyed()) throw new Error('the browser tab is no longer open')
-    if (guest.debugger.isAttached()) {
+    // Uploads keep a debugger on every signed-in page (`uploads.ts`): that one connection is shared, never refused or closed.
+    if (guest.debugger.isAttached() && !sharesDebugger(guest)) {
       throw new Error('another debugger is already attached to this browser tab')
     }
 
@@ -218,8 +227,8 @@ export function registerWorkflowRecordIpc(
       mainFrameId: null,
       scriptId: null,
       events,
-      onMessage: (_ev, method, params) => {
-        if (active !== rec) return
+      onMessage: (_ev, method, params, sessionId) => {
+        if (active !== rec || sessionId) return // a frame from another site: not the page being recorded
         if (method === 'Runtime.bindingCalled' && params?.name === BINDING_NAME) {
           // A page-sized or page-planted payload is dropped: the recorder only sends small click/input/enter events (A6).
           const raw = String(params.payload ?? '{}')
@@ -256,7 +265,7 @@ export function registerWorkflowRecordIpc(
       onDestroyed: () => handleUnexpectedEnd(rec, 'tab_closed')
     }
 
-    guest.debugger.attach('1.3')
+    if (!guest.debugger.isAttached()) guest.debugger.attach('1.3')
     active = rec
     guest.debugger.on('message', rec.onMessage)
     guest.debugger.once('detach', rec.onDetach)
@@ -276,7 +285,7 @@ export function registerWorkflowRecordIpc(
     } catch (error) {
       if (active === rec) active = null
       detachListeners(rec)
-      try { if (!guest.isDestroyed() && guest.debugger.isAttached()) guest.debugger.detach() } catch { /* ignore */ }
+      await release(guest)
       throw error
     }
   })

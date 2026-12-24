@@ -19,6 +19,8 @@ export interface LiveTerminal {
   focus(): void
   /** The tab became visible: take its size and, unless the user is typing somewhere else, the keyboard. */
   show(): void
+  /** It was carried into another window. */
+  moved(): void
   /** The appearance changed: read the colours again. */
   retheme(): void
   dispose(): void

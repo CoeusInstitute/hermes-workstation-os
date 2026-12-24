@@ -13,6 +13,8 @@ import { watchVoiceControl } from './chat/voiceControlEngine'
 import { RapidAskWindow } from './chat/RapidAskWindow'
 import { ExplorerWindows } from './explorer/Explorer'
 import { explorerLine } from './explorer/explorerBridge'
+import { FilePickers } from './explorer/FilePicker'
+import { revealFolder } from './explorer/useExplorer'
 import { useRapidAsk } from './chat/useRapidAsk'
 import { SubAgentWindow } from './context/SubAgentWindow'
 import { CronPanel } from './cron/CronPanel'
@@ -40,7 +42,7 @@ import { useSettings } from './settings/useSettings'
 import { BrowserPrompts } from './ui/BrowserPrompts'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { askInChat } from './ui/askInChat'
-import { inEveryWindow } from './ui/host'
+import { bringUp, inEveryWindow } from './ui/host'
 import { PageMenu } from './ui/PageMenu'
 import { watchPasteTarget } from './ui/pasteTarget'
 import { SpellMenu } from './ui/SpellMenu'
@@ -205,6 +207,14 @@ export function App() {
   // Connected Hermes instances (local workstation, Nous Cloud machines, home-network peers).
   useEffect(() => watchInstances(), [])
   useEffect(() => window.shell.onAskInChat?.(askInChat) ?? (() => {}), [])
+  // "Show in folder", from any window of the app, opens in the Workstation's own explorer.
+  useEffect(() => window.files?.onReveal?.(({ dir, select }) => bringUp(`fx:${revealFolder(dir, select)}`)) ?? (() => {}), [])
+  // Opened with the Workstation from Windows: a file in the canvas, a folder in the explorer.
+  useEffect(() => {
+    const take = () => void window.files?.handedOver?.().then(list => { for (const { path, dir } of list) { if (dir) bringUp(`fx:${revealFolder(path)}`); else openFile(path) } }).catch(() => {})
+    take()
+    return window.files?.onHandedOver?.(take) ?? (() => {})
+  }, [])
   useEffect(() => window.shell.onNotifyOpen(id => { if (id) useSessions.getState().select(id) }), [])
   // Browser/mail downloads announce themselves with a quick button to open the file straight in the canvas (D2).
   useEffect(() => watchDownloads(), [])
@@ -287,6 +297,7 @@ export function App() {
       <ErrorBoundary name="Maintenance" resetKey={selected} quiet><Maintenance /></ErrorBoundary>
       <ErrorBoundary name="Sub-agent window" resetKey={selected} quiet><SubAgentWindow /></ErrorBoundary>
       <ErrorBoundary name="Explorer" quiet><ExplorerWindows /></ErrorBoundary>
+      <ErrorBoundary name="File picker" quiet><FilePickers /></ErrorBoundary>
       <ErrorBoundary name="Rapid response" quiet><RapidAskWindow /></ErrorBoundary>
       <ErrorBoundary name="Notices" resetKey={selected} quiet><Toast /></ErrorBoundary>
       <ErrorBoundary name="Voice control" quiet><VoiceControlOverlay /></ErrorBoundary>

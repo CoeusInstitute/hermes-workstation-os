@@ -1,6 +1,7 @@
 import { GripHorizontal, X } from 'lucide-react'
 import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { FloatSpec } from '../../shared/float'
 import { FloatButtons, useFloat } from './floatWindow'
 import { hostOf, keysOf, useHost } from './host'
 import { restoreFocus } from './restoreFocus'
@@ -10,13 +11,13 @@ export interface DragOffset { x: number; y: number }
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 /** Moves keyboard focus into a dialog when opened, traps Tab/Shift+Tab inside it, and restores focus when closed. */
-export function useModalFocus(panelRef: RefObject<HTMLElement | null>, open: boolean): void {
+export function useModalFocus(panelRef: RefObject<HTMLElement | null>, open: boolean, /** It came up by itself: the keyboard stays where it is until the user clicks in it. */ quiet = false): void {
   const fromRef = useRef<Element | null>(null)
   useEffect(() => {
     if (!open) return
     const el = panelRef.current
     fromRef.current = hostOf(el).document.activeElement
-    if (el && !el.contains(fromRef.current)) {
+    if (el && !quiet && !el.contains(fromRef.current)) {
       const target = el.querySelector<HTMLElement>('[autofocus], input:not(:disabled), textarea:not(:disabled)')
         ?? [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].find(b => !b.hasAttribute('data-float-button')) // Enter on a dialog that just opened never moves it
         ?? el
@@ -27,6 +28,7 @@ export function useModalFocus(panelRef: RefObject<HTMLElement | null>, open: boo
       const box = panelRef.current
       if (!box) return
       const now = box.ownerDocument.activeElement
+      if (now && !box.contains(now) && (quiet || now.closest?.('[aria-modal="true"]'))) return // a dialog opened over this one, or what the user was typing in, has the keyboard
       const list = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(n => n.offsetParent !== null || n.getClientRects().length > 0)
       if (!list.length) return
       const first = list[0], last = list[list.length - 1]
@@ -87,9 +89,9 @@ export function clampDragOffset(
  * Double-clicking the header resets the modal back to its starting position.
  * With `out` it can also leave for a window of its own, on any screen: draw the card through `wrap`, with `<FloatButtons>` in its header.
  */
-export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'window', out?: { title: string; /** For one that is opened from several places, to bring it up again (`raiseFloat`). */ name?: string; onClose(): void; /** It waits for an answer. */ holds?: boolean }) {
+export function useModalDrag(enabled = true, within: 'window' | 'parent' = 'window', out?: { title: string; /** For one that is opened from several places, to bring it up again (`raiseFloat`). */ name?: string; onClose(): void; /** It waits for an answer. */ holds?: boolean; /** Opens in a window of its own, there. */ place?: FloatSpec; /** Its own window must not take the keyboard. */ quiet?(): boolean }) {
   const ownName = useId().replace(/\W/g, '')
-  const float = useFloat({ name: out?.name ?? `dialog${ownName}`, title: out?.title ?? '', open: enabled && Boolean(out), min: { w: 320, h: 160 }, onClose: () => out?.onClose(), holds: out?.holds })
+  const float = useFloat({ name: out?.name ?? `dialog${ownName}`, title: out?.title ?? '', open: enabled && Boolean(out), min: { w: 320, h: 160 }, onClose: () => out?.onClose(), holds: out?.holds, place: out?.place, quiet: out?.quiet })
   const host = useHost()
   const panelRef = useRef<HTMLDivElement>(null)
   const [offset, setOffset] = useState<DragOffset>({ x: 0, y: 0 })
@@ -201,6 +203,8 @@ export function Modal({
   closeOnBackdrop = false,
   onClose,
   asForm = false,
+  away,
+  quiet = false,
   onSubmit,
   footer,
   dataAttr,
@@ -217,6 +221,10 @@ export function Modal({
   closeOnBackdrop?: boolean
   onClose(): void
   asForm?: boolean
+  /** Asked for from elsewhere: it opens in a window of its own, there, and does not hold the Workstation. */
+  away?: FloatSpec
+  /** It came up by itself: it takes no keyboard until the user clicks in it. */
+  quiet?: boolean
   onSubmit?(e: FormEvent): void
   footer?: ReactNode
   dataAttr?: Record<string, string | boolean | undefined>
@@ -224,8 +232,8 @@ export function Modal({
 }) {
   const host = useHost() // opened from a popup's own window, it stands there
   const free = closeOnBackdrop && !closeDisabled
-  const drag = useModalDrag(true, 'window', { title, onClose: () => { if (!closeDisabled) onClose() }, holds: !free })
-  useModalFocus(drag.panelRef, true)
+  const drag = useModalDrag(true, 'window', { title, onClose: () => { if (!closeDisabled) onClose() }, holds: !free && !away, place: away, quiet: () => quiet })
+  useModalFocus(drag.panelRef, true, quiet)
   const scrimHandlers = useScrimClose(onClose, free)
   const content = (
     <>

@@ -8,7 +8,7 @@ import { envPage, labelOf, searchFields, type SettingField, shouldLoadSettings }
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { ipcMessage } from '../ui/ipcMessage'
 import {
-  AboutSubpage, AppearanceSettingsSubpage, BackupSubpage, CheckpointsCard, type EnvVarMeta, GatewaySettingsSubpage, KeybindsSubpage,
+  AboutSubpage, AppearanceSettingsSubpage, FileTypesCard, BackupSubpage, CheckpointsCard, type EnvVarMeta, GatewaySettingsSubpage, KeybindsSubpage,
   MemoryCuratorCard, MemoryProviderConfigCard, NotificationsSubpage, PluginsSettingsSubpage, ProfilesSubpage, ProvidersSubpage,
   SessionsSettingsSubpage, ToolsKeysSubpage, VaultSubpage
 } from './DesktopExtraPages'
@@ -257,7 +257,6 @@ export function SettingsTab() {
   const confirmResetAll = twoClick.armed === 'reset-all'
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null)
   const [envCatalog, setEnvCatalog] = useState<Record<string, EnvVarMeta>>({})
-  const importRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { if (!confirmResetAll) setBanner(b => b?.text === RESET_ALL_ASK ? null : b) }, [confirmResetAll])
 
@@ -312,10 +311,11 @@ export function SettingsTab() {
     } catch (err) { setBanner({ ok: false, text: `Export failed: ${ipcMessage(err)}` }) }
   }
 
-  const importConfig = async (file?: File) => {
-    if (!file) return
+  const importConfig = async () => {
     try {
-      const parsed = JSON.parse(await file.text())
+      const [path] = await window.files.pick(['json'])
+      if (!path) return
+      const parsed = JSON.parse((await window.files.read(path)).text)
       const done = await window.settings.importConfig(parsed)
       await load(true)
       setBanner({ ok: true, text: `Configuration imported and merged into Hermes.${done.note ? ` ${done.note}` : ''}` })
@@ -405,7 +405,7 @@ export function SettingsTab() {
       case 'keybinds': return <KeybindsSubpage />
       case 'keys': return <ToolsKeysSubpage subpage={activeSubpage} />
       case 'sessions': return <SessionsSettingsSubpage subpage={activeSubpage} fields={fields} />
-      case 'backup': return <BackupSubpage onExport={() => void exportConfig()} onImport={() => importRef.current?.click()} />
+      case 'backup': return <BackupSubpage onExport={() => void exportConfig()} onImport={() => void importConfig()} />
       case 'plugins': return <PluginsSettingsSubpage />
       case 'about': return <AboutSubpage />
       case 'memory': {
@@ -450,6 +450,7 @@ export function SettingsTab() {
       default: {
         const key = `${activeNav.id}:${activeSubpage}`
         const subLabel = activeNav.subpages?.find(s => s.id === activeSubpage)?.label ?? activeNav.label
+        if (key === 'workspace:files' && !changedOnly) return <div className="space-y-5"><FileTypesCard /><CuratedCard title={subLabel} selection={selectCurated(fields, key, changedOnly)} /></div>
         return <CuratedCard title={subLabel} selection={selectCurated(fields, key, changedOnly)} />
       }
     }
@@ -457,8 +458,6 @@ export function SettingsTab() {
 
   return (
     <div className="flex h-full min-h-0 bg-bg" data-settings-tab>
-      <input ref={importRef} type="file" accept=".json,application/json" className="hidden"
-        onChange={e => { void importConfig(e.target.files?.[0]); e.target.value = '' }} />
       <aside className="flex w-[224px] shrink-0 flex-col bg-sb shadow-[inset_-1px_0_0_var(--ln-soft)]">
         <div className="p-2 pb-1">
           <label className="row w-full cursor-text">
@@ -491,7 +490,7 @@ export function SettingsTab() {
           <button type="button" className="icon-btn !h-6 !w-6" title="Save the Hermes settings as a JSON file. You choose where." aria-label="Export config" onClick={() => void exportConfig()}>
             <Download size={13} strokeWidth={1.5} />
           </button>
-          <button type="button" className="icon-btn !h-6 !w-6" title="Pick a JSON file of settings and merge it into Hermes" aria-label="Import config" onClick={() => importRef.current?.click()}>
+          <button type="button" className="icon-btn !h-6 !w-6" title="Pick a JSON file of settings and merge it into Hermes" aria-label="Import config" onClick={() => void importConfig()}>
             <Upload size={13} strokeWidth={1.5} />
           </button>
           <button type="button" className={`icon-btn !h-6 !w-auto px-1.5 text-xs ${confirmResetAll ? '!text-rk' : 'icon-btn-close'}`}

@@ -122,7 +122,7 @@ describe('Rev 90: Workstation memory, VRAM & preload optimization pass', () => {
     expect(vault3d).not.toContain('forceContextLoss')
     expect(VAULT_GRAPH_IDLE_RELEASE_MS).toBe(30_000)
     expect(obsTab).toContain('VAULT_GRAPH_IDLE_RELEASE_MS')
-    expect(viewport).toContain('<ObsidianTab active={tab.id === active} />')
+    expect(viewport).toContain('<ObsidianTab active={inView(tab.id)} />')
 
     vi.useFakeTimers()
     ;(window as any).plugins = { rest: vi.fn(async () => []) }
@@ -299,7 +299,7 @@ describe('Rev 90: Workstation memory, VRAM & preload optimization pass', () => {
   it('5. Scopes onBeforeSendHeaders to the 7 auth/Teams hosts and uses adaptive two-mode MutationObserver + unfocused Alt+wheel zoom in guest.ts', () => {
     const browserSrc = read('src/main/browser.ts')
     expect(browserSrc).not.toContain("urls: ['https://*/*']")
-    expect(browserSrc).toContain('urls: UA_OVERRIDE_URLS')
+    expect(browserSrc).toContain('urls: [...UA_OVERRIDE_URLS, ...[...refusing]') // and the sites that refused Electron (revision 127)
     expect(UA_OVERRIDE_URLS).toHaveLength(7)
     expect(UA_OVERRIDE_URLS).toEqual(expect.arrayContaining([
       'https://accounts.google.com/*',

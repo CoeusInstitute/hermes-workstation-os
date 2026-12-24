@@ -241,7 +241,7 @@ describe('Rev 98: Canvas viewers, rich HoverPreview, bridge observation, and fil
 
     render(<FileTab tab={{ id: 'f-pptx', kind: 'file', path: 'C:/out/Board.pptx' }} active />)
     await waitFor(() => expect(screen.getAllByText('Cover Slide').length).toBeGreaterThanOrEqual(2))
-    expect(shownStatus('f-pptx')).toContain('slide 1 of 2')
+    await waitFor(() => expect(shownStatus('f-pptx')).toContain('slide 1 of 2')) // reported in an effect after the slide is drawn
     expect(viewStateFor('f-pptx')?.note).toBe('slide 1/2')
 
     // Step to slide 2 -> live viewState + pilotTabs + canvas read reflect Slide 2 [IN VIEW]!

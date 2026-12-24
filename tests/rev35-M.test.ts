@@ -212,7 +212,7 @@ describe("revision 35: the Project tab's discard", () => {
   })
 
   it('the tab is reachable from the sidebar and the palette', () => {
-    expect(read('src/renderer/sessions/Sidebar.tsx')).toMatch(/data-nav="project"[^>]* onClick=\{\(\) => openProject\(\)\}/) // a tooltip now sits between the two
+    expect(read('src/renderer/sessions/Sidebar.tsx')).toMatch(/data-nav="project"[\s\S]{0,400}? onClick=\{\(\) => openProject\(\)\}/) // a tooltip now sits between the two
     expect(read('src/renderer/palette/Palette.tsx')).toContain("if (entry.id === 'a-project') { openProject(); return }")
   })
 })

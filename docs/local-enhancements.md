@@ -91,6 +91,13 @@ charge OpenRouter reports rather than from list prices. See
 - **`<HERMES_HOME>\workstation\rapid-ask.json`** stores saved standalone **Rapid Response** tabs, Q&As, and default model/thinking/system-prompt preferences (created automatically on first Rapid Response use; read-only for Hermes agents via the bundled `rapid-response` skill).
 - **Connected Hermes Instances (`Instances` section above `Sessions`):** Auto-discovers **Nous Cloud** machines from the local gateway's `/api/cloud/machines` (plus optional `<HERMES_HOME>\peerlink\cloud_peers.json` fallback, validating `https://*.agents.nousresearch.com` without waking sleeping machines during discovery) and home-network LAN peers declared under `bot_peers:` in `config.yaml` (using main-only `HERMES_PEER_<NAME>_KEY` lookup when configured). Absent peers or unauthenticated cloud accounts simply keep `This device` listed with zero background errors.
 
+## Peer jobs and answering LAN peers
+
+Sessions sent by another Hermes instance (`source: api_server`) are listed with no setup. Two extras light up only
+if the user already runs the separate `peerlink-control` plugin, which is not part of this repository: LAN peers that
+have it can be answered from the window, and `<HERMES_HOME>/peerlink/control-audit.jsonl` (read-only) adds an
+"Answered by" or "Steered by" line under a session. Without it, nothing changes.
+
 ## A habit worth offering: prompt cards for interviews
 
 Workstation renders Hermes's `clarify` tool as clickable multi-question cards with a recommended choice. Skills

@@ -910,7 +910,11 @@ export const createChat = (role: ChatRole = 'main', moveTo?: (child: string) => 
       }
       // Hermes publishes the goal, loop and heartbeat whole each time one changes (a verdict, a wakeup, a control used in any client).
       if (ev.type === 'session.control.update') return takeStanding(ev.payload?.control)
-      if (ev.type === 'shell.unsupported_request') return note(`Hermes asked for something only a person can answer (${ev.payload?.method}). This window cannot show that prompt, so it was declined. Open this conversation in Hermes Desktop and ask again.`)
+      if (ev.type === 'shell.unsupported_request') {
+        const peerName = typeof ev.payload?.peerName === 'string' && ev.payload.peerName.trim() ? ev.payload.peerName.trim() : ''
+        if (peerName) return note(`Hermes is waiting for an answer on ${peerName}. Answer this prompt directly on ${peerName} (install peerlink-control there to answer from Workstation).`)
+        return note(`Hermes asked for something only a person can answer (${ev.payload?.method}). This window cannot show that prompt, so it was declined. Open this conversation in Hermes Desktop and ask again.`)
+      }
       // What Hermes did by itself after the turn (its background review: a skill patched, a memory saved). It arrives once
       // the turn is over and is not part of the stored transcript, so it is kept as a row of its own while the conversation is open.
       if (ev.type === 'review.summary') {

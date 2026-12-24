@@ -23,6 +23,11 @@ export interface FxChecked extends FxChange { problem?: string; dir?: boolean; s
 /** What a listing says when its path is a file: the window then opens the folder it lies in, with the file selected. */
 export const NOT_A_FOLDER = 'This is a file, not a folder.'
 
+/** A row of Windows' own menu. `line`: a line between groups. `off`: shown but not usable. */
+export interface FxMenuItem { id: number; label: string; off?: boolean; line?: boolean; sub?: FxMenuItem[] }
+/** What `extract` opens. */
+export const ARCHIVES = new Set(['zip', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'cab', 'iso'])
+
 export interface FxPort {
   places(): Promise<FxPlaces>
   list(path: string): Promise<FxPacked>
@@ -44,6 +49,13 @@ export interface FxPort {
   drag(paths: string[]): void
   open(path: string): Promise<void>
   openWith(path: string): Promise<void>
+  /** Windows' own right-click menu for these, without what the explorer does itself. `runMenu` takes a row of the one read last. */
+  menu(paths: string[]): Promise<{ token: string; items: FxMenuItem[] }>
+  runMenu(token: string, item: number): Promise<void>
+  properties(paths: string[]): Promise<void>
+  /** Into a new folder beside the archive, or in `dir`. Answers the new folder. */
+  extract(id: string, path: string, dir?: string): Promise<string>
+  compress(id: string, paths: string[]): Promise<string>
   bytes(path: string): Promise<Uint8Array>
   /** Saves beside the source under a free name; `cropped` names it `<name>-cropped`. */
   saveImage(source: string, ext: string, bytes: Uint8Array, cropped?: boolean): Promise<string>

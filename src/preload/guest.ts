@@ -1,4 +1,5 @@
 import { ipcRenderer, webFrame } from 'electron'
+import { fileAccessScript } from '../shared/fileAccess'
 import { disableConditionalPasskeyScript } from '../shared/loginFill'
 
 /**
@@ -11,6 +12,12 @@ import { disableConditionalPasskeyScript } from '../shared/loginFill'
  * Workstation window, so main can offer to save or update the credential after sign-in succeeds).
  */
 void webFrame.executeJavaScript(disableConditionalPasskeyScript()).catch(() => {})
+
+// A page's own file pickers (not upload fields) keep Windows' window: see `shared/fileAccess.ts`.
+const fileKey = `f${Math.random().toString(36).slice(2)}`
+window.addEventListener(`${fileKey}ask`, () => { void ipcRenderer.invoke('upload:native-files', true).catch(() => {}).then(() => window.dispatchEvent(new Event(`${fileKey}ready`))) })
+window.addEventListener(`${fileKey}done`, () => { void ipcRenderer.invoke('upload:native-files', false).catch(() => {}) })
+void webFrame.executeJavaScript(fileAccessScript(fileKey)).catch(() => {})
 
 const USER_SELECTOR = 'input[type=email],input[autocomplete=username],input[autocomplete=email],input[name*=email i],input[id*=email i],input[name*=user i],input[id*=user i],input[name*=login i],input[id*=login i],input[type=text],input[type=tel]'
 

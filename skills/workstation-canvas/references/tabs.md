@@ -2,7 +2,7 @@
 
 An absent tag does not establish native Desktop: default to the ordinary relevant tools unless the user names Workstation or the task calls for a live canvas check. Do not quote the hidden tag to the user. `In view: a private tab` is not a selectable page (usually Settings); list tabs or clarify the target rather than pretending to read it.
 
-Workstation supports clarify, secret, sudo and vault prompts natively. Do not redirect those supported prompts to native Desktop. Unsupported connection/setup request types remain separate limitations; do not claim all native Desktop workflows exist here.
+Workstation supports clarify, secret, sudo and vault prompts natively. Do not redirect those supported prompts to native Desktop. A connect-an-app request (`manage_connections`) has its own card above the message field. Other setup requests may not be supported; do not claim all native Desktop workflows exist here.
 
 ## Open and select
 
@@ -19,6 +19,7 @@ Workstation supports clarify, secret, sudo and vault prompts natively. Do not re
 | `capabilities:skills`, `:plugins`, `:connectors`, `:toolsets` | Selects the initial section and updates an existing tab when its stored section changes; if the user manually changed the inner section, repeating the same stored request can leave that manual selection in place. `already open` alone does not establish which section is shown |
 | `memory`, `memory-wiki`, `security`, `obsidian` | Built-in plugin views, open/show only; opening does not prove backend installed or healthy |
 | `graph` | Permanent built-in graph, not drivable or closable |
+| Model Lab | Named in `canvas tabs` when the user has it open, but `canvas open model-lab` opens a website instead. See `references/surface-map.md` |
 | `chat` | Named in state, never opened/driven/read/closed by bridge callers |
 | Settings | Hidden and unreachable through canvas; use supported Hermes configuration tools, not an invented selector |
 
@@ -38,6 +39,15 @@ Ordinary addresses default to HTTPS. Use explicit `http://localhost:5173/` or an
 ## Popped-out windows of their own
 
 Both **browser tabs** and **file tabs** can pop out into their own windows (right-click tab -> Move to new window, or drag out onto another monitor; clean file tabs only — save edits first). A popped-out tab retains its number, live file slide/sheet state (`viewNote`), and session owner (`owner` travels across popout/dock moves). `canvas tabs` shows `(in browser window N)` and `shown there`. A background caller can drive or close its own popped-out tab as well as the shared mailbox exception, while unowned user tabs remain foreground-only. `canvas -t N read/save/look/click/fill/go/js/annotate` work under the same foreground/owner/claim rules as canvas tabs, and `canvas close` refuses a popped-out file tab with unsaved edits. `canvas show N` selects it in that window when caller rights allow. A shot requires a painted web/HTML tab shown in its own window. No CLI verb moves tabs between windows; the user does that in the UI. Moving recreates web `<webview>` guests, so web form drafts and back history may be lost while cookies persist.
+
+### Other tabs in a window of their own
+
+Terminals, Kanban, Model Lab, Project, conversations and plugin tabs can also be dragged off the strip or moved by the tab menu. They stay tabs of the main canvas: same number, same commands, same rules (`run`, `read` and `canvas kanban` were tested on them).
+
+- **`canvas tabs` does not say that such a tab is out.** Do not tell the user where it stands. They may see it while another tab is `(in view)`.
+- `canvas show N` raises its window without taking the keyboard, and answers `in view: N` although the canvas still shows another tab. It is not a failure.
+- `canvas open terminal` goes back to any open terminal, one that is out included. Name the tab with `-t N`, or use `--new`.
+- After an app restart they are back in the strip. The graph, Settings, Artifacts and Capabilities never leave it.
 
 ## Inspect built-in data honestly
 

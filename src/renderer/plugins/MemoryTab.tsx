@@ -4,6 +4,11 @@ import { useSessions } from '../sessions/useSessions'
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { ipcMessage } from '../ui/ipcMessage'
 import { openFile } from '../viewport/useTabs'
+import { askQuote } from '../../shared/askText'
+import { openBeside } from '../chat/panes'
+import { askSession } from '../sessions/rowActions'
+import { copyText, fileItems, useRowMenu } from '../ui/rowMenu'
+import { referenceFor } from '../viewport/projectLogic'
 
 type MemSection = 'builtin' | 'providers' | 'sessions'
 
@@ -130,6 +135,7 @@ export function MemoryTab() {
     { id: 'sessions', label: 'Session Search' }
   ]
 
+  const actions = useRowMenu()
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg" data-plugin-tab="memory">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 bg-sb pr-3 shadow-[inset_0_-1px_0_var(--ln-soft)]">
@@ -157,6 +163,7 @@ export function MemoryTab() {
         </div>
       </div>
 
+      {actions.menu}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-[1120px] space-y-5">
           <header className="flex flex-wrap items-start justify-between gap-3">
@@ -189,7 +196,7 @@ export function MemoryTab() {
                   const pct = Math.min(100, Math.round(store.usage_percent ?? (store.char_limit ? ((store.char_count ?? 0) / store.char_limit) * 100 : 0)))
                   const tone = pct >= 95 ? 'bg-rk' : pct >= 80 ? 'bg-ng' : 'bg-ac'
                   return (
-                    <div key={store.id} className="set-card p-4 space-y-2">
+                    <div key={store.id} className="set-card p-4 space-y-2" onContextMenu={e => actions.open(e, store.label, referenceFor(store.path, false), fileItems(store.path))}>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <FileText size={14} strokeWidth={1.5} className="text-ac" />
@@ -229,7 +236,7 @@ export function MemoryTab() {
                     ) : entries.map((entry, idx) => {
                       const entryKey = `${store.id}:${idx}`
                       return (
-                        <div key={idx} className="group/mem set-row relative pr-10 whitespace-pre-wrap text-sm leading-6 text-tx2">
+                        <div key={idx} className="group/mem set-row relative pr-10 whitespace-pre-wrap text-sm leading-6 text-tx2" onContextMenu={e => actions.open(e, 'Memory entry', () => askQuote(entry, store.filename), [{ icon: Copy, label: 'Copy entry', on: () => copyText(entry) }, { icon: FileText, label: 'Open its file', on: () => openFile(store.path) }])}>
                           {entry}
                           <button type="button" className="icon-btn absolute right-2 top-2 !h-6 !w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover/mem:opacity-100"
                             aria-label="Copy memory entry" title="Copy this memory entry to the clipboard"
@@ -369,7 +376,7 @@ export function MemoryTab() {
                 sessionHits.length === 0 ? <p className="px-4 py-6 text-sm text-tx3">No matching sessions found.</p> : sessionHits.map((hit, idx) => {
                   const sid = hit.session_id || hit.id || ''
                   return (
-                    <div key={sid || idx} className="set-row space-y-1.5">
+                    <div key={sid || idx} className="set-row space-y-1.5" onContextMenu={e => actions.open(e, hit.title || 'Session', () => askSession(sid, hit.title), [{ icon: MessageSquare, label: 'Open conversation', off: !sid, on: () => useSessions.getState().select(sid) }, { icon: MessageSquare, label: 'Open beside', off: !sid, on: () => openBeside(sid) }, { icon: Copy, label: 'Copy session ID', off: !sid, on: () => copyText(sid) }])}>
                       <div className="flex items-center gap-2">
                         <button type="button" className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-tx hover:text-ac" title="Open this conversation"
                           onClick={() => { if (sid) useSessions.getState().select(sid) }}>

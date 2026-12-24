@@ -1,20 +1,22 @@
-import { AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, ChevronRight, ClipboardPaste, Cloud, Columns2, Columns3, Copy, ExternalLink, FilePlus, Folder, FolderOpen, FolderPlus, FolderSearch, HardDrive, House, LayoutGrid, Link2, List, ListX, PanelTop, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Search, SquareTerminal, Star, Trash2, Undo2, X } from 'lucide-react'
+import { AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, ChevronRight, ClipboardPaste, Cloud, Columns2, Columns3, Copy, Folder, FolderSearch, HardDrive, House, LayoutGrid, Link2, List, ListX, PanelTop, Pin, PinOff, Plus, RotateCcw, Search, SquareTerminal, Star, X, ZoomIn } from 'lucide-react'
 import { type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ATTR, baseName, compileQuery, crumbs, type FxEntry, type FxSort, MAX_FOUND, parentOf, samePath, sizeText, sortEntries, thumbUrl, typeLabel, unpack } from '../../shared/explorer'
+import { matches } from '../../shared/picker'
 import { AskRow, ContextMenu, menuAt, type MenuAt, MenuLine, MenuRow } from '../ui/ContextMenu'
+import { holdPages } from '../ui/frame'
 import { bringHome, useHost } from '../ui/host'
+import { Menu } from '../ui/Menu'
 import { useTwoClick } from '../ui/twoClick'
-import { FileIcon, fileTypeMeta } from '../viewport/fileIcon'
 import { referenceFor } from '../viewport/projectLogic'
 import { openFile, openTerminal } from '../viewport/useTabs'
+import { EntryMenu, FolderMenu, SizeControls } from './EntryMenu'
+import { EntryIcon, kindKey, pathKey } from './icons'
 import { PlaceMenu } from './Places'
-import { activeTab, addTab, closeTab, copyFiles, createHere, type FxLive, type FxPane, type FxTab, type FxView, type FxWindow, go, liveOf, load, openExplorer, openOutside, openSearch, openWorkspace, pasteFiles, patchLive, patchTab, patchWindow, pick, placeName, renameFile, reopenTab, saveSearch, setQuery, showTab, step, toast, togglePanes, togglePin, transfer, trashFiles, undoLast, up, useExplorer, visible } from './useExplorer'
+import { activeTab, addTab, closeTab, copyFiles, createHere, type FxLive, type FxPane, type FxTab, type FxView, type FxWindow, go, liveOf, load, moveFolderTab, openExplorer, openOutside, openSearch, openWorkspace, pasteFiles, patchLive, patchTab, patchWindow, pick, placeName, renameFile, reopenTab, saveSearch, setQuery, setSizes, showTab, SIZES, step, stepSizes, tearTab, toast, togglePanes, togglePin, transfer, trashFiles, undoLast, up, useExplorer, visible } from './useExplorer'
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const
-const TONE = { ac: 'text-ac', nu: 'text-nu', ps: 'text-ps', ng: 'text-ng', rk: 'text-rk', muted: 'text-tx3' } as const
 const dim = (e: FxEntry) => (e.attr & (ATTR.hidden | ATTR.system) ? 'opacity-55' : '')
-export const EntryIcon = ({ e, size = 15 }: { e: Pick<FxEntry, 'dir' | 'path'>; size?: number }) =>
-  e.dir ? <Folder size={size} strokeWidth={1.5} className="shrink-0 fill-ac/20 text-ac" /> : <FileIcon path={e.path} size={size} className={`shrink-0 ${TONE[fileTypeMeta(e.path).tone]}`} />
+export { EntryIcon }
 
 const today = new Date().toDateString()
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
@@ -23,9 +25,9 @@ export const when = (ms: number) => { const d = new Date(ms); return d.toDateStr
 /** Windows' own picture of a file, or its icon while there is none. */
 export function Thumb({ e, px, icon }: { e: FxEntry; px: 96 | 256 | 512; icon: number }) {
   const [none, setNone] = useState(false)
-  const src = thumbUrl(e, px)
+  const src = thumbUrl(e, px), own = useExplorer(s => Boolean(s.icons[pathKey(e.path)] ?? s.icons[kindKey(e)]))
   useEffect(() => setNone(false), [src])
-  if (e.dir || none) return <EntryIcon e={e} size={icon} />
+  if (e.dir || none || own) return <EntryIcon e={e} size={icon} />
   return <img src={src} alt="" draggable={false} loading="lazy" decoding="async" className="max-h-full max-w-full rounded-sm object-contain" onError={() => setNone(true)} />
 }
 
@@ -104,13 +106,13 @@ const useRow = ({ tab, e, sel, onPress, onOpen, onMenu, onDrag }: RowProps) => {
 }
 const mark = (sel: boolean, cur: boolean, over: boolean) => (over ? 'bg-ac/25 shadow-[inset_0_0_0_1px_var(--ac)]' : sel ? 'is-sel' : cur ? 'shadow-[inset_0_0_0_1px_var(--ln2)]' : 'hover:bg-sf3')
 
-function DetailRow(p: RowProps & { width: number; height: number; under: string }) {
-  const { e, sel, cur, renaming, width, height, under } = p
+function DetailRow(p: RowProps & { width: number; height: number; under: string; text: number; icon: number }) {
+  const { e, sel, cur, renaming, width, height, under, text, icon } = p
   const { over, props } = useRow(p)
   const where = under && e.path.length > under.length + e.name.length + 2 ? e.path.slice(under.length + (under.endsWith('\\') ? 0 : 1), -e.name.length - 1) : ''
   return (
-    <div {...props} style={{ height }} className={`flex cursor-default select-none items-center gap-2 rounded px-2 text-sm text-tx ${mark(sel, cur, over)} ${dim(e)}`}>
-      <EntryIcon e={e} />
+    <div {...props} style={{ height, fontSize: text }} className={`flex cursor-default select-none items-center gap-2 rounded px-2 text-tx ${mark(sel, cur, over)} ${dim(e)}`}>
+      <EntryIcon e={e} size={icon} />
       {renaming ? <NameField tab={p.tab} e={e} /> : <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="truncate" title={e.name.length > 40 ? e.name : undefined}>{e.name}</span>{where ? <span className="min-w-0 flex-1 truncate text-xs text-tx3">{where}</span> : null}</span>}
       {e.attr & ATTR.cloud ? <Cloud size={12} strokeWidth={1.5} className="shrink-0 text-tx3" aria-label="Only in the cloud" /> : null}
       {e.attr & ATTR.link ? <Link2 size={12} strokeWidth={1.5} className="shrink-0 text-tx3" aria-label="Link" /> : null}
@@ -120,13 +122,13 @@ function DetailRow(p: RowProps & { width: number; height: number; under: string 
     </div>
   )
 }
-function Tile(p: RowProps & { size: number }) {
-  const { e, sel, cur, renaming, size } = p
+function Tile(p: RowProps & { size: number; text: number }) {
+  const { e, sel, cur, renaming, size, text } = p
   const { over, props } = useRow(p)
   return (
     <div {...props} style={{ width: size }} className={`flex cursor-default select-none flex-col gap-1.5 rounded p-1.5 ${mark(sel, cur, over)} ${dim(e)}`}>
       <div className={`flex items-center justify-center overflow-hidden rounded-sm ${e.dir ? '' : 'bg-sunk'}`} style={{ height: Math.round(size * 0.74) }}><Thumb e={e} px={size > 180 ? 512 : 256} icon={Math.round(size / 3.4)} /></div>
-      {renaming ? <NameField tab={p.tab} e={e} /> : <span className="line-clamp-2 h-9 break-all text-center text-sm text-tx" title={e.name}>{e.name}</span>}
+      {renaming ? <NameField tab={p.tab} e={e} /> : <span className="line-clamp-2 shrink-0 break-all text-center text-tx" style={{ fontSize: text, lineHeight: `${Math.round(text * 1.4)}px`, height: Math.round(text * 1.4) * 2 }} title={e.name}>{e.name}</span>}
     </div>
   )
 }
@@ -135,15 +137,16 @@ function Tile(p: RowProps & { size: number }) {
 function Column({ path, next, hidden, onGo }: { path: string; next: string; hidden: boolean; onGo(path: string, select?: string): void }) {
   const [rows, setRows] = useState<FxEntry[]>([])
   const { box, ref, view } = useBox()
-  const { from, to } = inView(view, rows.length, 28)
+  const { text, icon } = useExplorer(s => s.sizes), rowH = Math.max(28, icon + 8, Math.round(text * 1.5) + 8)
+  const { from, to } = inView(view, rows.length, rowH)
   useEffect(() => { let on = true; void window.fx!.list(path).then(p => { if (on) setRows(sortEntries(unpack(path, p), 'name', false).filter(e => hidden || !(e.attr & (ATTR.hidden | ATTR.system)))) }, () => { if (on) setRows([]) }); return () => { on = false } }, [path, hidden])
-  useEffect(() => { const at = rows.findIndex(e => samePath(e.path, next)); const el = box.current; if (el && at >= 0 && (at * 28 < el.scrollTop || at * 28 > el.scrollTop + el.clientHeight - 28)) el.scrollTop = at * 28 - el.clientHeight / 2 }, [box, rows, next])
+  useEffect(() => { const at = rows.findIndex(e => samePath(e.path, next)); const el = box.current; if (el && at >= 0 && (at * rowH < el.scrollTop || at * rowH > el.scrollTop + el.clientHeight - rowH)) el.scrollTop = at * rowH - el.clientHeight / 2 }, [box, rows, next, rowH])
   return (
     <div ref={ref} className="h-full w-[210px] shrink-0 overflow-y-auto border-r border-ln-soft p-1" aria-label={baseName(path)}>
-      <div style={{ height: rows.length * 28, paddingTop: from * 28 }}>
+      <div style={{ height: rows.length * rowH, paddingTop: from * rowH }}>
         {rows.slice(from, to).map(e => (
-          <button key={e.path} type="button" tabIndex={-1} className={`flex h-7 w-full items-center gap-2 rounded px-2 text-left text-sm text-tx ${samePath(e.path, next) ? 'bg-sf3' : 'hover:bg-sf3'} ${dim(e)}`} onClick={() => (e.dir ? onGo(e.path) : onGo(path, e.path))}>
-            <EntryIcon e={e} size={14} /><span className="min-w-0 flex-1 truncate">{e.name}</span>{e.dir ? <ChevronRight size={12} className="shrink-0 text-tx3" /> : null}
+          <button key={e.path} type="button" tabIndex={-1} style={{ height: rowH, fontSize: text }} className={`flex w-full items-center gap-2 rounded px-2 text-left text-tx ${samePath(e.path, next) ? 'bg-sf3' : 'hover:bg-sf3'} ${dim(e)}`} onClick={() => (e.dir ? onGo(e.path) : onGo(path, e.path))}>
+            <EntryIcon e={e} size={icon - 1} /><span className="min-w-0 flex-1 truncate">{e.name}</span>{e.dir ? <ChevronRight size={12} className="shrink-0 text-tx3" /> : null}
           </button>
         ))}
       </div>
@@ -174,7 +177,7 @@ function Home({ w, tab }: { w: FxWindow; tab: FxTab }) {
         )
       })) : null}
       {group('Folders', folders.map(path => <button key={path} type="button" className={card} title={path} onClick={() => go(tab.id, path)} onContextMenu={e => setMenu({ at: menuAt(e), path })}><EntryIcon e={{ dir: true, path }} size={18} /><span className="truncate text-sm text-tx">{placeName(path)}</span></button>))}
-      {workspaces.length ? group('Workspaces', workspaces.map(ws => <button key={ws.id} type="button" className={card} onClick={() => openWorkspace(w.id, ws.id)}><PanelTop size={18} strokeWidth={1.5} className="shrink-0 text-tx2" /><span className="truncate text-sm text-tx">{ws.name}</span></button>)) : null}
+      {workspaces.length && !w.pick ? group('Workspaces', workspaces.map(ws => <button key={ws.id} type="button" className={card} onClick={() => openWorkspace(w.id, ws.id)}><PanelTop size={18} strokeWidth={1.5} className="shrink-0 text-tx2" /><span className="truncate text-sm text-tx">{ws.name}</span></button>)) : null}
       {smart.length ? group('Saved searches', smart.map(x => <button key={x.id} type="button" className={card} title={`${x.query} in ${x.path}`} onClick={() => openSearch(tab.id, x)}><FolderSearch size={18} strokeWidth={1.5} className="shrink-0 text-tx2" /><span className="truncate text-sm text-tx">{x.name}</span></button>)) : null}
       {menu ? <PlaceMenu at={menu.at} path={menu.path} name={placeName(menu.path)} paneId={w.focus} onClose={() => setMenu(null)} /> : null}
     </div>
@@ -239,13 +242,33 @@ function Bar({ tab, live, side, onSide }: { tab: FxTab; live: FxLive; side: bool
 const HEADS: Array<[FxSort, string, string, number]> = [['mtime', 'Modified', 'w-[150px]', 430], ['type', 'Type', 'w-[120px]', 600], ['size', 'Size', 'w-[68px] justify-end', 0]]
 
 /** One folder tab. Files let go on it go into its folder; held over it for a moment they open it, to be put into a folder further in. */
+const FOLDER_TAB = 'application/x-hw-folder-tab'
+let draggedTab = '' // read on every move over a strip; the drag itself only tells its type until it is let go
+/** The drag ends here: a tab that goes to another window is drawn anew there, and its own `dragend` never comes. */
+const dropFolderTab = (paneId: string, over?: string, after?: boolean) => { const id = draggedTab; draggedTab = ''; holdPages(false); moveFolderTab(id, paneId, over, after) }
+const isFolderTab = (e: DragEvent) => Boolean(draggedTab) && e.dataTransfer.types.includes(FOLDER_TAB)
 function FolderTab({ w, pane, t, on, focused, onMenu }: { w: FxWindow; pane: FxPane; t: FxTab; on: boolean; focused: boolean; onMenu(e: MouseEvent): void }) {
   const { over, drop } = useDrop(t.path)
   useEffect(() => { if (!over || on) return; const timer = setTimeout(() => showTab(pane.id, t.id), 700); return () => clearTimeout(timer) }, [over, on, pane.id, t.id])
   const name = t.path ? placeName(t.path) : 'Home', Icon = t.deep ? FolderSearch : t.path ? Folder : House
+  const host = useHost()
+  const [slot, setSlot] = useState<'before' | 'after' | null>(null)
+  const half = (e: DragEvent) => { const b = e.currentTarget.getBoundingClientRect(); return e.clientX > b.x + b.width / 2 ? 'after' : 'before' }
   return (
-    <div role="tab" data-fx-tab={t.id} aria-selected={on} className={`group flex min-w-[90px] max-w-[190px] cursor-default items-center gap-1.5 px-2.5 text-sm ${over ? 'bg-ac/25 text-tx' : on ? `bg-bg text-tx ${focused ? 'shadow-[inset_0_-2px_0_var(--ac)]' : 'shadow-[inset_0_-2px_0_var(--ln2)]'}` : 'text-tx2 hover:bg-sf3'}`} title={t.path || 'Home'}
-      onClick={() => showTab(pane.id, t.id)} onAuxClick={ev => { if (ev.button === 1) closeTab(w.id, pane.id, t.id) }} onContextMenu={onMenu} {...drop}>
+    <div role="tab" data-fx-tab={t.id} aria-selected={on} className={`group relative flex min-w-[90px] max-w-[190px] cursor-default items-center gap-1.5 px-2.5 text-sm ${over ? 'bg-ac/25 text-tx' : on ? `bg-bg text-tx ${focused ? 'shadow-[inset_0_-2px_0_var(--ac)]' : 'shadow-[inset_0_-2px_0_var(--ln2)]'}` : 'text-tx2 hover:bg-sf3'}`} title={`${t.path || 'Home'}\nDrag to move it, or out for a window of its own`}
+      onClick={() => showTab(pane.id, t.id)} onAuxClick={ev => { if (ev.button === 1) closeTab(w.id, pane.id, t.id) }} onContextMenu={onMenu} {...drop}
+      draggable onDragStart={e => { draggedTab = t.id; e.dataTransfer.setData(FOLDER_TAB, t.id); e.dataTransfer.effectAllowed = 'move'; holdPages(true) }}
+      onDragOver={e => { if (!isFolderTab(e)) { drop.onDragOver?.(e); return } e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; setSlot(draggedTab === t.id ? null : half(e)) }}
+      onDragLeave={() => { setSlot(null); drop.onDragLeave?.() }}
+      onDrop={e => { setSlot(null); if (!isFolderTab(e)) { drop.onDrop?.(e); return } e.preventDefault(); e.stopPropagation(); dropFolderTab(pane.id, t.id, half(e) === 'after') }}
+      onDragEnd={e => {
+        draggedTab = ''; holdPages(false)
+        if (e.dataTransfer.dropEffect !== 'none') return // it landed on a strip
+        const { clientX: x, clientY: y } = e
+        if (x < 0 || y < 0 || x > host.innerWidth || y > host.innerHeight) tearTab(t.id, 'outside')
+        else { const b = e.currentTarget.closest('[data-fx-window]')?.getBoundingClientRect(); if (b && (x < b.x || y < b.y || x > b.right || y > b.bottom)) tearTab(t.id, { x, y }) }
+      }}>
+      {slot ? <span aria-hidden="true" className={`pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-ac ${slot === 'before' ? '-left-px' : '-right-px'}`} /> : null}
       <Icon size={13} strokeWidth={1.5} className="shrink-0 text-tx3" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <button type="button" className="shrink-0 rounded-sm text-tx3 opacity-0 hover:text-tx focus-visible:opacity-100 group-hover:opacity-100" aria-label={`Close ${name}`} onClick={ev => { ev.stopPropagation(); closeTab(w.id, pane.id, t.id) }}><X size={12} /></button>
@@ -263,7 +286,7 @@ function TabMenu({ w, pane, t, at, onClose }: { w: FxWindow; pane: FxPane; t: Fx
     <ContextMenu at={at} label={`Tab ${t.path ? placeName(t.path) : 'Home'}`} onClose={onClose}>
       {t.path ? <><AskRow text={referenceFor(t.path, true)} onClose={onClose} /><MenuLine /></> : null}
       <MenuRow icon={PanelTop} label="Duplicate tab" onPick={act(() => addTab(pane.id, t.path))} />
-      <MenuRow icon={AppWindow} label="Open in new window" onPick={act(() => void openExplorer(t.path))} />
+      {w.pick ? null : pane.tabs.length > 1 || beside ? <MenuRow icon={AppWindow} label="Move to new window" onPick={act(() => tearTab(t.id, { x: at.x + 120, y: at.y + 90 }))} /> : <MenuRow icon={AppWindow} label="Open in new window" onPick={act(() => void openExplorer(t.path))} />}
       <MenuRow icon={Columns2} label="Open in the other pane" onPick={act(() => {
         if (beside) { addTab(beside.id, t.path); return }
         togglePanes(w.id)
@@ -288,10 +311,11 @@ function TabMenu({ w, pane, t, at, onClose }: { w: FxWindow; pane: FxPane; t: Fx
   )
 }
 
-export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; only: boolean }) {
+/** `onChoose`: in a file picker (`w.pick`) a file is chosen, not opened. */
+export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: FxPane; only: boolean; onChoose?(e?: FxEntry): void }) {
   const tab = activeTab(pane)
   const live = useExplorer(s => s.live[tab.id]) ?? liveOf(tab.id)
-  const rows = useMemo(() => visible(live, tab, w.hidden), [live.entries, tab.query, tab.deep, tab.by, tab.desc, w.hidden]) // eslint-disable-line react-hooks/exhaustive-deps -- a selection must not sort twenty thousand rows again
+  const rows = useMemo(() => visible(live, tab, w.hidden).filter(e => e.dir || !w.pick || (!e.name.endsWith('.hwdownload') && (!w.only || matches(e.name, w.only)))), [live.entries, tab.query, tab.deep, tab.by, tab.desc, w.hidden, w.only]) // eslint-disable-line react-hooks/exhaustive-deps -- a selection must not sort twenty thousand rows again
   const { box, ref, view } = useBox()
   const width = view.w
   const [menu, setMenu] = useState<{ at: MenuAt; e: FxEntry | null; picked: FxEntry[] } | null>(null) // `picked`: what it was opened on. Hermes or a late rename may change the selection under it.
@@ -301,25 +325,37 @@ export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; onl
   const typed = useRef({ text: '', at: 0 })
   const focused = w.focus === pane.id
   const grid = tab.view === 'grid', columns = tab.view === 'columns' && !tab.deep
-  const rowH = w.compact || columns ? 28 : 36, tileH = Math.round(w.tile * 0.74) + 54
+  const { text, icon } = useExplorer(s => s.sizes)
+  const rowH = Math.max(w.compact || columns ? 28 : 36, icon + 8, Math.round(text * 1.5) + 8), tileH = Math.round(w.tile * 0.74) + 18 + Math.round(text * 1.4) * 2
   const per = grid ? Math.max(1, Math.floor((width - 12) / (w.tile + 6))) : 1
   const size = grid ? tileH : rowH
   const { from, to } = inView(view, Math.ceil(rows.length / per), size)
   const { over, drop } = useDrop(tab.path)
+  // Ctrl and the wheel, as in Windows: the thumbnails in their view, the text and icons elsewhere. By hand, because React listens passively and the page would zoom too.
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
+  const hold = useCallback((el: HTMLDivElement | null) => { ref(el); setListEl(el) }, [ref])
+  useEffect(() => {
+    if (!listEl) return
+    const onWheel = (ev: WheelEvent) => { if (!ev.ctrlKey || !ev.deltaY) return; ev.preventDefault(); ev.stopPropagation(); const by = ev.deltaY < 0 ? 1 : -1; if (grid) patchWindow(w.id, { tile: Math.max(96, Math.min(256, w.tile + by * 16)) }); else stepSizes(by) }
+    listEl.addEventListener('wheel', onWheel, { passive: false })
+    return () => listEl.removeEventListener('wheel', onWheel)
+  }, [listEl, grid, w.id, w.tile])
   let bad = ''
   try { compileQuery(tab.query) } catch (e) { bad = (e as Error).message }
 
   const reveal = (at: number) => { const el = box.current, y = Math.floor(at / per) * size; if (el && at >= 0) { if (y < el.scrollTop) el.scrollTop = y; else if (y + size > el.scrollTop + el.clientHeight) el.scrollTop = y + size - el.clientHeight + 8 } }
   // A folder opened, a file made or a file found: its row comes into sight. Another folder starts at its top.
-  useEffect(() => { const at = live.cur ? rows.findIndex(e => e.path === live.cur) : -1; if (at >= 0) reveal(at); else if (box.current) box.current.scrollTop = 0 }, [live.path, live.rename]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const at = live.cur ? rows.findIndex(e => e.path === live.cur) : -1; if (at >= 0) reveal(at); else if (box.current) box.current.scrollTop = 0 }, [live.path, live.rename, live.seek]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const one = Boolean(w.pick && !w.pick.multi) // a picker asked for one item
   const open = (e: FxEntry, side: boolean) => {
     if (e.dir) { if (side) addTab(pane.id, e.path, false); else go(tab.id, e.path); return }
+    if (w.pick) { onChoose?.(e); return }
     if (side) openOutside(e.path); else { openFile(e.path); bringHome() }
   }
   const press = (ev: MouseEvent, e: FxEntry) => {
     box.current?.focus({ preventScroll: true })
-    pick(tab.id, e.path, ev.shiftKey ? 'range' : ev.ctrlKey ? 'toggle' : 'one', rows)
+    pick(tab.id, e.path, one ? 'one' : ev.shiftKey ? 'range' : ev.ctrlKey ? 'toggle' : 'one', rows)
     if (columns && e.dir && !ev.shiftKey && !ev.ctrlKey) go(tab.id, e.path)
   }
   const openMenu = (ev: MouseEvent, e: FxEntry | null) => { const at = menuAt(ev); if (e && !live.sel.has(e.path)) pick(tab.id, e.path, 'one', rows); if (!e) patchLive(tab.id, { sel: new Set() }); setMenu({ at, e, picked: e ? chosen() : [] }) }
@@ -329,16 +365,17 @@ export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; onl
 
   const onKey = (ev: KeyboardEvent) => {
     const at = rows.findIndex(e => e.path === live.cur), key = ev.key, ctrl = ev.ctrlKey || ev.metaKey
-    const move = (to: number) => { const e = rows[Math.max(0, Math.min(rows.length - 1, to))]; if (e) { pick(tab.id, e.path, ev.shiftKey ? 'range' : 'one', rows); reveal(rows.indexOf(e)) } }
+    const move = (to: number) => { const e = rows[Math.max(0, Math.min(rows.length - 1, to))]; if (e) { pick(tab.id, e.path, ev.shiftKey && !one ? 'range' : 'one', rows); reveal(rows.indexOf(e)) } }
     const page = Math.max(1, Math.floor((box.current?.clientHeight ?? 400) / size) - 1) * per
     const acts: Record<string, () => void> = ctrl ? {
-      a: () => patchLive(tab.id, { sel: new Set(rows.map(e => e.path)) }), c: () => void copyFiles(paths(), false), x: () => void copyFiles(paths(), true), v: () => void pasteFiles(tab.path), z: () => void undoLast(),
+      a: () => { if (!one) patchLive(tab.id, { sel: new Set(rows.map(e => e.path)) }) }, c: () => void copyFiles(paths(), false), x: () => void copyFiles(paths(), true), v: () => void pasteFiles(tab.path), z: () => void undoLast(),
       t: () => (ev.shiftKey ? reopenTab(pane.id) : addTab(pane.id, tab.path)), w: () => closeTab(w.id, pane.id, tab.id), n: () => (ev.shiftKey ? void createHere(tab.id, 'folder') : void openExplorer(tab.path)), r: () => void load(tab.id, true),
+      '=': () => stepSizes(1), '+': () => stepSizes(1), '-': () => stepSizes(-1), 0: () => setSizes({ text: SIZES.text.usual, icon: SIZES.icon.usual }),
       f: () => focusIn('[data-fx-search]'), l: () => (box.current?.closest('[data-fx-pane]')?.querySelector<HTMLElement>('[data-fx-crumbs]')?.click())
     } : ev.altKey ? { ArrowLeft: () => step(tab.id, 'back'), ArrowRight: () => step(tab.id, 'fwd'), ArrowUp: () => up(tab.id) } : {
       ArrowDown: () => move(at < 0 ? 0 : at + per), ArrowUp: () => move(at < 0 ? 0 : at - per), PageDown: () => move(at + page), PageUp: () => move(at - page), Home: () => move(0), End: () => move(rows.length - 1),
       ...(grid ? { ArrowRight: () => move(at + 1), ArrowLeft: () => move(at - 1) } : columns ? { ArrowRight: () => { if (rows[at]?.dir) go(tab.id, rows[at].path) }, ArrowLeft: () => up(tab.id) } : {}),
-      Enter: () => { for (const e of chosen().slice(0, 10)) open(e, false) }, Backspace: () => step(tab.id, 'back'), F2: () => { if (live.cur) patchLive(tab.id, { rename: live.cur }) }, F5: () => void load(tab.id, true),
+      Enter: () => { if (w.pick && chosen().some(e => !e.dir)) { if (!ev.repeat) onChoose?.() } else for (const e of chosen().slice(0, 10)) open(e, false) }, Backspace: () => step(tab.id, 'back'), F2: () => { if (live.cur) patchLive(tab.id, { rename: live.cur }) }, F5: () => void load(tab.id, true),
       Delete: () => { const all = paths(); if (all.length && !ev.repeat && two.confirm(all.join('|'))) void trashFiles(all) }, ' ': () => patchWindow(w.id, { preview: !w.preview })
     }
     const act = acts[ctrl ? key.toLowerCase() : key]
@@ -358,13 +395,13 @@ export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; onl
   const sum = picked.reduce((a, e) => a + e.size, 0)
   const shared = (e: FxEntry): Omit<RowProps, 'e'> => ({ tab, sel: live.sel.has(e.path), cur: live.cur === e.path, renaming: live.rename === e.path, onPress: press, onOpen: open, onMenu: openMenu, onDrag: x => { const all = paths(); window.fx!.drag(all.includes(x.path) ? all : [x.path]) } })
   const list = (
-    <div ref={ref} tabIndex={0} role="listbox" aria-multiselectable="true" aria-label={tab.path ? `Files in ${baseName(tab.path)}` : 'Files'} aria-activedescendant={live.cur ? `fx-${tab.id}-${live.cur}` : undefined} data-fx-list
+    <div ref={hold} tabIndex={0} role="listbox" aria-multiselectable="true" aria-label={tab.path ? `Files in ${baseName(tab.path)}` : 'Files'} aria-activedescendant={live.cur ? `fx-${tab.id}-${live.cur}` : undefined} data-fx-list
       className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto px-1.5 py-1 outline-none ${over ? 'bg-ac/10' : ''}`} onKeyDown={onKey} onContextMenu={e => openMenu(e, null)} {...drop}
       onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.fxSpace) patchLive(tab.id, { sel: new Set(), cur: null }) }}>
       <div data-fx-space="1" style={{ height: Math.ceil(rows.length / per) * size, paddingTop: from * size }}>
         {grid
-          ? Array.from({ length: Math.max(0, to - from) }, (_, i) => <div key={from + i} data-fx-space="1" className="flex gap-1.5" style={{ height: tileH }}>{rows.slice((from + i) * per, (from + i + 1) * per).map(e => <Tile key={e.path} e={e} size={w.tile} {...shared(e)} />)}</div>)
-          : rows.slice(from, to).map(e => <DetailRow key={e.path} e={e} width={columns ? 0 : width} height={rowH} under={tab.deep ? tab.path : ''} {...shared(e)} />)}
+          ? Array.from({ length: Math.max(0, to - from) }, (_, i) => <div key={from + i} data-fx-space="1" className="flex gap-1.5" style={{ height: tileH }}>{rows.slice((from + i) * per, (from + i + 1) * per).map(e => <Tile key={e.path} e={e} size={w.tile} text={text} {...shared(e)} />)}</div>)
+          : rows.slice(from, to).map(e => <DetailRow key={e.path} e={e} width={columns ? 0 : width} height={rowH} under={tab.deep ? tab.path : ''} text={text} icon={icon} {...shared(e)} />)}
       </div>
       {!rows.length && !live.busy ? (
         <div className="absolute inset-x-0 top-14 px-6 text-center text-sm text-tx3">
@@ -375,11 +412,10 @@ export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; onl
   )
 
   const menuTab = tabMenu && pane.tabs.find(t => t.id === tabMenu.id)
-  const e = menu?.e ?? null, held = menu?.picked ?? [], heldPaths = held.map(x => x.path), many = held.length > 1, act = (fn: () => void) => () => { setMenu(null); fn() }
-  const pinned = useExplorer(s => s.pins.some(p => samePath(p, e?.dir ? e.path : tab.path)))
   return (
     <section data-fx-pane className={`flex min-w-0 flex-1 flex-col ${only ? '' : focused ? 'bg-bg' : 'bg-bg2'}`} onMouseDownCapture={() => { if (!focused) patchWindow(w.id, { focus: pane.id }) }} onFocusCapture={() => { if (!focused) patchWindow(w.id, { focus: pane.id }) }}>
-      <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-ln-soft bg-sb" role="tablist" aria-label="Folders">
+      <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-ln-soft bg-sb" role="tablist" aria-label="Folders"
+        onDragOver={ev => { if (isFolderTab(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move' } }} onDrop={ev => { if (isFolderTab(ev)) { ev.preventDefault(); dropFolderTab(pane.id) } }}>
         {pane.tabs.map(t => <FolderTab key={t.id} w={w} pane={pane} t={t} on={t.id === tab.id} focused={focused} onMenu={ev => { ev.preventDefault(); ev.stopPropagation(); setTabMenu({ at: menuAt(ev), id: t.id }) }} />)}
         <button type="button" className="icon-btn my-auto ml-1 !h-6 !w-6 shrink-0" aria-label="New folder tab" title="New tab (Ctrl+T)" onClick={() => addTab(pane.id, tab.path)}><Plus size={13} strokeWidth={1.6} /></button>
       </div>
@@ -406,53 +442,12 @@ export function ExplorerPane({ w, pane, only }: { w: FxWindow; pane: FxPane; onl
         <span className="flex-1" />
         {tab.deep && tab.query.trim() && !bad ? <button type="button" className="flex shrink-0 items-center gap-1 hover:text-tx" title="Keep this search in the sidebar. It runs again each time you open it." onClick={() => { saveSearch(tab, tab.query); toast('Search saved to the sidebar') }}><Star size={12} strokeWidth={1.5} />Save search</button> : null}
         {grid ? <input type="range" min={96} max={256} step={16} value={w.tile} aria-label="Thumbnail size" title="Thumbnail size" className="w-24 accent-[var(--ac)]" onChange={ev => patchWindow(w.id, { tile: Number(ev.target.value) })} /> : null}
+        <Menu bare up width={236} title="Text and icon size" tip="Text and icon size (Ctrl+wheel over the list)" icon={<ZoomIn size={13} strokeWidth={1.5} />}>{() => <SizeControls />}</Menu>
       </footer>
 
-      {menu ? (
-        <ContextMenu at={menu.at} label={e ? e.name : baseName(tab.path)} onClose={() => setMenu(null)}>
-          {e ? (
-            <>
-              {many ? null : e.dir ? (
-                <><MenuRow icon={FolderOpen} label="Open" hint="Enter" onPick={act(() => go(tab.id, e.path))} /><MenuRow icon={PanelTop} label="Open in new tab" onPick={act(() => addTab(pane.id, e.path))} /><MenuRow icon={AppWindow} label="Open in new window" onPick={act(() => void openExplorer(e.path))} /></>
-              ) : (
-                <><MenuRow icon={PanelTop} label="Open in canvas" hint="Enter" onPick={act(() => { openFile(e.path); bringHome() })} /><MenuRow icon={ExternalLink} label="Open in its own app" onPick={act(() => openOutside(e.path))} /><MenuRow icon={ExternalLink} label="Open with…" onPick={act(() => void window.fx!.openWith(e.path))} /></>
-              )}
-              <AskRow text={held.map(x => referenceFor(x.path, x.dir)).join('')} onClose={() => setMenu(null)} />
-              <MenuLine />
-              <MenuRow icon={Scissors} label="Cut" hint="Ctrl+X" onPick={act(() => void copyFiles(heldPaths, true))} />
-              <MenuRow icon={Copy} label="Copy" hint="Ctrl+C" onPick={act(() => void copyFiles(heldPaths, false))} />
-              {!many && e.dir ? <MenuRow icon={ClipboardPaste} label="Paste into folder" onPick={act(() => void pasteFiles(e.path))} /> : null}
-              <MenuRow icon={Copy} label={many ? 'Copy paths' : 'Copy path'} onPick={act(() => void window.shell.copy(heldPaths.join('\n')))} />
-              <MenuLine />
-              {many ? null : <MenuRow icon={Pencil} label="Rename" hint="F2" onPick={act(() => patchLive(tab.id, { rename: e.path }))} />}
-              {!many && e.dir ? <MenuRow icon={pinned ? PinOff : Pin} label={pinned ? 'Unpin' : 'Pin to sidebar'} onPick={act(() => togglePin(e.path))} /> : null}
-              {!many && e.dir ? <MenuRow icon={SquareTerminal} label="Terminal here" onPick={act(() => { void openTerminal(e.path); bringHome() })} /> : null}
-              {tab.deep && !many ? <MenuRow icon={FolderOpen} label="Go to its folder" onPick={act(() => go(tab.id, e.path.slice(0, -e.name.length), e.path))} /> : null}
-              {many ? null : <MenuRow icon={FolderOpen} label="Show in Windows Explorer" onPick={act(() => void window.files.reveal(e.path))} />}
-              <MenuLine />
-              <MenuRow icon={Trash2} danger label={two.armed === heldPaths.join('|') ? `Click again to recycle ${many ? held.length : 'it'}` : many ? `Move ${held.length} to Recycle Bin` : 'Move to Recycle Bin'} hint="Del" onPick={() => { if (two.confirm(heldPaths.join('|'))) { setMenu(null); void trashFiles(heldPaths) } }} />
-            </>
-          ) : (
-            <>
-              <AskRow text={referenceFor(tab.path, true)} onClose={() => setMenu(null)} />
-              <MenuLine />
-              <MenuRow icon={FolderPlus} label="New folder" hint="Ctrl+Shift+N" onPick={act(() => void createHere(tab.id, 'folder'))} />
-              <MenuRow icon={FilePlus} label="New text file" onPick={act(() => void createHere(tab.id, 'file'))} />
-              <MenuRow icon={ClipboardPaste} label="Paste" hint="Ctrl+V" onPick={act(() => void pasteFiles(tab.path))} />
-              <MenuRow icon={Undo2} label="Undo" hint="Ctrl+Z" onPick={act(() => void undoLast())} />
-              <MenuLine />
-              <MenuRow icon={Rows3} label="Comfortable rows" current={!w.compact} onPick={act(() => patchWindow(w.id, { compact: !w.compact }))} />
-              <MenuRow icon={Folder} label="Show hidden files" current={w.hidden} onPick={act(() => { patchLive(tab.id, { sel: new Set(), cur: null }); patchWindow(w.id, { hidden: !w.hidden }) })} />
-              {(['name', 'mtime', 'type', 'size'] as const).map(by => <MenuRow key={by} label={`Sort by ${{ name: 'name', mtime: 'date modified', type: 'type', size: 'size' }[by]}`} current={tab.by === by} onPick={act(() => patchTab(tab.id, { by, desc: by === 'mtime' || by === 'size' }))} />)}
-              <MenuLine />
-              <MenuRow icon={pinned ? PinOff : Pin} label={pinned ? 'Unpin this folder' : 'Pin this folder'} onPick={act(() => togglePin(tab.path))} />
-              <MenuRow icon={SquareTerminal} label="Terminal here" onPick={act(() => { void openTerminal(tab.path); bringHome() })} />
-              <MenuRow icon={Copy} label="Copy path" onPick={act(() => void window.shell.copy(tab.path))} />
-              <MenuRow icon={RefreshCw} label="Refresh" hint="F5" onPick={act(() => void load(tab.id, true))} />
-            </>
-          )}
-        </ContextMenu>
-      ) : null}
+      {menu ? (menu.e
+        ? <EntryMenu at={menu.at} w={w} pane={pane} tab={tab} e={menu.e} held={menu.picked} onOpenPick={() => onChoose?.(menu.e!)} onClose={() => setMenu(null)} />
+        : <FolderMenu at={menu.at} w={w} tab={tab} all={() => rows.map(x => x.path)} onClose={() => setMenu(null)} />) : null}
       {tabMenu && menuTab ? <TabMenu w={w} pane={pane} t={menuTab} at={tabMenu.at} onClose={() => setTabMenu(null)} /> : null}
     </section>
   )

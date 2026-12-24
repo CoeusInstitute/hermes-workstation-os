@@ -6,6 +6,7 @@ import { type Palette, usePalette } from '../graph/colours'
 import { arc, assignWedges, capLattice, dot, norm, placeCaps, type Vec3 } from '../graph/layout'
 import { redrawOnRestore } from '../graph/view'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
+import { useHost } from '../ui/host'
 
 export interface VaultGraphNode {
   id: string
@@ -333,6 +334,7 @@ export default function VaultGraph3D({
   const [onScreen, setOnScreen] = useState(true)
   const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches))
   const wrap = useRef<HTMLDivElement>(null)
+  const host = useHost()
   const labelRefs = useRef(new Map<string, HTMLElement>())
 
   const byId = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
@@ -342,7 +344,7 @@ export default function VaultGraph3D({
 
   useEffect(() => {
     const el = wrap.current
-    const io = el && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting)) : null
+    const io = el && typeof IntersectionObserver !== 'undefined' ? new host.IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting)) : null
     if (el) io?.observe(el)
     const offFocus = subscribeWindowFocus(f => setAway(!f))
     const mq = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null
@@ -353,7 +355,7 @@ export default function VaultGraph3D({
       offFocus()
       mq?.removeEventListener?.('change', onMotion)
     }
-  }, [])
+  }, [host])
 
   const bindRef = (key: string) => (el: HTMLElement | null) => {
     if (el) labelRefs.current.set(key, el)
@@ -369,6 +371,7 @@ export default function VaultGraph3D({
       ) : (
         <>
           <Canvas
+            key={host === window ? 'here' : 'away'} // it watches its size in the window it was made in
             flat
             frameloop="demand"
             dpr={[1, 2]}

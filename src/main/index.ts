@@ -9,10 +9,13 @@ import { hardenWebviews } from './browser'
 import { registerClipboardHistoryIpc } from './clipboardHistory'
 import { faviconResponse, registerFaviconUrl, setFaviconDir } from './favicons'
 import { assertSafeLocalPath } from './files'
+import { initPicker, pickOpen } from './picker'
+import { registerUploadIpc } from './uploads'
 import { probeAnnotateFrame, type FrameProbeRequest } from './annotateFrame'
 import { hermesCheckout, hermesHome } from './attach'
 import { readZipBinaryEntry } from './filePreview'
 import { registerExplorerIpc, stopExplorer, thumbResponse } from './explorer'
+import { fileTypes, handedOver, offerFileTypes, setFileTypes } from './fileTypes'
 import { registerFileIpc } from './files-ipc'
 import { type GatewayHost, startGateway } from './gateway'
 import { registerGraphIpc } from './graph/ipc'
@@ -44,7 +47,9 @@ import { capturePreviewContents, type CaptureRect, type CaptureViewport } from '
 import { invalidateSettingsCaches, registerSettingsIpc } from './settings'
 import { spellCheckAllText } from './spellcheck'
 import { EMPTY_STORED_FILES } from '../shared/sessionFiles'
-import { readSessionCost, readSessionCostBreakdown, readSessionCosts, readSessionFigures, readSessionFiles } from './stats'
+import { isPeerNoiseSession, parsePeerEnvelope } from '../shared/peerJobs'
+import { hermesFetchJson } from './hermesHttp'
+import { readPeerControlAudit, readPeerSessionMeta, readSessionCost, readSessionCostBreakdown, readSessionCosts, readSessionFigures, readSessionFiles } from './stats'
 import { profileName, startStreamDeck, streamDeckUrl } from './streamdeck'
 import { registerSysInfoIpc } from './sysinfo'
 import { startTabBridge } from './tabBridge'
@@ -82,8 +87,11 @@ app.setAppUserModelId('institute.coeus.hermes-workstation-os') // a toast needs 
 app.commandLine?.appendSwitch('disk-cache-size', String(150 * 1024 * 1024))
 // A second launch (a click on the pin while the app runs) must do nothing but focus the first: it used to start its own tab
 // bridge and overwrite the token file with a port that died a moment later.
-const primary = app.requestSingleInstanceLock()
+// What it was asked to open goes along: the arguments themselves can arrive changed.
+const primary = app.requestSingleInstanceLock({ open: app.isPackaged ? handedOver(process.argv) : [] })
 if (!primary) app.quit()
+// Files opened with the Workstation from Windows wait here until the window asks for them.
+const toOpen: Array<{ path: string; dir: boolean }> = primary && app.isPackaged ? handedOver(process.argv) : []
 
 // Nothing reached disk when main threw: keep the last 256 KB of errors in userData/main.log. A rejection is logged and the app goes on;
 // an uncaught exception is logged and then shown in Electron's own box (a listener alone would silence it).
@@ -458,6 +466,44 @@ ipcMain.handle('stats:costs', event => { fromMainWindow(event); return readSessi
 ipcMain.handle('models:catalog', (event, force?: unknown) => { fromMainWindow(event); return modelCatalog(force === true) })
 ipcMain.handle('stats:figures', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' ? readSessionFigures(id) : {} })
 ipcMain.handle('stats:files', (event, id: unknown) => { fromMainWindow(event); return isLocalInstance() && typeof id === 'string' && id ? readSessionFiles(id) : EMPTY_STORED_FILES })
+ipcMain.handle('stats:peer-sessions', async event => {
+  fromMainWindow(event)
+  if (!isLocalInstance()) return { sessions: [], meta: {} }
+  const meta = readPeerSessionMeta()
+  try {
+    const res = await hermesFetchJson<{ sessions?: Array<Record<string, any>> }>('/api/sessions?source=api_server&limit=100&order=recent', { timeoutMs: 12_000 })
+    const rows = Array.isArray(res?.sessions) ? res.sessions : []
+    const sessions = rows.filter(r => typeof r?.id === 'string' && r.id).map(r => {
+      const id = String(r.id)
+      const m = meta[id]
+      const preview = typeof r.preview === 'string' ? r.preview : undefined
+      const env = parsePeerEnvelope(preview)
+      const peerFrom = m?.from ?? env.from
+      const peerBody = m?.firstBody ?? (env.body || undefined)
+      const peerNoise = m ? m.isNoise : isPeerNoiseSession({ title: r.title, preview, kind: env.kind })
+      return {
+        session_id: id,
+        title: typeof r.title === 'string' ? r.title : '',
+        source: 'api_server',
+        model: typeof r.model === 'string' ? r.model : '',
+        message_count: Number(r.message_count ?? 0) || 0,
+        running: false,
+        pinned: Boolean(r.pinned),
+        started_at: Number(r.started_at ?? 0) || 0,
+        ...(Number(r.last_active ?? r.started_at ?? 0) ? { last_active_at: Number(r.last_active ?? r.started_at) } : {}),
+        ...(preview ? { preview } : {}),
+        ...(typeof r.cwd === 'string' && r.cwd ? { cwd: r.cwd } : {}),
+        ...(peerFrom ? { peerFrom } : {}),
+        ...(peerBody ? { peerBody } : {}),
+        ...(peerNoise ? { peerNoise: true } : {})
+      }
+    })
+    return { sessions, meta }
+  } catch {
+    return { sessions: [], meta }
+  }
+})
+ipcMain.handle('stats:peer-audit', event => { fromMainWindow(event); return isLocalInstance() ? readPeerControlAudit() : {} })
 
 // Attachments: files chosen in a dialog or dropped on the window; main reads them so the renderer never touches the disk.
 async function stagePaths(paths: string[]) {
@@ -481,7 +527,7 @@ async function stagePaths(paths: string[]) {
 ipcMain.handle('attach:pick', async event => {
   fromMainWindow(event)
   if (!win) return []
-  const picked = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] })
+  const picked = await pickOpen(win, { title: 'Attach files', properties: ['openFile', 'multiSelections'] })
   return stagePaths(picked.canceled ? [] : picked.filePaths)
 })
 
@@ -519,7 +565,7 @@ ipcMain.on('tabs:warm-sessions', (event, list: unknown) => {
       }))
   } catch { /* ignore */ }
 })
-ipcMain.handle('url:open', (event, url: unknown) => { fromAppWindow(event); return /^https?:\/\//i.test(String(url)) ? shell.openExternal(String(url)) : Promise.resolve() })
+ipcMain.handle('url:open', (event, url: unknown) => { fromAppWindow(event); return /^(?:https?:\/\/|obsidian:\/\/open\?)/i.test(String(url)) ? shell.openExternal(String(url)) : Promise.resolve() })
 ipcMain.handle('logins:list', event => { fromAppWindow(event); return listLogins() })
 ipcMain.handle('logins:save', (event, input: unknown) => { fromAppWindow(event); return saveLogin((input ?? {}) as Record<string, unknown>) })
 ipcMain.handle('logins:remove', (event, id: unknown) => { fromAppWindow(event); return typeof id === 'string' ? removeLogin(id) : false })
@@ -753,7 +799,7 @@ ipcMain.handle('bookmarks:import-html', async event => {
   fromAppWindow(event)
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (!owner) return { canceled: true, items: [] }
-  const picked = await dialog.showOpenDialog(owner, { title: 'Import bookmarks (the HTML file a browser exports)', filters: [{ name: 'Bookmark files', extensions: ['html', 'htm'] }, { name: 'All files', extensions: ['*'] }], properties: ['openFile'] })
+  const picked = await pickOpen(owner, { title: 'Import bookmarks (the HTML file a browser exports)', filters: [{ name: 'Bookmark files', extensions: ['html', 'htm'] }, { name: 'All files', extensions: ['*'] }], properties: ['openFile'] })
   return picked.canceled || !picked.filePaths[0] ? { canceled: true, items: [] } : readBookmarksFile(picked.filePaths[0])
 })
 
@@ -894,7 +940,20 @@ ipcMain.handle('popout:handoff', async (event, pins: unknown, url: unknown) => {
 })
 app.on('before-quit', () => { popouts.setQuitting(); floats.setQuitting(true) })
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
+app.on('second-instance', (_event, _argv, _cwd, data) => {
+  const open = (data as { open?: unknown } | null)?.open
+  if (Array.isArray(open)) toOpen.push(...handedOver(['', ...open.map(o => String((o as { path?: unknown })?.path ?? ''))]))
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.focus()
+  if (toOpen.length) win.webContents.send('file:handed-over')
+})
+ipcMain.handle('file:handed-over', event => { fromMainWindow(event); return toOpen.splice(0) })
+ipcMain.handle('file-types:get', event => { fromMainWindow(event); return fileTypes(process.execPath, app.isPackaged) })
+ipcMain.handle('file-types:set', async (event, on: unknown) => { fromMainWindow(event); if (!app.isPackaged) throw new Error('A development copy is not offered to Windows.'); await setFileTypes(process.execPath, on === true); return fileTypes(process.execPath, true) })
+// Windows lets only the user choose, in its own Settings, on the page of this program.
+ipcMain.handle('file-types:choose', event => { fromMainWindow(event); return shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent('Hermes Workstation')}`) })
+if (primary && app.isPackaged) void app.whenReady().then(() => offerFileTypes(process.execPath)).catch(note('file types'))
 hardenWebviews(app, () => win, isAppWindow, undefined, ev => voiceControlMain?.emitPtt(ev), c => popouts.slotOf(c), () => {
   if (!pageMenuPopup.isVisible()) return false
   pageMenuPopup.hide()
@@ -902,6 +961,8 @@ hardenWebviews(app, () => win, isAppWindow, undefined, ev => voiceControlMain?.e
 }, c => floats.nameOf(c))?.registerIpc(ipcMain)
 registerGraphIpc(ipcMain, fromMainWindow)
 registerFileIpc(ipcMain, () => win, isAppWindow)
+initPicker(ipcMain, () => win)
+registerUploadIpc(ipcMain)
 registerExplorerIpc(ipcMain, () => win, () => floats.focused())
 registerTerminalIpc(ipcMain, () => win)
 registerSysInfoIpc(ipcMain, fromMainWindow)

@@ -95,7 +95,7 @@ export function registerTabDragIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: TabDr
 
     const tab = cleanPopoutTab(rawTab)
     if (!tab) return { outcome: 'ignored' }
-    const options = opts && typeof opts === 'object' ? opts as { outside?: unknown; singleTabPopout?: unknown; at?: unknown } : {}
+    const options = opts && typeof opts === 'object' ? opts as { outside?: unknown; above?: unknown; singleTabPopout?: unknown; at?: unknown } : {}
     const point = deps.cursorPoint()
 
     const candidates: DropWindowCandidate<{ window: AppWindowLike; slot: string | null }>[] = []
@@ -110,7 +110,8 @@ export function registerTabDragIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: TabDr
       })
     }
 
-    const hit = pickDropTargetWindow(point, candidates)
+    // `above`: let go over its own window, which stands above every other one since the press on the tab. What is behind it takes nothing.
+    const hit = options.above === true ? null : pickDropTargetWindow(point, candidates)
     if (hit && !hit.window.isDestroyed()) {
       const transfer: TabTransfer = { tab }
       if (hit.slot) deps.onMergedToPopout?.(hit.slot, tab)

@@ -1,4 +1,4 @@
-import { AlertTriangle, AppWindow, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, ExternalLink, FlaskConical, FolderOpen, FolderTree, Globe, KanbanSquare, Layers, LayoutGrid, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
+import { AlertTriangle, AppWindow, ArrowRightToLine, BookmarkPlus, Bot, Building2, ChevronDown, Clipboard, CopyPlus, Download, ExternalLink, Files, FlaskConical, FolderOpen, FolderTree, Globe, Info, KanbanSquare, Layers, LayoutGrid, Link2, ListX, Mail, MessageSquare, Moon, Orbit, Pin, PinOff, Plus, Puzzle, RefreshCw, RotateCcw, Settings, SquareArrowOutDownLeft, SquareTerminal, Trash2, User, X } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BROWSER_PROFILES } from '../../shared/browserProfiles'
 import { isRunnable } from '../../shared/canvasFiles'
@@ -22,11 +22,15 @@ import { Modal } from '../ui/Modal'
 import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import { MAIL } from './mail'
+import { holdPages } from '../ui/frame'
+import { bringUp } from '../ui/host'
 import { compactTabMeta } from './tabCompact'
+import { canFloatTab, TabFloat, tabFloat } from './TabFloat'
 import { terminalFor } from './terminalRegistry'
-import { activate, applyLoadout, close, dropIndex, knownFavicon, openArtifacts, openCapabilities, openFile, openKanban, openMail, openModelLab, openPlugin, openProject, openTerminal, openWeb, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
+import { activate, applyLoadout, close, dropIndex, hasClosed, knownFavicon, notClosed, openArtifacts, openCapabilities, openFile, openKanban, openMail, openModelLab, openPlugin, openProject, openTerminal, openWeb, reopenClosed, savers, type Tab, tabProfile, tabTitle, useTabs } from './useTabs'
 import { useWorkflowRecord } from './useWorkflowRecord'
 import { forCanvas, inExplorer, isMediaPlaying, webviewFor } from './webviews'
+import { ipcMessage } from '../ui/ipcMessage'
 
 // Lazy-load heavy optional canvas tabs so neither cold boot nor browser popout windows parse CodeMirror, xterm, settings, chat or plugin views until opened.
 const CapabilitiesTab = lazy(() => import('../plugins/CapabilitiesTab').then(m => ({ default: m.CapabilitiesTab })))
@@ -100,6 +104,11 @@ function TabIcon({ tab, prominent = false, darkInvert = false, lightInvert = fal
                         : tab.kind === 'settings' ? <Settings size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" /> : null
 }
 
+/** A tab that can take a window of its own is drawn through it; the others stand in the canvas as they are. */
+function Floating({ tab, on, onClose, children }: { tab: Tab; on: boolean; onClose(): void; children: React.ReactNode }) {
+  return on ? <TabFloat tab={tab} title={tab.kind === 'chat' ? <ChatTabLabel tab={tab} /> : tabTitle(tab)} icon={<TabIcon tab={tab} />} onClose={onClose}>{children}</TabFloat> : <>{children}</>
+}
+
 type PageTab = Extract<Tab, { kind: 'web' | 'mail' }>
 type PopoutableTab = Extract<Tab, { kind: 'web' | 'mail' | 'file' }>
 const isPageTab = (tab: Tab | undefined): tab is PageTab => tab?.kind === 'web' || tab?.kind === 'mail'
@@ -108,9 +117,11 @@ const isPopoutableTab = (tab: Tab | undefined): tab is PopoutableTab => isPageTa
 /** The canvas, or with `popout` the whole of a popped-out window of its own (revisions 51 & 99): the same strip with
  *  browser and file tabs, a plain new-tab button, a button that hands the tab in view back to the canvas, and the window's own buttons. */
 export function Viewport({ graph, popout = false }: { graph: React.ReactNode | ((active: boolean) => React.ReactNode); popout?: boolean }) {
-  const { tabs: allTabs, active, dirty, fresh } = useTabs()
+  const { tabs: allTabs, active, dirty, fresh, out } = useTabs()
   // A popout window shows browser and file tabs only (its store still starts with the graph entry, which is never drawn there).
   const tabs = useMemo(() => (popout ? allTabs.filter(isPopoutableTab) : allTabs), [allTabs, popout])
+  // What the strip shows: a tab in a window of its own is there, not here (`TabFloat.tsx`).
+  const stripTabs = useMemo(() => tabs.filter(t => !out[t.id]), [tabs, out])
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   useEffect(() => { if (tabMenu) document.querySelector<HTMLElement>('[data-tab-menu] [role=menuitem]')?.focus() }, [tabMenu]) // Escape and the arrows work at once, whatever row is first
   const loadouts = useLoadouts(s => s.loadouts)
@@ -208,7 +219,9 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
 
   // Unsaved file tabs and a terminal that is running something ask first; everything else closes at once.
   const requestClose = (id: string) => {
-    if (useTabs.getState().dirty[id] || terminalFor(id)?.busy()) { activate(id); setAsking(id) } else close(id)
+    if (!useTabs.getState().dirty[id] && !terminalFor(id)?.busy()) return close(id)
+    if (useTabs.getState().out[id]) { tabFloat(id)?.dock(); bringUp() } // the question stands here
+    activate(id); setAsking(id)
   }
 
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set([active]))
@@ -228,7 +241,8 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   const owner = useTabs(st => st.owner)
   const activeAgentTabs = useSyncExternalStore(subscribeAgentUse, getAgentUseSnapshot)
   const recordingTabId = useWorkflowRecord(st => st.tabId)
-  const mounted = (id: string) => seen.has(id) || id === active || Boolean(warm[id])
+  const mounted = (id: string) => seen.has(id) || id === active || Boolean(warm[id]) || Boolean(out[id])
+  const inView = (id: string) => id === active || Boolean(out[id])
   // Record when background tabs are warmed by Hermes so they also become eligible for idle sleep once unused.
   const prevWarm = useRef<Record<string, boolean>>({})
   useEffect(() => {
@@ -345,7 +359,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
     }
     holdMovedTab(tab.id)
     const ok = await window.shell.popout.open(travelling(tab), at).catch(() => false)
-    if (ok) close(tab.id)
+    if (ok) { close(tab.id); notClosed(tab.id) }
     else toast('This tab was not moved to a window of its own. At most eight popout windows can be open.')
   }
   // From a popout window, back into the Workstation's canvas.
@@ -356,12 +370,12 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
       return
     }
     const ok = await window.shell.popout.dock(travelling(tab)).catch(() => false)
-    if (ok) close(tab.id)
+    if (ok) { close(tab.id); notClosed(tab.id) }
     else toast('This tab was not moved: the Workstation window did not take it.')
   }
   // Completes a dragged browser or file tab that was not dropped onto a tab strip: merges into another open window under the cursor,
   // repositions a single-tab popout window on empty desktop, or pops out into a new window.
-  const finishTabDrag = async (tab: PopoutableTab, outside: boolean) => {
+  const finishTabDrag = async (tab: PopoutableTab, outside: boolean, above = false) => {
     if (tab.kind === 'file' && useTabs.getState().dirty[tab.id]) {
       if (outside) toast('Save your edits first before moving this file to another window.')
       return
@@ -372,14 +386,14 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
       return
     }
     const pageCount = useTabs.getState().tabs.filter(t => t.kind !== 'graph').length
-    const res = await dropAt(travelling(tab), { outside, singleTabPopout: Boolean(popout && pageCount === 1) }).catch(() => ({ outcome: 'ignored' as const }))
+    const res = await dropAt(travelling(tab), { outside, above, singleTabPopout: Boolean(popout && pageCount === 1) }).catch(() => ({ outcome: 'ignored' as const }))
     if (res.outcome === 'merged' || res.outcome === 'opened') {
       holdMovedTab(tab.id)
-      close(tab.id)
+      close(tab.id); notClosed(tab.id)
     } else if (res.outcome === 'claimed') {
       if (useTabs.getState().tabs.some(t => t.id === tab.id)) {
         holdMovedTab(tab.id)
-        close(tab.id)
+        close(tab.id); notClosed(tab.id)
       }
     } else if (res.outcome === 'full') {
       toast('This tab was not moved to a window of its own. At most eight popout windows can be open.')
@@ -389,8 +403,9 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
   useEffect(() => window.shell.popout.onTabTransferred?.(({ tabId }) => {
     dragId.current = null
     setMark(null)
+    holdPages(false) // the tab goes before its `dragend` comes
     holdMovedTab(tabId)
-    close(tabId)
+    close(tabId); notClosed(tabId)
   }) ?? (() => {}), [])
 
   // Same actions for the window's keydown and for keys the main process forwards from a focused web page.
@@ -510,7 +525,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
     if (dragId.current || !e.dataTransfer.types.includes(TAB_DRAG)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
-    const last = tabs[tabs.length - 1]
+    const last = stripTabs[stripTabs.length - 1]
     if (last) setMark(m => (m?.id === last.id && m.after ? m : { id: last.id, after: true }))
   }
   const onTailDrop = (e: React.DragEvent) => {
@@ -540,7 +555,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
           onDragOver={onTailDragOver}
           onDrop={onTailDrop}
           onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMark(null) }}>
-          {tabs.map(tab => {
+          {stripTabs.map(tab => {
             const title = tabTitle(tab)
             const compactMeta = compactTabMeta(tab)
             const compact = compactMeta?.label ?? null
@@ -571,6 +586,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 onDragStart={e => {
                   if (pressedButton.current) { e.preventDefault(); return } // the Close button is a click, never a drag
                   dragId.current = tab.id
+                  holdPages(true) // a page under the pointer must not take the drop
                   e.dataTransfer.setData(TAB_DRAG, tab.id)
                   e.dataTransfer.effectAllowed = 'move'
                   if (isPopoutableTab(tab) && !(tab.kind === 'file' && useTabs.getState().dirty[tab.id])) void window.shell.popout.dragStart?.(travelling(tab)).catch(() => {})
@@ -609,16 +625,20 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                     if (res?.ok && res.tab) useTabs.getState().receiveTab(res.tab, res.insertIndex ?? insertAt)
                   }).catch(() => {})
                 }}
-                // A browser or file tab let go outside the window merges into another open window under the pointer, or pops out into a new window.
+                // Let go off the strip, over the canvas or outside the window, a tab goes into a window of its own there. A page or file merges into another open window under the pointer.
                 onDragEnd={e => {
                   dragId.current = null
                   setMark(null)
+                  holdPages(false)
                   const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight
+                  // Well clear of the strip, so a sloppy reorder stays one. A popout's only tab is that window already.
+                  const row = e.currentTarget.closest('[role=tablist]')?.getBoundingClientRect(), clear = 44
+                  const off = !outside && Boolean(row && (e.clientY > row.bottom + clear || e.clientX > row.right + clear || e.clientX < row.left - clear)) && !(popout && stripTabs.length === 1)
                   // Only call dropAt when no HTML5 tab strip accepted the drop (dropEffect === 'none'); when dropEffect === 'move',
                   // the target window's onDrop claims activeDrag directly so we must not race-cancel it here.
                   if (isPopoutableTab(tab) && e.dataTransfer.dropEffect === 'none') {
-                    void finishTabDrag(tab, outside)
-                  }
+                    void finishTabDrag(tab, outside || off, off)
+                  } else if (!popout && canFloatTab(tab) && e.dataTransfer.dropEffect === 'none' && (outside || off)) tabFloat(tab.id)?.dropped(e)
                 }}
                 onContextMenu={e => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: tab.id }) }}
                 onClick={() => activate(tab.id)}
@@ -846,10 +866,12 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
           <>
             {/* A page under the pointer takes its own clicks: this layer is what a click beside the menu lands on. */}
             <div className="fixed inset-0 z-[49]" onMouseDown={done} onContextMenu={e => { e.preventDefault(); done() }} />
-            <div role="menu" aria-label="Tab actions" data-tab-menu className="menu-panel fixed z-50 w-60"
-              style={{ left: Math.max(4, Math.min(tabMenu.x, window.innerWidth - 244)), top: Math.max(4, Math.min(tabMenu.y + 6, window.innerHeight - 280)) }}
+            <div role="menu" aria-label="Tab actions" data-tab-menu className="menu-panel fixed z-50 w-60 overflow-y-auto"
+              ref={el => { if (el) { el.style.maxHeight = `${window.innerHeight - 16}px`; el.style.top = `${Math.max(8, Math.min(tabMenu.y + 6, window.innerHeight - el.offsetHeight - 8))}px` } }}
+              style={{ left: Math.max(4, Math.min(tabMenu.x, window.innerWidth - 244)), top: tabMenu.y + 6 }}
               onKeyDown={e => menuKeys(e, done)}>
               {isPopoutableTab(tab) ? row(<AppWindow {...ICON} />, 'Move to new window', 'Move this tab into a window of its own. Dragging the tab out of the window does the same.', () => void moveToWindow(tab)) : null}
+              {!popout && tab && canFloatTab(tab) ? row(<AppWindow {...ICON} />, 'Move to new window', 'Put this tab in a window of its own, for any screen. What runs in it goes on. Dragging the tab out of the window does the same.', () => tabFloat(tab.id)?.moveOut()) : null}
               {tab ? <AskRow text={tab.kind === 'web' && /^https?:/.test(tab.url) ? askPage(tabTitle(tab), tab.url) : tab.kind === 'file' ? referenceFor(tab.path, false) : askAbout(`the ${tabTitle(tab)} tab in the canvas`)} onClose={done} /> : null}
               {popout ? row(<SquareArrowOutDownLeft {...ICON} />, 'Move back into the canvas', "Move this tab back into the Workstation's canvas.", () => void moveToCanvas(tab)) : null}
               {tab?.kind === 'file' ? (
@@ -858,8 +880,26 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                   {isRunnable(tab.path) ? null : row(<ExternalLink {...ICON} />, 'Open in its own app', 'Open this file in the default Windows app.', () => void window.files.openExternal(tab.path).catch(() => {}))}
                   {row(<FolderOpen {...ICON} />, 'Reveal in Explorer', 'Show this file in File Explorer.', () => void window.files.reveal(tab.path).catch(() => {}))}
                   {row(<Clipboard {...ICON} />, 'Copy path', 'Copy the full path of this file.', () => void window.shell.copy(tab.path))}
+                  {window.fx ? row(<ExternalLink {...ICON} />, 'Open with…', 'Choose a program for this file.', () => void window.fx!.openWith(tab.path).catch(e => toast(ipcMessage(e)))) : null}
+                  {row(<Files {...ICON} />, 'Copy file', 'Copy the file itself, to paste it in a folder or a mail.', () => void window.files.copyFile(tab.path).then(ok => { if (ok) toast('File copied') }).catch(e => toast(ipcMessage(e))))}
+                  {row(<Download {...ICON} />, 'Save a copy…', 'Save a copy of this file in another folder.', () => void window.files.saveCopy(tab.path).then(saved => { if (saved) toast('Saved copy') }).catch(e => toast(ipcMessage(e))))}
+                  {window.fx ? row(<Info {...ICON} />, 'Properties', "Show Windows' properties of this file.", () => void window.fx!.properties([tab.path]).catch(e => toast(ipcMessage(e)))) : null}
                 </>
               ) : null}
+              {tab && isPageTab(tab) ? (
+                <>
+                  <div className="divider my-1" />
+                  {mounted(tab.id) ? row(<RefreshCw {...ICON} />, 'Reload', 'Load this page again.', () => { try { webviewFor(tab.id)?.reload() } catch { /* it has not loaded yet */ } }) : null}
+                  {/^https?:/.test(tab.url ?? '') ? (
+                    <>
+                      {tab.kind === 'web' ? row(<CopyPlus {...ICON} />, 'Duplicate tab', 'Open this page in another tab.', () => { useTabs.getState().openWeb(tab.url, false, true, undefined, tabProfile(tab)) }) : null}
+                      {row(<Link2 {...ICON} />, 'Copy address', "Copy this page's address.", () => void window.shell.copy(tab.url!).then(ok => { if (ok) toast('Address copied') }))}
+                      {row(<ExternalLink {...ICON} />, 'Open in default browser', 'Open this page in the browser Windows uses.', () => void window.shell.openUrl(tab.url!))}
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+              {tab?.kind === 'terminal' ? row(<CopyPlus {...ICON} />, 'New terminal here', 'Open another PowerShell in the same starting folder.', () => { openTerminal(tab.cwd) }) : null}
               {tab?.kind === 'web' ? (() => {
                 const other = tabProfile(tab) === 'work' ? 'personal' : 'work'
                 const label = BROWSER_PROFILES[other].label
@@ -884,6 +924,19 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
               {sleepableOthers.length > 0 ? row(<Moon {...ICON} />, `Sleep inactive tabs (${sleepableOthers.length})`, 'Unload background tabs (excluding kept-awake, dirty, and playing tabs) to free RAM.', () => { sleepTabs(sleepableOthers.map(t => t.id)); toast(`Slept ${sleepableOthers.length} inactive ${sleepableOthers.length === 1 ? 'tab' : 'tabs'}`) }) : null}
               {tab?.kind === 'graph' ? null : <div className="divider my-1" />}
               {tab?.kind === 'graph' ? null : row(<X {...ICON} />, 'Close tab', 'Close this tab', () => requestClose(tabMenu.id))}
+              {(() => {
+                // Tabs that would ask (unsaved edits, a busy terminal) stay: a row that closes many never throws anything away.
+                const at = stripTabs.findIndex(t => t.id === tabMenu.id), idle = (t: Tab) => t.kind !== 'graph' && !dirty[t.id] && !terminalFor(t.id)?.busy()
+                const others = stripTabs.filter(t => t.id !== tabMenu.id && idle(t)), right = stripTabs.slice(at + 1).filter(idle)
+                const shut = (list: Tab[]) => () => { activate(tabMenu.id); for (const t of list) close(t.id) }
+                return (
+                  <>
+                    {others.length ? row(<ListX {...ICON} />, `Close other tabs (${others.length})`, 'Close every tab but this one. Tabs with unsaved edits or a running command stay.', shut(others)) : null}
+                    {right.length && right.length < others.length ? row(<ArrowRightToLine {...ICON} />, `Close tabs to the right (${right.length})`, 'Close the tabs after this one. Tabs with unsaved edits or a running command stay.', shut(right)) : null}
+                    {hasClosed() ? row(<RotateCcw {...ICON} />, 'Reopen closed tab', 'Open the tab that was closed last.', reopenClosed) : null}
+                  </>
+                )
+              })()}
             </div>
           </>
         )
@@ -891,6 +944,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
       {tabs.map(tab => (
         <div key={tab.id} role="tabpanel" hidden={tab.id !== active} className="min-h-0 flex-1">
           <div className="h-full">
+            <Floating tab={tab} on={!popout && canFloatTab(tab)} onClose={() => requestClose(tab.id)}>
             <ErrorBoundary name={tabTitle(tab)}>
               <Suspense fallback={null}>
               {tab.kind === 'graph' ? (mounted(tab.id) ? (typeof graph === 'function' ? graph(tab.id === active) : graph) : null)
@@ -899,16 +953,16 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 // Settings reads Hermes's configuration when first shown, not at start for a tab that was merely left open.
                 : tab.kind === 'settings' ? (mounted(tab.id) ? <SettingsTab /> : null)
                 : tab.kind === 'artifacts' ? (mounted(tab.id) ? <ArtifactsTab /> : null)
-                : tab.kind === 'project' ? (mounted(tab.id) ? <ProjectTab active={tab.id === active} /> : null)
-                : tab.kind === 'chat' ? (mounted(tab.id) ? <ChatPane tab={tab} active={tab.id === active} /> : null)
+                : tab.kind === 'project' ? (mounted(tab.id) ? <ProjectTab active={inView(tab.id)} /> : null)
+                : tab.kind === 'chat' ? (mounted(tab.id) ? <ChatPane tab={tab} active={inView(tab.id)} /> : null)
                 : tab.kind === 'capabilities' ? (mounted(tab.id) ? <CapabilitiesTab initialTab={tab.section} /> : null)
                 : tab.kind === 'model-lab' ? (mounted(tab.id) ? <ModelLabTab /> : null)
-                : tab.kind === 'kanban' ? (mounted(tab.id) ? <KanbanTab active={tab.id === active} /> : null)
+                : tab.kind === 'kanban' ? (mounted(tab.id) ? <KanbanTab active={inView(tab.id)} /> : null)
                 : tab.kind === 'plugin' ? (mounted(tab.id) ? (() => {
                   const def = pluginTabById(tab.pluginId)
                   const builtinView = tab.pluginId === 'memory-wiki' ? <MemoryWikiTab />
                     : tab.pluginId === 'memory' ? <MemoryTab />
-                      : tab.pluginId === 'obsidian' ? <ObsidianTab active={tab.id === active} />
+                      : tab.pluginId === 'obsidian' ? <ObsidianTab active={inView(tab.id)} />
                         : tab.pluginId === 'security' ? <SecurityTab /> : null
                   const view = builtinView ?? (def?.manifest ? <DynamicPluginTab manifest={def.manifest} /> : null)
                   // A tab kept from an older build, or a registry entry with no view here, is never drawn as another plugin's page.
@@ -917,10 +971,11 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                   return <p className="px-6 py-10 text-center text-sm text-tx3">This Workstation has no view for the plugin tab "{tab.pluginId}". Close the tab.</p>
                 })() : null)
                   // A terminal's shell starts when the tab is first shown, like a page, and then keeps running while hidden.
-                  : tab.kind === 'terminal' ? (mounted(tab.id) ? <TerminalTab tab={tab} active={tab.id === active} /> : null)
+                  : tab.kind === 'terminal' ? (mounted(tab.id) ? <TerminalTab tab={tab} active={inView(tab.id)} /> : null)
                   : mounted(tab.id) ? <BrowserTab tab={tab} active={tab.id === active} /> : null}
               </Suspense>
             </ErrorBoundary>
+            </Floating>
           </div>
         </div>
       ))}

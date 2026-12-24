@@ -56,6 +56,7 @@ function harden() {
     let ua = ses.getUserAgent()
     const contents: any = Object.assign(new EventEmitter(), {
       id, session: ses, getType: () => type, isDestroyed: () => false, hostWebContents: null,
+      debugger: Object.assign(new EventEmitter(), { isAttached: () => false, attach: () => {}, sendCommand: async () => ({}) }), // every real page has one; uploads listen on it
       getUserAgent: () => ua, setUserAgent: (u: string) => { ua = u },
       setWindowOpenHandler: (fn: any) => { handler = fn },
       loadURL: vi.fn(async () => {})

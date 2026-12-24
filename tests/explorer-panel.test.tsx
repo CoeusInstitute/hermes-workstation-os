@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hostMenuPayload } from '../src/main/pageMenu'
 import { cropPixels, dragCrop } from '../src/renderer/explorer/imageTools'
-import { loadPlaces, moved, movePin, placeName, togglePin, useExplorer } from '../src/renderer/explorer/useExplorer'
+import { loadPlaces, MAX_WINDOWS, moved, moveFolderTab, movePin, placeName, tearTab, togglePin, useExplorer } from '../src/renderer/explorer/useExplorer'
 import { EdgeBar } from '../src/renderer/ui/DragBar'
 import { SpellMenu } from '../src/renderer/ui/SpellMenu'
 import { FITTED, fitScale, hold, zoomTo } from '../src/renderer/ui/Stage'
@@ -160,4 +160,36 @@ it('a key pressed in the explorer is not for the canvas behind it, but the wheel
   expect(at('page')).toEqual([false, true]) // main reports a key pressed in the preview's page
   expect(at('in')).toEqual([true, true]) // the list has the focus: what main reports now is the wheel over a canvas page
   expect(at('out')).toEqual([true, false])
+})
+
+describe('folder tabs that move (revision 126)', () => {
+  const tab = (id: string) => ({ id, path: `C:\\${id}`, back: [], forward: [], view: 'details' }) as never
+  const win = (id: string, ...panes: string[][]) => ({ id, frame: { x: 200, y: 100, w: 800, h: 600 }, place: null, workspace: null, pick: null, focus: `${id}0`, panes: panes.map((tabs, i) => ({ id: `${id}${i}`, tabs: tabs.map(tab), active: tabs[0] })) }) as never
+  const shown = () => useExplorer.getState().windows.map(w => w.panes.map(p => p.tabs.map(t => (t.id === p.active ? `${t.id}*` : t.id)).join(' ')))
+  const live = (...ids: string[]) => Object.fromEntries(ids.map(id => [id, { entries: [], picked: [] }])) as never
+  beforeEach(() => useExplorer.setState({ windows: [win('A', ['a', 'b', 'c']), win('B', ['d'], ['e'])], live: live('a', 'b', 'c', 'd', 'e') }))
+  it('changes places on its own strip', () => {
+    moveFolderTab('c', 'A0', 'a')
+    expect(shown()[0]).toEqual(['c* a b'])
+  })
+  it('goes to another window, and a pane or window it leaves empty goes with it', () => {
+    moveFolderTab('d', 'A0', 'b', true)
+    expect(shown()).toEqual([['a b d* c'], ['e*']])
+    moveFolderTab('e', 'A0')
+    expect(shown()).toEqual([['a b d c e*']])
+  })
+  it('gets a window with that folder alone; the only folder of a window just moves it', () => {
+    tearTab('b', { x: 900, y: 400 })
+    expect(shown()).toEqual([['a* c'], ['d*', 'e*'], ['b*']])
+    expect(useExplorer.getState().windows[2].frame).toMatchObject({ x: 810, y: 350 })
+    tearTab('b', { x: 500, y: 300 })
+    expect(shown()).toHaveLength(3)
+    expect(useExplorer.getState().windows[2].frame).toMatchObject({ x: 410, y: 250 })
+  })
+  it('stays where it is when no more windows can be open', () => {
+    useExplorer.setState({ windows: Array.from({ length: MAX_WINDOWS }, (_, i) => win(`W${i}`, [`t${i}`, `u${i}`])) })
+    tearTab('t0', { x: 900, y: 400 })
+    expect(shown()).toHaveLength(MAX_WINDOWS)
+    expect(shown()[0]).toEqual(['t0* u0'])
+  })
 })

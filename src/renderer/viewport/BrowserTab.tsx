@@ -1,5 +1,5 @@
 import type { WebviewTag } from 'electron'
-import { AlertTriangle, ArrowLeft, ArrowRight, Bot, Building2, Calendar, ChevronDown, ChevronUp, Clock, ExternalLink, Globe, Hand, KeyRound, LogIn, Mail, MessageSquare, Minus, Plus, RotateCw, Search, Star, Upload, User, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Bot, Building2, Calendar, ChevronDown, ChevronUp, Clock, ExternalLink, FolderDown, Globe, Hand, KeyRound, LogIn, Mail, MessageSquare, Minus, Plus, RotateCw, Search, Star, Upload, User, Wand2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { BROWSER_PROFILES, partitionForProfile, type BrowserProfile } from '../../shared/browserProfiles'
@@ -1152,6 +1152,9 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
             onClick={toggleStar}
           >
             <Star size={14} strokeWidth={1.5} className={isBookmarked ? 'fill-current' : ''} />
+          </button>
+          <button type="button" className={icon} aria-label="Open the Downloads folder" title="Open the Downloads folder" onClick={() => void window.files.openDownloads().catch(() => {})}>
+            <FolderDown size={14} strokeWidth={1.5} />
           </button>
           {KeyMenu}
           {/* Annotate hands its pins to a conversation's message field; from a browser window of its own they go to the Workstation window's (useAnnotate). */}

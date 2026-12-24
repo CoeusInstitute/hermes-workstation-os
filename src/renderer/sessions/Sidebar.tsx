@@ -1,4 +1,4 @@
-import { Activity, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CirclePause, CircleDollarSign, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, KanbanSquare, Layers, List, ListOrdered, type LucideIcon, Mail, MessageSquare, MessageSquarePlus, Monitor, Plug, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, Unplug, X, Zap } from 'lucide-react'
+import { Activity, AppWindow, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CircleDollarSign, CirclePause, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, KanbanSquare, Layers, List, ListOrdered, Mail, MessageSquare, MessageSquarePlus, Monitor, PanelTop, Plug, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, type LucideIcon, Unplug, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { HermesInstance, SessionHit } from '../../shared/types'
 import { queuedSettlement, type TurnState } from '../chat/reduceTurn'
@@ -8,16 +8,17 @@ import { Orb } from '../context/Orb'
 import { orbFor } from '../context/orbMap'
 import { PLUGIN_TABS, usePluginTabs } from '../plugins/registry'
 import { terminalReady } from '../viewport/terminalRegistry'
-import { openArtifacts, openCapabilities, openKanban, openModelLab, openPlugin, openProject, openSettings, openTerminal, openWeb, useTabs } from '../viewport/useTabs'
+import { openArtifacts, openCapabilities, openKanban, openModelLab, openPlugin, openProject, openSettings, openTerminal, openWeb, type Tab, useTabs } from '../viewport/useTabs'
 import { useKanbanStore } from '../kanban/useKanbanStore'
 import { askAbout } from '../../shared/askText'
 import { askInChat } from '../ui/askInChat'
 import { Menu, menuKeys } from '../ui/Menu'
+import { AskRow, ContextMenu, menuAt, MenuRow, type MenuAt } from '../ui/ContextMenu'
 import { useCronPanel } from '../cron/CronPanel'
 import { isFailedStatus, isPaused } from '../cron/cronLogic'
 import { DeleteDialog } from './DeleteDialog'
 import { exportSession } from './exportSession'
-import { age, capRows, edgeScroll, filterSummary, type FolderChoice, folderChoices, GROUP_CAP, groupSessions, hiddenByFilters, type ListGroup, type ListOrder, type ListPrefs, liveFolders, needsYou, prefsChanged, reorderSessions, rowLabel, seenNow, sessionDotState, type SessionDotState, type SessionGroup, type SessionRow, STATUS_NAMES, STATUSES, type StatusId, stepTarget, timeUntil, unreadOf } from './groupSessions'
+import { age, capRows, edgeScroll, filterSummary, type FolderChoice, folderChoices, GROUP_CAP, groupSessions, hiddenByFilters, type ListGroup, type ListOrder, type ListPrefs, liveFolders, needsYou, peerJobRows, peerOriginSummary, prefsChanged, reorderSessions, rowLabel, seenNow, sessionDotState, type SessionDotState, type SessionGroup, type SessionRow, STATUS_NAMES, STATUSES, type StatusId, stepTarget, timeUntil, unreadOf } from './groupSessions'
 import { newSessionKey } from '../shell/signals'
 import { RowMenu } from './RowMenu'
 import { askSession, checkTitle, type MutateAction, type RowAction, terminalCommand } from './rowActions'
@@ -25,6 +26,8 @@ import { mutateSession } from './sessionActions'
 import { useListPrefs, useSessionOrder, useSessions, watchSessions } from './useSessions'
 import { useInstances } from './useInstances'
 import { syncWatch, useWatch } from './watch'
+import { tabFloat } from '../viewport/TabFloat'
+import { useRowMenu } from '../ui/rowMenu'
 
 const shortModel = (slug: string) => (slug ?? '').split('/').pop() ?? ''
 const SEEN_KEY = 'hermes-workstation:v1:seen'
@@ -90,9 +93,10 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
       onFocus={e => e.currentTarget.select()} onBlur={onCancel}
       onKeyDown={e => { if (e.key === 'Enter') onRename(draft); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }} />
   ) : <span className={`min-w-0 flex-1 truncate text-sm ${selected ? 'text-tx' : 'text-tx2'}`} title={shown}>{shown}</span>
-  const metaText = `${orb ? `${orb.word} · ` : subs ? `${subs === 1 ? '1 sub-agent' : `${subs} sub-agents`} · ` : ''}${shortModel(r.model)} · ${r.message_count} messages${cost !== undefined ? ` · $${cost.toFixed(2)}` : ''}`
+  const origin = r.source === 'api_server' && r.peerFrom ? r.peerFrom : ''
+  const metaText = `${orb ? `${orb.word} · ` : subs ? `${subs === 1 ? '1 sub-agent' : `${subs} sub-agents`} · ` : ''}${origin ? `${origin} · ` : ''}${shortModel(r.model)} · ${r.message_count} messages${cost !== undefined ? ` · $${cost.toFixed(2)}` : ''}`
   return (
-    <div role="button" tabIndex={0} data-session={r.session_id} data-group={group} draggable={!editing} data-live={orb ? orb.word : undefined} data-subs={subs || undefined} className={`row relative !items-stretch flex-col !gap-0 !py-1.5 ${orb ? '!pr-11' : ''}`} aria-current={selected} aria-haspopup="menu"
+    <div role="button" tabIndex={0} data-session={r.session_id} data-group={group} data-peer-from={origin || undefined} draggable={!editing} data-live={orb ? orb.word : undefined} data-subs={subs || undefined} className={`row relative !items-stretch flex-col !gap-0 !py-1.5 ${orb ? '!pr-11' : ''}`} aria-current={selected} aria-haspopup="menu"
       onClick={editing ? undefined : onSelect}
       onDragStart={e => { e.dataTransfer.setData(SESSION_DRAG, r.session_id); e.dataTransfer.effectAllowed = 'move'; onDragRow() }}
       onContextMenu={e => { e.preventDefault(); onMenu(e.clientX, e.clientY) }}
@@ -107,7 +111,7 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
         {title}
         {orb ? null : <span className="num shrink-0 sb-meta">{age(r.last_active_at ?? r.started_at, now)}</span>}
       </span>
-      <span className="num w-full truncate pl-3.5 sb-meta" title={metaText}>{orb ? <><span className={orb.alert ? 'text-rk' : 'text-tx2'}>{orb.word}</span> · </> : subs ? <><span className="text-tx2">{subs === 1 ? '1 sub-agent' : `${subs} sub-agents`}</span> · </> : null}{shortModel(r.model)} · {r.message_count} messages{cost !== undefined ? <> · <span className="text-tx2">${cost.toFixed(2)}</span></> : null}</span>
+      <span className="num w-full truncate pl-3.5 sb-meta" title={metaText}>{orb ? <><span className={orb.alert ? 'text-rk' : 'text-tx2'}>{orb.word}</span> · </> : subs ? <><span className="text-tx2">{subs === 1 ? '1 sub-agent' : `${subs} sub-agents`}</span> · </> : null}{origin ? <><span className="text-tx2">{origin}</span> · </> : null}{shortModel(r.model)} · {r.message_count} messages{cost !== undefined ? <> · <span className="text-tx2">${cost.toFixed(2)}</span></> : null}</span>
       {/* In place of the age: a session at work is "now", and what it is doing is the more useful thing to show. */}
       {line ? <span aria-hidden data-drop-line={line} className={`pointer-events-none absolute inset-x-1 h-px bg-ac/40 ${line === 'before' ? '-top-px' : '-bottom-px'}`} /> : null}
       {orb ? <span className="absolute right-2 top-1/2 -translate-y-1/2" title={orb.alert ? `${orb.word}: Hermes is waiting for you in this session` : `${orb.word}: Hermes is working in this session`}><Orb loop={orb.loop} size={28} speed={orb.speed} tone={orb.alert ? 'alert' : 'normal'} /></span> : null}
@@ -115,9 +119,16 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
   )
 }
 
-const SectionHead = ({ label, hint, children }: { label: string; hint?: string; children?: React.ReactNode }) => (
+/** `onFold`: the heading is a button that folds what is under it; `note` then says what is hidden. */
+const SectionHead = ({ label, hint, folded, onFold, note, children }: { label: string; hint?: string; folded?: boolean; onFold?(): void; note?: string; children?: React.ReactNode }) => (
   <div className="flex items-center gap-2 px-2 pb-1 pt-3">
-    <span className="sb-label min-w-0 truncate" title={hint ?? label}>{label}</span>
+    {onFold ? (
+      <button type="button" className="flex min-w-0 items-center gap-1 text-left hover:text-tx" aria-expanded={!folded} data-fold={label} title={folded ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`} onClick={onFold}>
+        <ChevronRight size={12} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${folded ? '' : 'rotate-90'}`} />
+        <span className="sb-label shrink-0">{label}</span>
+        {note ? <span className="min-w-0 truncate sb-meta">{note}</span> : null}
+      </button>
+    ) : <span className="sb-label min-w-0 truncate" title={hint ?? label}>{label}</span>}
     <div className="divider flex-1" />
     {children}
   </div>
@@ -360,6 +371,7 @@ function InstanceMenu({ inst, active, x, y, onPick, onClose }: {
   )
 }
 
+const INSTANCES_FOLDED = 'hermes-workstation:v1:instances-folded'
 function InstancesSection() {
   const instances = useInstances(s => s.instances)
   const activeId = useInstances(s => s.activeId)
@@ -376,6 +388,9 @@ function InstancesSection() {
   const [quickBusy, setQuickBusy] = useState(false)
   const [quickResult, setQuickResult] = useState<{ id: string; ok: boolean; text: string } | null>(null)
   const [instMenu, setInstMenu] = useState<{ inst: HermesInstance; x: number; y: number } | null>(null)
+  const [folded, setFolded] = useState(() => { try { return localStorage.getItem(INSTANCES_FOLDED) === '1' } catch { return false } })
+  const fold = () => { const next = !folded; setFolded(next); try { localStorage.setItem(INSTANCES_FOLDED, next ? '1' : '0') } catch { /* ignore */ } }
+  const current = instances.find(i => i.id === activeId)
 
   const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
 
@@ -416,7 +431,7 @@ function InstancesSection() {
 
   return (
     <div className="shrink-0 px-2" data-instances-section>
-      <SectionHead label="Instances">
+      <SectionHead label="Instances" folded={folded} onFold={fold} note={folded ? current?.name : undefined}>
         <button
           type="button"
           className="icon-btn !h-6 !w-6"
@@ -428,7 +443,7 @@ function InstancesSection() {
           <RefreshCw size={13} strokeWidth={1.5} className={refreshing ? 'animate-spin text-ac' : ''} />
         </button>
       </SectionHead>
-      <div className="max-h-[176px] overflow-y-auto" role="list" aria-label="Hermes instances">
+      {folded ? null : <div className="max-h-[176px] overflow-y-auto" role="list" aria-label="Hermes instances">
         {instances.map(inst => {
           const active = inst.id === activeId
           const Icon = inst.kind === 'local' ? Monitor : inst.kind === 'cloud' ? Cloud : Server
@@ -557,7 +572,7 @@ function InstancesSection() {
             </div>
           )
         })}
-      </div>
+      </div>}
       {error ? <p role="alert" className="px-2 pb-1 sb-meta !text-rk">{error}</p> : null}
       {instMenu ? (
         <InstanceMenu
@@ -705,13 +720,21 @@ export function Sidebar() {
   }, [byCost, rows, activeInstanceId])
   const manualIds = useSessionOrder(s => s.ids)
   const groups = useMemo(() => groupSessions(filtered, now, { query, includeCron, ...filters, order: prefs.order, group: prefs.group, costs, manual: manualIds }), [filtered, query, includeCron, filters, prefs.order, prefs.group, now, costs, manualIds])
+  const peerRows = useMemo(() => peerJobRows(filtered, { query, ...filters, order: prefs.order, costs, manual: manualIds }), [filtered, query, filters, prefs.order, costs, manualIds])
+  const peerWaiting = useMemo(() => peerRows.filter(r => needs.has(r.session_id)), [peerRows, needs])
+  const peerOrigins = useMemo(() => peerOriginSummary(peerRows), [peerRows])
+  const [peerOpen, setPeerOpen] = useState(false)
+  const [peerMenu, setPeerMenu] = useState<MenuAt | null>(null)
+  const showAllPeers = peerOpen || Boolean(query.trim() || prefs.status.length > 0)
+  const visiblePeerRows = showAllPeers ? peerRows : peerWaiting
   // A row dragged to a new place: the drag is ours only with our own mime type; the line shows where it lands, inside its own group.
   const dragged = useRef<{ id: string; group: string } | null>(null)
   const [line, setLine] = useState<{ id: string; after: boolean } | null>(null)
   const refocus = useRef<string | null>(null)
   useEffect(() => { if (refocus.current) { document.querySelector<HTMLElement>(`[data-session="${CSS.escape(refocus.current)}"]`)?.focus(); refocus.current = null } })
   const move = (id: string, target: string, after: boolean) => {
-    const next = reorderSessions({ rows: filtered, visible: groups.flatMap(g => g.rows.map(r => r.session_id)), manualOn: prefs.order === 'manual', stored: manualIds, id, target, after })
+    const visible = [...groups.flatMap(g => g.rows.map(r => r.session_id)), ...visiblePeerRows.map(r => r.session_id)]
+    const next = reorderSessions({ rows: filtered, visible, manualOn: prefs.order === 'manual', stored: manualIds, id, target, after })
     if (!next) return
     useSessionOrder.getState().set(next)
     if (prefs.order !== 'manual') setPrefs({ order: 'manual' })
@@ -805,24 +828,41 @@ export function Sidebar() {
   const activeFilters = prefsChanged({ ...prefs, folders: liveF }) || showArchived
   const resetAll = () => { resetPrefs(); setShowArchived(false) }
 
+  // The main list: every row opens in the canvas, and what can stand in a window of its own can go straight there.
+  const actions = useRowMenu()
+  const navMenu = (e: React.MouseEvent, name: string, openIt: () => unknown, find: ((t: Tab) => boolean) | null) => {
+    const tab = find ? useTabs.getState().tabs.find(find) : undefined
+    actions.open(e, name, askAbout(`the ${name} page of the Workstation`), [
+      { icon: PanelTop, label: 'Open in canvas', on: () => { if (tab) tabFloat(tab.id)?.dock(); openIt() } },
+      find && { icon: AppWindow, label: 'Open in its own window', on: async () => {
+        openIt()
+        // Its window is made from the tab, which is drawn a moment after it exists.
+        for (let i = 0; i < 40; i += 1) { const t = useTabs.getState().tabs.find(find); const float = t && tabFloat(t.id); if (float) { if (!useTabs.getState().out[t.id]) float.moveOut(); return } await new Promise(done => setTimeout(done, 50)) }
+      } },
+      Boolean(tab) && { icon: X, label: 'Close its tab', on: () => useTabs.getState().close(tab!.id) }
+    ])
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="drag-region h-2 shrink-0" aria-hidden="true" />
       <nav className="shrink-0 px-2 pt-2" aria-label="Main">
+        {/* Ten rows of 28 px, then it scrolls. The session search below stays in reach. */}
+        <div className="max-h-[280px] overflow-y-auto" data-nav-rows>
         <button type="button" className="row w-full" title="Start a new conversation in the right column (Ctrl+N)" onClick={() => select(null)}>
           <SquarePen size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>New session</span><kbd className={`${NAV_NOTE} font-sans`}>Ctrl N</kbd>
         </button>
-        <button type="button" className="row w-full" data-nav="artifacts" title="Open Artifacts in the canvas: images, files and links from recent sessions" onClick={() => openArtifacts()}>
+        <button type="button" className="row w-full" data-nav="artifacts" onContextMenu={e => navMenu(e, 'Artifacts', openArtifacts, null)} title="Open Artifacts in the canvas: images, files and links from recent sessions" onClick={() => openArtifacts()}>
           <Layers size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Artifacts</span>
         </button>
-        <button type="button" className="row w-full" data-nav="project" title="Open Project in the canvas: the conversation's folder, its files and git changes" onClick={() => openProject()}>
+        <button type="button" className="row w-full" data-nav="project" onContextMenu={e => navMenu(e, 'Project', openProject, t => t.kind === 'project')} title="Open Project in the canvas: the conversation's folder, its files and git changes" onClick={() => openProject()}>
           <FolderTree size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Project</span>
         </button>
-        <button type="button" className="row w-full" data-nav="capabilities" title="Open Capabilities in the canvas: skills, plugins, MCP connectors and toolsets" onClick={() => openCapabilities()}>
+        <button type="button" className="row w-full" data-nav="capabilities" onContextMenu={e => navMenu(e, 'Capabilities', () => openCapabilities(), null)} title="Open Capabilities in the canvas: skills, plugins, MCP connectors and toolsets" onClick={() => openCapabilities()}>
           <Puzzle size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Capabilities</span>
         </button>
-        <KanbanSidebarNav />
-        <button type="button" className="row w-full" data-nav="model-lab" title="Open Model Lab & Prompt Arena in the canvas: compare models side by side and inspect workload telemetry" onClick={() => openModelLab()}>
+        <div onContextMenu={e => navMenu(e, 'Kanban', () => openKanban(), t => t.kind === 'kanban')}><KanbanSidebarNav /></div>
+        <button type="button" className="row w-full" data-nav="model-lab" onContextMenu={e => navMenu(e, 'Model Lab', openModelLab, t => t.kind === 'model-lab')} title="Open Model Lab & Prompt Arena in the canvas: compare models side by side and inspect workload telemetry" onClick={() => openModelLab()}>
           <FlaskConical size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Model Lab</span>
         </button>
         <button type="button" className="row w-full" data-nav="plugins-group" aria-expanded={pluginsOpen} title={pluginsOpen ? 'Hide the plugin tabs in this list' : 'Show the plugin tabs in this list'} onClick={togglePluginsNav}>
@@ -835,20 +875,22 @@ export function Sidebar() {
             {visiblePluginTabs.map(p => {
               const Icon = p.icon
               return (
-                <button key={p.id} type="button" className="row w-full" data-nav={p.id} title={`Open ${p.title} in the canvas: ${p.description}`} onClick={() => openPlugin(p.id)}>
+                <button key={p.id} type="button" className="row w-full" data-nav={p.id} onContextMenu={e => navMenu(e, p.title, () => openPlugin(p.id), t => t.kind === 'plugin' && t.pluginId === p.id)} title={`Open ${p.title} in the canvas: ${p.description}`} onClick={() => openPlugin(p.id)}>
                   <Icon size={15} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>{p.title}</span>
                 </button>
               )
             })}
           </div>
         ) : null}
-        <CronRow minute={minute} />
+        <div onContextMenu={e => actions.open(e, 'Cron jobs', askAbout('my scheduled jobs'), [{ icon: CalendarClock, label: 'Open the list', on: () => useCronPanel.getState().setOpen(true) }, { icon: RefreshCw, label: 'Check again', on: () => useSessions.getState().loadJobs() }])}><CronRow minute={minute} /></div>
+        {actions.menu}
         <button type="button" className="row w-full" title="Open Settings in the canvas (Ctrl+,)" onClick={() => openSettings()}>
           <Settings size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Settings</span><kbd className={`${NAV_NOTE} font-sans`}>Ctrl ,</kbd>
         </button>
         <button type="button" className="row w-full" title="Open Hermes Desktop, the native Hermes app, in its own window" onClick={() => { void window.shell.openNative().then(setNativeError) }}>
           <ExternalLink size={16} strokeWidth={1.5} className="shrink-0" /><span className={NAV_LABEL}>Open Hermes Desktop</span>
         </button>
+        </div>
         {nativeError ? <p role="alert" className="px-2 sb-meta !text-rk">Hermes Desktop did not open: {nativeError}</p> : null}
         <label className="row mt-1 w-full cursor-text">
           <Search size={16} strokeWidth={1.5} className="shrink-0" />
@@ -882,6 +924,11 @@ export function Sidebar() {
             {() => <FilterMenu prefs={prefs} setPrefs={setPrefs} folders={folders} showArchived={showArchived} setShowArchived={setShowArchived} active={activeFilters} reset={resetAll} />}
           </Menu>
         </SectionHead>
+        {activeInstance?.kind === 'lan' && activeInstance.state === 'online' && activeInstance.peerControl === false ? (
+          <p data-lan-no-plugin className="mb-1 rounded bg-bg3 px-2.5 py-1.5 text-xs text-tx2">
+            Live runs and prompts need peerlink-control on {activeInstance.name}. Answer prompts directly on {activeInstance.name}.
+          </p>
+        ) : null}
       </div>
       <div className="fade-bottom min-h-0 flex-1 overflow-y-auto px-2 pb-10" data-scroll="sessions"
         onDragOver={e => {
@@ -916,6 +963,35 @@ export function Sidebar() {
             ) : null}
           </section>
         ))}
+        {peerRows.length > 0 ? (
+          <section data-peer-jobs>
+            <div className="flex items-center gap-2 px-2 pb-1 pt-3">
+              <button
+                type="button"
+                data-peer-jobs-toggle
+                aria-expanded={showAllPeers}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-tx2 hover:text-tx"
+                title={`Peer jobs${peerOrigins ? ` from ${peerOrigins}` : ''} (${peerRows.length})${peerWaiting.length ? ` · ${peerWaiting.length} needs you` : ''}`}
+                onClick={() => setPeerOpen(v => !v)}
+                onContextMenu={e => setPeerMenu(menuAt(e))}
+              >
+                <ChevronRight size={13} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${showAllPeers ? 'rotate-90' : ''}`} />
+                <span className="sb-label shrink-0">Peer jobs</span>
+                {peerWaiting.length > 0 ? (
+                  <span data-dot="alert" className="h-1.5 w-1.5 shrink-0 rounded-full bg-rk session-dot-alert session-dot-pulse" title="Hermes is waiting for your answer in a peer job" />
+                ) : null}
+                {peerOrigins ? <span className="min-w-0 truncate sb-meta">{peerOrigins}</span> : null}
+                <span className="num shrink-0 sb-meta">{peerRows.length}</span>
+              </button>
+              <div className="divider w-4 shrink-0" />
+            </div>
+            {visiblePeerRows.map(r => (
+              <Row key={r.session_id} r={r} group="PEER_JOBS" line={line?.id === r.session_id ? (line.after ? 'after' : 'before') : undefined} now={now} selected={selected === r.session_id} unread={isUnread(r)} done={doneUnviewed.has(r.session_id)} alert={needs.has(r.session_id)} errored={allErrored.has(r.session_id)} editing={editing === r.session_id} cost={byCost ? costs[r.session_id] ?? 0 : undefined}
+                onSelect={() => select(r.session_id)} onMenu={(x, y) => setMenu({ row: r, x, y })} onRename={raw => void rename(r, raw)} onCancel={() => { setEditing(null); setActionError('') }}
+                onDragRow={() => { dragged.current = { id: r.session_id, group: 'PEER_JOBS' } }} onStep={dir => step({ key: 'PEER_JOBS', label: 'Peer jobs', rows: visiblePeerRows }, r.session_id, dir)} />
+            ))}
+          </section>
+        ) : null}
         {more.length ? (
           <section data-search-hits>
             <SectionHead label="In all sessions" />
@@ -950,7 +1026,7 @@ export function Sidebar() {
             <button type="button" className="text-ac hover:underline" title="Clear the Status and Project filters" onClick={() => setPrefs({ status: [], folders: [] })}>Reset</button>
           </p>
         ) : null}
-        {groups.length === 0 && !error && !more.length && !showArchived ? (
+        {groups.length === 0 && peerRows.length === 0 && !error && !more.length && !showArchived ? (
           <div className="px-2 pt-3 text-xs text-tx3">
             <p>{loading ? 'Loading sessions...' : query || narrowed ? 'No session matches.' : 'No sessions yet.'}</p>
             {(query || activeFilters) ? (
@@ -962,6 +1038,12 @@ export function Sidebar() {
         ) : null}
       </div>
       {menu ? <RowMenu row={menu.row} x={menu.x} y={menu.y} unread={isUnread(menu.row)} open={menu.row.session_id === selected} onPick={action => pick(menu.row, action)} onClose={closeMenu} /> : null}
+      {peerMenu ? (
+        <ContextMenu at={peerMenu} label="Peer jobs actions" onClose={() => setPeerMenu(null)}>
+          <MenuRow icon={ChevronRight} label={peerOpen ? 'Collapse peer jobs' : 'Expand peer jobs'} onPick={() => { setPeerMenu(null); setPeerOpen(v => !v) }} />
+          <AskRow text={askAbout(`the Peer jobs group (${peerRows.length}${peerOrigins ? ` from ${peerOrigins}` : ''})`)} onClose={() => setPeerMenu(null)} />
+        </ContextMenu>
+      ) : null}
       {deleting ? <DeleteDialog title={deleting.title || 'Untitled'} busy={busy} error={actionError} onKeep={() => { setDeleting(null); setActionError('') }} onDelete={() => void act(deleting, 'delete').then(ok => { if (ok) setDeleting(null) })} /> : null}
     </div>
   )

@@ -1,9 +1,4 @@
-import {
-  ArrowRight, Atom, BookOpen, Bot, Brain, Check, ChevronRight, Code, Compass, Cpu, Download, ExternalLink, Film, FlaskConical,
-  GitBranch, GitFork, Globe, House, Image, KeyRound, Landmark, ListChecks, Lock, type LucideIcon, Mail, MessageSquare, Mic, Monitor,
-  NotebookPen, Package, Palette, Play, Plug, Plus, Puzzle, RefreshCw, RotateCw, Scale, Search, Server, Share2, Shield, ShieldCheck,
-  Sparkles, Timer, Trash2, Unlock, Wrench, Zap
-} from 'lucide-react'
+import { ArrowRight, Atom, BookOpen, Bot, Brain, Check, ChevronRight, Code, Compass, Copy, Cpu, Download, ExternalLink, Film, FlaskConical, GitBranch, GitFork, Globe, House, Image, KeyRound, Landmark, ListChecks, Lock, Mail, MessageSquare, Mic, Monitor, NotebookPen, Package, Palette, Play, Plug, Plus, Power, Puzzle, RefreshCw, RotateCw, Scale, Search, Server, Share2, Shield, ShieldCheck, Sparkles, TextCursor, Timer, Trash2, type LucideIcon, Unlock, Wrench, Zap } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PLUGIN_CATEGORIES } from '../../../vendor/hermes-shared/src/catalog-browse'
 import curation from '../../../vendor/hermes-shared/src/catalog-curation.json'
@@ -20,6 +15,7 @@ import { useSlashCatalog } from '../chat/slashCatalog'
 import { openFile, openPlugin, openWeb } from '../viewport/useTabs'
 import { CapCard, CapModal, Chip, HeroCard, Shelf, Slider, Stars, capLabel, compact, officialArt, pluginArt } from './CapCards'
 import { PLUGINS_CHANGED, PLUGIN_TABS, invalidatePluginCatalogCache, pluginCatalogGeneration, pluginTabById } from './registry'
+import { copyText } from '../ui/rowMenu'
 export { invalidatePluginCatalogCache }
 
 export type CapSection = 'skills' | 'plugins' | 'connectors' | 'toolsets'
@@ -978,6 +974,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     return (
       <CapCard key={s.name} mono title={s.name} description={s.description} icon={SKILL_ICONS[cat] ?? BookOpen} tintKey={cat}
         off={s.enabled === false} onOpen={() => void inspectSkill(s.name)}
+        items={[{ icon: Power, label: s.enabled === false ? 'Turn on' : 'Turn off', off: isBusy(`skill:${s.name}`), on: () => toggleSkill(s, s.enabled === false) }, { icon: s.locked ? Unlock : Lock, label: s.locked ? 'Unlock' : 'Lock', off: isBusy(`lock:${s.name}`), on: () => toggleSkillLock(s) }, { icon: TextCursor, label: 'Use in chat', on: () => window.dispatchEvent(new CustomEvent('hw:compose', { detail: `/${s.name} ` })) }]}
         chips={<>
           {typeof s.usage === 'number' && s.usage > 0 ? <span className="set-chip num bg-sf3 text-tx2">{compact(s.usage)} uses</span> : null}
           {withCategory ? <span className="set-chip bg-sf2 text-tx3">{capLabel(cat)}</span> : null}
@@ -1532,6 +1529,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                     return (
                       <CapCard key={s.name} mono title={s.name} by={s.plugin ? `Plugin · ${s.plugin}` : s.url ? 'Remote server' : 'Local command'} icon={s.url ? Globe : Plug} tintKey={s.url ? 'http' : 'stdio'} off={!enabled}
                         description={s.description || endpoint}
+                        items={[{ icon: Power, label: enabled ? 'Turn off' : 'Turn on', off: isBusy(`mcp:${s.name}`), on: () => toggleMcp(s, !enabled) }, { icon: Zap, label: 'Test', off: tested?.loading, on: () => testMcp(s.name, true) }, { icon: Copy, label: s.url ? 'Copy address' : 'Copy command', on: () => copyText(endpoint) }]}
                         chips={<>
                           {s.transport ? <span className="set-chip num bg-sf3 text-tx3">{s.transport}</span> : null}
                           {s.plugin ? <span className="set-chip bg-sf2 text-tx3" title="Provided by this plugin. You can switch or authenticate it here; remove it from Plugins.">Plugin {s.plugin}</span> : null}
@@ -1601,6 +1599,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                     return (
                       <CapCard key={t.name} title={t.label || t.name} by={t.name} description={t.description} icon={Wrench} tintKey="toolsets" off={!enabled}
                         onOpen={() => setDetail({ kind: 'toolset', name: t.name })}
+                        items={[{ icon: Power, label: enabled ? 'Turn off' : 'Turn on', off: isBusy(`toolset:${t.name}`), on: () => toggleToolset(t, !enabled) }, tools.length > 0 && { icon: Copy, label: 'Copy its tools', on: () => copyText(tools.join('\n')) }]}
                         chips={<span className="set-chip num bg-sf3 text-tx2">{(() => { const n = tools.length || t.tool_count || 0; return `${n} ${n === 1 ? 'tool' : 'tools'}` })()}</span>}
                         action={<Switch checked={enabled} disabled={isBusy(`toolset:${t.name}`)} busy={isBusy(`toolset:${t.name}`)} label={`Toggle ${t.name}`}
                           tip={`${enabled ? 'Turn off' : 'Turn on'} this toolset for new sessions`} onChange={next => void toggleToolset(t, next)} />} />

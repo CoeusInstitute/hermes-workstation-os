@@ -89,6 +89,7 @@ export const useInstances = create<InstancesState>((set, get) => ({
         rows: [],
         jobs: [],
         delegated: [],
+        peerAudit: {},
         selected: restored.selected,
         loading: true,
         error: null,

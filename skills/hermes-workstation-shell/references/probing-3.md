@@ -1,6 +1,6 @@
 # Live probing and visual audits (part 3 of 3)
 
-Continues `probing.md`. Sections here: Synthetic interactions; DOM, clip and tooltip audits; Probing rules; Clean up; Artifact checks on Windows.
+Continues `probing.md`. Sections here: Synthetic interactions; DOM, clip and tooltip audits; Probing rules; A real approval card; Screenshots that leave the machine; Clean up; Artifact checks on Windows.
 
 ## Synthetic interactions
 
@@ -39,6 +39,18 @@ node skills/hermes-workstation-shell/scripts/leak-check.mjs 4 5
 - **Inspect real pixels:** after UI or theme changes, capture screenshots across Dark-Warm, Dark-Cool and Light modes (including open modals and dropdowns) and inspect them with `vision_analyze`. DOM checks miss text wrapping, clipped labels and subtle contrast regressions.
 - **Check main process logs:** inspect `%APPDATA%\hermes-workstation-os-dev\main.log` (or the packaged `%APPDATA%\hermes-workstation-os\main.log`) after every run for uncaught exceptions, rejected promises or 401 loops.
 - **Close debug ports:** never finish a task with port `9333` or `9229` still listening.
+- **A popup in a window of its own (explorer, dialogs) is a separate `page` target at `about:blank`, found by its title (`<folder> - Explorer`), and the main page's `document.querySelector` cannot see it.** Why: the Workstation page draws into another document and the profile reopens the popup where it last stood, so a working control reads as "no window opened". Fix: list `/json` page targets and evaluate in that one, or dock the popup to probe it in the main page.
+- **Prove a control opens no Windows Explorer window by listing them before and after: `@((New-Object -ComObject Shell.Application).Windows())` in PowerShell.** Why: DOM and IPC checks cannot see an OS window. Positive control: an already open window is listed, or run the deliberate Windows route once on a probe folder and close it with `.Quit()`.
+- **Scale a vision model's coordinates to the capture's real pixels before clicking them.** Why: `vision_analyze` can answer in the resized image (a wide capture reported at about two thirds size, a small `region` crop enlarged), so the click lands beside the control and reads as dead. Fix: ask for the point as fractions of a `region` crop and convert with the crop's own offset and size.
+- **Pass Windows paths into a nested evaluate string with forward slashes.** Why: a backslash path inside a template literal inside `executeJavaScript` loses its escapes, and the app's path refusal then reads as the feature under test failing; print the call's returned value, not only the side effect.
+
+## A real approval card
+
+- **To prove an approval click live, have a synthetic probe turn write an `AGENTS.md` inside a scratch folder.** Why: a protected write raises a card even with approvals off, and a fake `approval.request` event proves only the drawing. Fix: click the card with `Input.dispatchMouseEvent`, require the card gone and the file on disk with the expected content, then delete the probe session and folder.
+
+## Screenshots that leave the machine
+
+- **Crop to the element with `Page.captureScreenshot` `{ clip }`, then look at the crop before sending it.** Why: a full window shows the user's session titles and host names, and a tool line or path in a transcript shows the Windows user name. Fix: scroll the target to the top, open `New session` when only the sidebar is wanted, clip below any tool line carrying a user path, and crop again if the check finds one.
 
 ## Clean up
 

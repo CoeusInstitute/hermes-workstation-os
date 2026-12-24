@@ -7,6 +7,7 @@ import { useWakeWord } from '../chat/useWakeWord'
 import { useAppearance } from '../ui/appearance'
 import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
 import { createMatrixSphereRenderer, type MatrixSphereRenderer, resolvePaletteTable } from './matrixSphere'
+import { hostOf, useHost } from '../ui/host'
 
 const CANVAS_PX = 96
 
@@ -78,16 +79,17 @@ export function MatrixSphereCanvas({
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
+  const host = useHost()
   useEffect(() => {
     const el = canvasRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
-    const io = new IntersectionObserver(
+    const io = new (hostOf(el).IntersectionObserver)(
       entries => setVisible(entries[entries.length - 1].intersectionRatio > 0),
       { threshold: [0, 0.01] }
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [])
+  }, [host])
 
   // Keep live parameters in refs so changing sliders/palettes or switching modes never resets motion mid-syllable.
   const stateRef = useRef({

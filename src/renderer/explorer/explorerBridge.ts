@@ -11,11 +11,14 @@ const shown = (tab: FxTab, hidden: boolean) => visible(liveOf(tab.id), tab, hidd
 
 /** One line for the prompt tag, or '' when no explorer is open. */
 export function explorerLine(): string {
+  // A file picker is named, so Hermes knows a click of its own is waiting for the user; it is never driven from here.
+  const asking = useExplorer.getState().windows.find(x => x.pick)?.pick
+  const picker = asking ? `file picker waiting for the user: ${asking.title}` : ''
   const w = frontWindow()
-  if (!w) return ''
+  if (!w) return picker.replace(/[\[\]\r\n]+/g, ' ').slice(0, 160)
   const tab = activeTab(focusedPane(w)), sel = [...liveOf(tab.id).sel]
   const bits = [tab.query ? `search "${tab.query.slice(0, 40)}"${tab.deep ? ' in all subfolders' : ''}` : '', sel.length ? `${sel.length} selected: ${sel.slice(0, 3).map(p => (tab.deep ? p : baseName(p))).join(', ')}${sel.length > 3 ? ', …' : ''}` : ''].filter(Boolean)
-  return `file explorer ${tab.path || 'Home'}${bits.length ? ` (${bits.join('; ')})` : ''}`.replace(/[\[\]\r\n]+/g, ' ').slice(0, 320)
+  return `file explorer ${tab.path || 'Home'}${bits.length ? ` (${bits.join('; ')})` : ''}${picker ? `; ${picker}` : ''}`.replace(/[\[\]\r\n]+/g, ' ').slice(0, 320)
 }
 
 /** Brings the explorer up for Hermes. A window that has just been driven does not take the keyboard (`Explorer.tsx`): the user

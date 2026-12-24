@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isPeerNoiseSession, parsePeerEnvelope, type PeerAuditMark } from '../../shared/peerJobs'
 import { pruneHeld } from '../chat/queue'
 import { type ActiveSub, DEFAULT_PREFS, type ListPrefs, mergeSessions, parseOrder, parsePrefs, pruneOrder, type SessionRow, subCounts } from './groupSessions'
 
@@ -11,7 +12,9 @@ interface SessionsState {
   truncated: boolean
   /** The sub-agents working right now, read with the list from the gateway's own registry. Each row carries its count (`subs`). */
   delegated: ActiveSub[]
-  load(): Promise<void>; /** One read of the list; `load` is the guarded entry. */ loadOnce(): Promise<void>; refreshDelegated(): Promise<void>; loadJobs(): Promise<void>; select(id: string | null): void
+  /** Latest successful peer steer/answer audit mark per session from `peerlink/control-audit.jsonl`. */
+  peerAudit: Record<string, PeerAuditMark>
+  load(): Promise<void>; /** One read of the list; `load` is the guarded entry. */ loadOnce(): Promise<void>; refreshDelegated(): Promise<void>; refreshPeerAudit(): Promise<void>; loadJobs(): Promise<void>; select(id: string | null): void
 }
 
 const cleanSessionError = (err: unknown): string => {
@@ -54,6 +57,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   rows: [],
   jobs: [],
   delegated: [],
+  peerAudit: {},
   selected: null,
   loading: true,
   error: null,
@@ -65,24 +69,48 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
   loadOnce: async () => {
     try {
-      const [live, stored, delegated] = await Promise.all([
+      const [live, stored, delegated, peer, audit] = await Promise.all([
         window.gw.request<{ sessions: SessionRow[] }>('session.list', { limit: LIST_CAP, picker: true }),
         window.gw.request<{ sessions: SessionRow[] }>('session.list', { limit: LIST_CAP, scope: 'stored', picker: true }),
         // Never a reason for the list to fail: without it the rows only lose their sub-agent mark.
-        window.gw.request<{ active?: ActiveSub[] }>('delegation.status', {}).catch((): { active?: ActiveSub[] } => ({ active: [] }))
+        window.gw.request<{ active?: ActiveSub[] }>('delegation.status', {}).catch((): { active?: ActiveSub[] } => ({ active: [] })),
+        window.shell?.peerSessions?.().catch(() => ({ sessions: [], meta: {} })) ?? Promise.resolve({ sessions: [], meta: {} }),
+        window.shell?.peerAudit?.().catch(() => ({})) ?? Promise.resolve({})
       ])
       const counts = subCounts(delegated.active)
-      const rows = mergeSessions(live.sessions, stored.sessions).map(row => (counts[row.session_id] ? { ...row, subs: counts[row.session_id] } : row))
+      const peerStored = Array.isArray(peer?.sessions) ? (peer.sessions as unknown as SessionRow[]) : []
+      const peerMeta = (peer?.meta ?? {}) as Record<string, { from?: string; firstBody?: string; isNoise: boolean }>
+      const rows = mergeSessions(live.sessions, [...stored.sessions, ...peerStored]).map(row => {
+        const base = counts[row.session_id] ? { ...row, subs: counts[row.session_id] } : row
+        if (base.source !== 'api_server') return base
+        const m = peerMeta[base.session_id]
+        const env = parsePeerEnvelope(base.preview)
+        const peerFrom = m?.from ?? base.peerFrom ?? env.from
+        const peerBody = m?.firstBody ?? base.peerBody ?? (env.body || undefined)
+        const peerNoise = m ? m.isNoise : (base.peerNoise ?? isPeerNoiseSession({ title: base.title, preview: base.preview, firstMessage: peerBody, kind: env.kind }))
+        return {
+          ...base,
+          ...(peerFrom ? { peerFrom } : {}),
+          ...(peerBody ? { peerBody } : {}),
+          ...(peerNoise ? { peerNoise: true } : {})
+        }
+      })
       // Once, on the first list after launch, and only if nothing was picked meanwhile and the conversation still exists.
       let last: string | null = null
       if (!reopened) { reopened = true; try { last = localStorage.getItem(OPEN_KEY) } catch { /* a blocked store only loses the preference */ } }
       const truncated = live.sessions.length >= LIST_CAP || stored.sessions.length >= LIST_CAP
       if (!truncated) useSessionOrder.getState().prune(rows) // the sessions that are gone leave the order
       pruneHeld(rows.map(r => r.session_id)) // and their held messages
-      set({ rows, truncated, delegated: delegated.active ?? [], loading: false, error: null, ...(last && !get().selected && (truncated || rows.some(r => r.session_id === last)) ? { selected: last } : {}) })
+      set({ rows, truncated, delegated: delegated.active ?? [], peerAudit: audit ?? {}, loading: false, error: null, ...(last && !get().selected && (truncated || rows.some(r => r.session_id === last)) ? { selected: last } : {}) })
     } catch (error) {
       set({ loading: false, error: cleanSessionError(error) })
     }
+  },
+  refreshPeerAudit: async () => {
+    try {
+      const next = await window.shell?.peerAudit?.()
+      if (next && typeof next === 'object') set({ peerAudit: next })
+    } catch { /* ignore */ }
   },
   refreshDelegated: async () => {
     try {
@@ -126,6 +154,7 @@ function runLoadJobs(set: (partial: Partial<SessionsState>) => void): Promise<vo
   return loadingJobs
 }
 const REFRESH = new Set(['gateway.ready', 'sessions.changed', 'session.title', 'message.complete'])
+const AUDIT_REFRESH = new Set(['approval.settled', 'clarify.settled', 'request.cancel'])
 // A sub-agent starting or ending changes only which sessions carry the delegated mark: one call, not the whole list.
 const SUBAGENT = new Set(['subagent.spawn_requested', 'subagent.start', 'subagent.complete'])
 
@@ -139,6 +168,7 @@ export function watchSessions(): () => void {
   const stop = window.gw.onEvent(event => {
     if (REFRESH.has(event.type)) schedule()
     else if (SUBAGENT.has(event.type)) scheduleSubs()
+    else if (AUDIT_REFRESH.has(event.type)) void useSessions.getState().refreshPeerAudit()
     if (event.type === 'cron.changed' || event.type === 'gateway.ready') void useSessions.getState().loadJobs()
   })
   // The gateway may have been ready before this window subscribed.

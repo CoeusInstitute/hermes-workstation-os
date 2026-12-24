@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { crc32 } from 'node:zlib'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyChanges, checkChanges, create, recycle, renameTo, saveImage, transfer, undoLast, type FxHooks } from '../src/main/fxOps'
+import { applyChanges, checkChanges, compress, create, extract, type FxHooks, recycle, renameTo, saveImage, transfer, undoLast } from '../src/main/fxOps'
 import { ATTR, compileQuery, crumbs, freeName, parentOf, previewWidth, sizeText, sortEntries, thumbUrl, tidyPath, unpack, type FxEntry } from '../src/shared/explorer'
 
 const entry = (name: string, more: Partial<FxEntry> = {}): FxEntry => ({ name, path: `C:\\x\\${name}`, dir: false, size: 0, mtime: 0, attr: 0, ext: name.split('.').pop() ?? '', ...more })
@@ -212,6 +213,66 @@ describe('explorer: what it does to files (main), on a real folder', () => {
   it('refuses a name that ends in a space instead of acting on its neighbour', async () => {
     for (const end of [' ', '\u00a0', '.']) expect((await recycle([at('a', 'one.txt') + end], hooks)).failed[0].why).toMatch(/ends in a space/)
     expect(existsSync(at('a', 'one.txt'))).toBe(true)
+  })
+  describe('archives', () => {
+    const left = (dir: string) => readdirSync(dir).filter(n => n.endsWith('.part'))
+    /** A zip with names tar would never write itself: stored, one entry. */
+    const zipOf = (name: string, text: string) => {
+      const n = Buffer.from(name), d = Buffer.from(text), crc = crc32(d), head = Buffer.alloc(30), dir = Buffer.alloc(46), end = Buffer.alloc(22)
+      head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14); head.writeUInt32LE(d.length, 18); head.writeUInt32LE(d.length, 22); head.writeUInt16LE(n.length, 26)
+      dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(20, 4); dir.writeUInt16LE(20, 6); dir.writeUInt32LE(crc, 16); dir.writeUInt32LE(d.length, 20); dir.writeUInt32LE(d.length, 24); dir.writeUInt16LE(n.length, 28)
+      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(30 + n.length + d.length, 16)
+      return Buffer.concat([head, n, d, dir, n, end])
+    }
+    it('packs and unpacks odd names, and never lands on what is there', async () => {
+      writeFileSync(at('a', '-rf ü 日本 [x] & $(1).txt'), 'odd')
+      const zip = await compress([at('a', '-rf ü 日本 [x] & $(1).txt'), at('a', 'sub')], hooks)
+      expect(zip).toBe(at('a', 'a.zip'))
+      expect(await compress([at('a', 'sub')], hooks)).toBe(at('a', 'sub.zip'))
+      const one = await extract(zip, undefined, hooks), two = await extract(zip, at('b'), hooks), three = await extract(zip, undefined, hooks)
+      expect([one, two, three]).toEqual([at('a', 'a'), at('b', 'a'), at('a', 'a (2)')])
+      expect(readFileSync(join(one, '-rf ü 日本 [x] & $(1).txt'), 'utf8')).toBe('odd')
+      expect(readFileSync(join(one, 'sub', 'two.txt'), 'utf8')).toBe('2')
+      expect([...left(at('a')), ...left(at('b'))]).toEqual([])
+    })
+    it('an archive of one folder is that folder, and undo recycles it unless it was worked on', async () => {
+      const zip = await compress([at('a', 'sub')], hooks)
+      const out = await extract(zip, at('b'), hooks)
+      expect(out).toBe(at('b', 'sub'))
+      expect(readFileSync(join(out, 'two.txt'), 'utf8')).toBe('2')
+      await undoLast(hooks)
+      expect(existsSync(out)).toBe(false)
+      const again = await extract(zip, at('b'), hooks)
+      writeFileSync(join(again, 'two.txt'), 'worked on')
+      await expect(undoLast(hooks)).rejects.toThrow(/changed since/)
+      expect(readFileSync(join(again, 'two.txt'), 'utf8')).toBe('worked on')
+    })
+    it('a broken one, and one that reaches out of its folder, leave nothing behind', async () => {
+      writeFileSync(at('b', 'broken.zip'), 'not a zip'); writeFileSync(at('b', 'evil.zip'), zipOf('../../escaped.txt', 'evil'))
+      await expect(extract(at('b', 'broken.zip'), undefined, hooks)).rejects.toThrow()
+      await expect(extract(at('b', 'evil.zip'), undefined, hooks)).rejects.toThrow()
+      expect(existsSync(at('escaped.txt')) || existsSync(at('b', 'escaped.txt'))).toBe(false)
+      expect(readdirSync(at('b')).sort()).toEqual(['broken.zip', 'evil.zip', 'one.txt'])
+      writeFileSync(at('b', 'fine.zip'), zipOf('ok.txt', 'fine')) // the same maker with a harmless name works: the refusal above is about the name
+      expect(readFileSync(join(await extract(at('b', 'fine.zip'), undefined, hooks), 'ok.txt'), 'utf8')).toBe('fine')
+    })
+    it('what comes out of a download is still marked as one', async () => {
+      const zip = await compress([at('a', 'sub')], hooks)
+      expect(() => readFileSync(join(at('a', 'sub'), 'two.txt:Zone.Identifier'))).toThrow()
+      writeFileSync(`${zip}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n')
+      expect(readFileSync(join(await extract(zip, at('b'), hooks), 'two.txt:Zone.Identifier'), 'utf8')).toContain('ZoneId=3')
+    })
+    it('says when one is locked with a password', async () => {
+      const zip = zipOf('x.txt', 'x'); zip.writeUInt16LE(1, 6)
+      writeFileSync(at('b', 'locked.zip'), zip)
+      await expect(extract(at('b', 'locked.zip'), undefined, hooks)).rejects.toThrow(/password/)
+    })
+    it('stopped, or asked of two folders at once, it makes nothing', async () => {
+      const zip = await compress([at('a', 'sub')], hooks)
+      await expect(extract(zip, at('b'), { ...hooks, stopped: () => true })).rejects.toThrow(/Stopped/)
+      await expect(compress([at('a', 'one.txt'), at('b', 'one.txt')], hooks)).rejects.toThrow(/different folders/)
+      expect(readdirSync(at('b'))).toEqual(['one.txt'])
+    })
   })
   it('stops a copy part way and leaves no half behind', async () => {
     let seen = 0

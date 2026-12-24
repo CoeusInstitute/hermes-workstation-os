@@ -13,7 +13,7 @@
 
 ### [hermes-workstation.app](https://hermes-workstation.app) &nbsp;&middot;&nbsp; [Watch the 20 minute walkthrough](https://hermes-workstation.app/#walkthrough)
 
-[![Version](https://img.shields.io/badge/version-1.1.6-8f6b2c?style=for-the-badge&labelColor=1c1a19)](package.json)
+[![Version](https://img.shields.io/badge/version-1.1.7-8f6b2c?style=for-the-badge&labelColor=1c1a19)](package.json)
 [![GitHub Stars](https://img.shields.io/github/stars/CoeusInstitute/hermes-workstation-os?style=for-the-badge&logo=github&color=8f6b2c&labelColor=1c1a19&label=Stars)](https://github.com/CoeusInstitute/hermes-workstation-os/stargazers)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-8f6b2c?style=for-the-badge&labelColor=1c1a19&logo=windows11&logoColor=white)](#requirements-and-caveats)
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-8f6b2c?style=for-the-badge&labelColor=1c1a19)](LICENSE)
@@ -23,7 +23,7 @@
   <a href="https://hermes-workstation.app">Website</a> &bull;
   <a href="#easy-install">Easy Install</a> &bull;
   <a href="#walkthrough">Walkthrough</a> &bull;
-  <a href="#whats-new-in-v116">What's New (v1.1.6)</a> &bull;
+  <a href="#whats-new-in-v117">What's New (v1.1.7)</a> &bull;
   <a href="docs/FEATURES.md">Full Feature Catalog &amp; Desktop Comparison</a> &bull;
   <a href="CHANGELOG.md">Changelog</a> &bull;
   <a href="#visual-tour">Visual Tour</a> &bull;
@@ -57,7 +57,7 @@ Hermes-Workstation is a widescreen alternative to the narrow chat-first window o
 
 | Getting Started | Capabilities & Comparison | Ecosystem & Reference |
 |---|---|---|
-| [Easy Install](#easy-install) | [What's New in v1.1.6](#whats-new-in-v116) &amp; [Changelog](CHANGELOG.md) | [Skills and Plugins](#skills-and-plugins) |
+| [Easy Install](#easy-install) | [What's New in v1.1.7](#whats-new-in-v117) &amp; [Changelog](CHANGELOG.md) | [Skills and Plugins](#skills-and-plugins) |
 | [Requirements and Caveats](#requirements-and-caveats) | [Inside the 3-Column Command Center](#inside-the-3-column-command-center) | [Updating Hermes-Workstation](#updating-hermes-workstation) |
 | [Guided Agent Setup & Manual Install](#guided-agent-setup-and-manual-install) | [Master Feature Catalog &amp; Native Desktop Comparison](docs/FEATURES.md) | [Runtime Notes & Optional Backend Hooks](#runtime-notes-and-optional-backend-hooks) |
 | [What Hermes-Workstation Is Optimized For](#what-hermes-workstation-is-optimized-for) | [Visual Tour](#visual-tour) | [Documentation Index](#documentation-index) &amp; [License](#license) |
@@ -66,14 +66,26 @@ Hermes-Workstation is a widescreen alternative to the narrow chat-first window o
 
 <a id="whats-new-in-v116"></a>
 
-## What's New in v1.1.6
+## What's New in v1.1.7
+
+- **The Workstation explorer is the file picker:** attach, website upload, download, save, export and import open in it, with a **Windows dialog** button and an automatic fallback to Windows' own window.
+- **Tabs that tear off:** drag a canvas or folder tab off its strip to give it its own window, with the terminal, Kanban board, Model Lab or conversation still running.
+- **Fuller explorer and right-click menus:** Extract all, zip, "More from Windows", Properties, chosen icons and sizes, plus new menus on messages, Project files, scheduled jobs, memory, notes and capability cards.
+- **Browser:** sites that refuse Electron are recognised by their refusal page and reloaded without the name, and a Downloads button sits in the toolbar.
+- **Peer jobs:** work sent by another Hermes instance stays listed after it finishes, and LAN peers running `peerlink-control` can be answered from the window.
+- **Optional Windows "Open with":** off until you switch it on in Settings; no default program is changed.
+- **Full history:** See [`CHANGELOG.md`](CHANGELOG.md) for all releases (`v1.0.0` through `v1.1.7`) and [`docs/FEATURES.md`](docs/FEATURES.md) for the version-tagged feature matrix.
+
+<details>
+<summary>Previous Release: What was added in v1.1.6</summary>
 
 - **Floating File Explorer & Workspaces (`Ctrl+Shift+E`):** Up to 6 floating explorer windows with folder tabs (including drag-over-tab switching), split panes, sidebar pins, drive cards, recursive search DSL (`*.pdf`, `type:image`, `size:>10mb`, `modified:7d`), named auto-updating Workspaces, inline editing, non-destructive image crop/resize/convert (`gifenc`), Recycle Bin undo, and human-approved `canvas explorer propose` agent proposals.
 - **Pop-Out Popups & Dialogs Across Monitors:** Rapid Response, File Explorer windows, the Sub-Agent inspector, Scheduled Jobs, Maintenance, Capabilities cards, and `Modal` dialogs can now drag or pop out onto any monitor while keeping typed drafts, scroll positions, and active state intact.
 - **Five-Column Kanban Workbench & `kanban` Skill:** Rebuilt multi-agent Kanban board (**Plan / Ready / In progress / Needs you / Done**) + list view with live WS auto-reconnect, one-click AI **Specify** & **Decompose**, dependency editor, Active Workers & Fleet Diagnostics, **Discuss with Hermes**, right-click menus, `canvas kanban` bridge commands, and the 5th bundled **`kanban`** agent skill.
 - **Model Lab 3-Zone Redesign & Persistent Standings:** Width-responsive `@container` layout with pixel-sized live charts, 7 `harness` prompt families, account-filtered `/api/v1/models/user` price map, blind JSON AI Judge with persisted thinking level, and auto-saved JSON / CSV / `SUMMARY.md` route standings.
 - **Ask in Chat Everywhere, Full Panel Voice, PDF Orb, `.ppsx` & Long-Job Fixes:** Right-click **Ask in chat** across files, folders, tabs, drives, pages, links, selections, sessions, bookmarks, Kanban, Model Lab, terminals, and status bar; Left Alt voice control across Explorer, Rapid Response, Kanban, and Model Lab; centred PDF loading orb with deferred `file:pdf-ready` zoom locking; `.ppsx` slides up to 300 MB; unframed 40 px orbital wave loaders & Rule 12 even-hairline selection marks; and `node:http` `longFetch` so `Run now` jobs over 5 minutes no longer report premature `fetch failed` timeouts.
-- **Full history:** See [`CHANGELOG.md`](CHANGELOG.md) for all releases (`v1.0.0` through `v1.1.6`, including `v1.1.5` highlights) and [`docs/FEATURES.md`](docs/FEATURES.md) for the complete version-tagged feature matrix.
+
+</details>
 
 <details>
 <summary>Previous Release: What was added in v1.1.5</summary>
@@ -119,16 +131,16 @@ Hermes-Workstation makes deliberate architectural tradeoffs instead of trying to
 
 Both apps connect to the exact same local Hermes backend and share your sessions, config, skills, and plugins. Native `hermes-desktop` excels as Nous Research's official cross-platform client (macOS, Windows, Linux, WebApp) with features like Quick Entry, Starmap, Pet overlay, Radio, Messaging/Inbox, Routines, and Marketplace Themes. **Hermes-Workstation OS** is purpose-built for Windows 11 widescreen operators and leaves native `hermes-desktop` completely untouched alongside it as a fallback.
 
-| Domain | Native `hermes-desktop` | Hermes-Workstation OS (`v1.1.6`) |
+| Domain | Native `hermes-desktop` | Hermes-Workstation OS (`v1.1.7`) |
 |---|---|---|
 | **Layout & Multi-Session** | Single-column chat focus + cross-platform support + Quick Entry / Starmap / Pet / Radio / Inbox | 3-column widescreen command center, RAM-cached Session Tabs + Split Chat, up to 8 multi-monitor popouts + Tab Loadouts, **Connected Instances** panel (`v1.1.5`), standalone **Rapid Response** window (`v1.1.5`), **Five-Column Kanban Workbench** (`v1.1.6`), and movable multi-monitor popups & dialogs (`v1.1.6`) |
 | **Embedded Browser & Agent Piloting** | Single-page preview pane & annotation | Multi-tab `Work`/`Personal` Chromium browser, DPAPI logins, Workbench Drawer, `canvas` CLI, Inspect & Annotate, Flow `/learn`, Notes-Vault clipping (`v1.1.4`), active agent badge + **Take Over** shield + Shadow DOM/iframe traversal (`v1.1.5`) |
-| **Office, Files & Terminals** | External apps / basic preview / terminal drawer | Native `.pptx`, editable `.xlsx`/`.csv`/`.docx`, CodeMirror 6, `.zip`, media players, Floating Session Files + Hover Preview, **Floating File Explorer & Workspaces** (`v1.1.6`), `.ppsx` + PDF loading orb (`v1.1.6`), and embedded PowerShell 5.1 PTY tabs |
+| **Office, Files & Terminals** | External apps / basic preview / terminal drawer | Native `.pptx`, editable `.xlsx`/`.csv`/`.docx`, CodeMirror 6, `.zip`, media players, Floating Session Files + Hover Preview, **Floating File Explorer & Workspaces** (`v1.1.6`, system file picker `v1.1.7`), `.ppsx` + PDF loading orb (`v1.1.6`), and embedded PowerShell 5.1 PTY tabs |
 | **Intelligence, Lab & Knowledge** | Inline progress, token/cost indicators, Markdown views | 3D Thinking Orbs & Orbital loaders (`v1.1.5`), Sub-Agent windows, 2x2 Metrics, **Model Lab Arena** (`v1.1.4`–`v1.1.6`), **3D Knowledge Globe 2.0** (`v1.1.4`), 10-item Clipboard History (`v1.1.5`), solid elevated popup design language (`v1.1.5`) |
 | **Voice & Windows Control** | Standard voice dictation / TTS settings | Unified 4-stage pipeline, 5-lane `Left Alt` Fast Voice Control, Win32 (`koffi`) desktop app & monitor snapping, and 11.6k-point 3D Matrix Sphere visualizer |
 | **Settings, Skills & Updating** | Official Desktop settings & updater | 19-section Settings, starred OpenRouter & Nous providers (`v1.1.5`), 4 OKLCH themes, 5 bundled skills (including `rapid-response` and `kanban`), pinned 5-plugin pack, hardened Hermes update + auto Doctor (`v1.1.5`), and built-in Workstation UI updater |
 
-> **Full capability catalog & version log:** See the [**Master Feature, Component & Capability List (`docs/FEATURES.md`)**](docs/FEATURES.md) for the complete item-by-item comparison against native `hermes-desktop` with exact version-added tags (`v1.0.0`–`v1.1.6`), and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
+> **Full capability catalog & version log:** See the [**Master Feature, Component & Capability List (`docs/FEATURES.md`)**](docs/FEATURES.md) for the complete item-by-item comparison against native `hermes-desktop` with exact version-added tags (`v1.0.0`–`v1.1.7`), and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
 
 ---
 
@@ -304,7 +316,7 @@ Optional Stream Deck hardware integration is off by default and activates only w
 |---|---|
 | [`AGENT_INSTALL.md`](AGENT_INSTALL.md) | Step-by-step installation, safe upgrading, personalization, plugin setup, sync, verification, and troubleshooting runbook |
 | [`docs/FEATURES.md`](docs/FEATURES.md) | Master feature, component, and capability catalog with version-added history and native `hermes-desktop` comparison |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release upgrade notes (`v1.0.0` through `v1.1.6`) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release upgrade notes (`v1.0.0` through `v1.1.7`) |
 | [`hermes-pack.yaml`](hermes-pack.yaml) | Five pinned Hermes integration plugins (optional; core shell runs without them) |
 | [`docs/PROMPTS.md`](docs/PROMPTS.md) | Copy-paste prompts for guided installation, quick install, customization, voice setup, and doctor runs |
 | [`docs/CHECKLIST.md`](docs/CHECKLIST.md) | Complete human and agent verification checklist |

@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, realpathSync } from 'node:fs'
-import { cp, lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { freeName, type FxChange, type FxChecked, type FxConflict, type FxResult } from '../shared/explorer'
@@ -213,6 +214,89 @@ export async function recycle(paths: unknown[], hooks: FxHooks): Promise<FxResul
   }
   remember(result.done.length === 1 ? basename(result.done[0].from) : count(result.done.length), [], result.done.length)
   return result
+}
+
+// ---- archives ----
+// Zip goes through .NET, which every Windows has: the tar that comes with Windows crashes on a name outside the system's own
+// letters (measured 2026-12-24, 3.8.9). The rest goes to 7-Zip where it is installed, else to that tar.
+
+const SYSTEM = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+const SEVEN = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].flatMap(p => (p ? [join(p, '7-Zip', '7z.exe')] : [])).find(p => existsSync(p))
+const LOCKED = 'It is locked with a password. Use the row of your archive program under "More from Windows".'
+function tool(exe: string, args: string[], hooks: FxHooks, env: Record<string, string> = {}): Promise<void> {
+  return new Promise((done, fail) => {
+    const child = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...env } })
+    let said = ''
+    child.stderr.on('data', part => { if (said.length < 4000) said += String(part) })
+    const watch = setInterval(() => { if (hooks.stopped?.()) child.kill() }, 200)
+    child.on('error', error => { clearInterval(watch); fail(error) })
+    child.on('close', code => {
+      clearInterval(watch)
+      if (hooks.stopped?.()) fail(new Stopped())
+      else if (code === 0) done()
+      else fail(new Error(/passphrase|encrypt|password/i.test(said) ? LOCKED : `The archive could not be read or written. ${said.trim().split('\n').map(l => l.trim()).filter(Boolean)[0] ?? ''}`.trim().slice(0, 300)))
+    })
+  })
+}
+/** The scripts are fixed. What they work on comes in the environment, never as part of the command. */
+const ZIP_HEAD = "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem;try{"
+const ZIP_TAIL = '}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};[Console]::Error.WriteLine($e.Message);exit 1}'
+const UNZIP = `${ZIP_HEAD}[IO.Compression.ZipFile]::ExtractToDirectory($env:HW_ZIP,$env:HW_DIR)${ZIP_TAIL}`
+const ZIP = `${ZIP_HEAD}$z=[IO.Compression.ZipFile]::Open($env:HW_ZIP,'Create');try{$root=$env:HW_DIR.TrimEnd('\\').Length+1;foreach($n in ($env:HW_NAMES -split '\\|')){$i=Get-Item -Force -LiteralPath (Join-Path $env:HW_DIR $n);$all=if($i.PSIsContainer){@($i)+@(Get-ChildItem -LiteralPath $i.FullName -Recurse -Force)}else{@($i)};foreach($f in $all){$r=$f.FullName.Substring($root).Replace('\\','/');if($f.PSIsContainer){[void]$z.CreateEntry($r+'/')}else{[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$f.FullName,$r)}}}}finally{$z.Dispose()}${ZIP_TAIL}`
+const script = (text: string, env: Record<string, string>, hooks: FxHooks) => tool(join(SYSTEM, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(text, 'utf16le').toString('base64')], hooks, env)
+async function unpack(archive: string, into: string, hooks: FxHooks): Promise<void> {
+  const file = await open(archive, 'r'), head = Buffer.alloc(8)
+  try { await file.read(head, 0, 8, 0) } finally { await file.close() }
+  if (head.readUInt32LE(0) === 0x04034b50) {
+    if (head.readUInt16LE(6) & 1) throw new Error(LOCKED)
+    return script(UNZIP, { HW_ZIP: archive, HW_DIR: into }, hooks)
+  }
+  if (SEVEN && !/\.(tar|tgz|gz|bz2|xz)$/i.test(archive)) return tool(SEVEN, ['x', archive, `-o${into}`, '-y', '-p', '-bso0', '-bsp0'], hooks) // an empty password: it must not wait for one
+  return tool(join(SYSTEM, 'tar.exe'), ['-xf', archive, '-C', into], hooks)
+}
+/** Windows' note that a file came from the internet goes on to what comes out of it, as Windows' own Extract All does: without it a program in there would run unasked. */
+async function passOn(archive: string, dir: string): Promise<void> {
+  const note = await readFile(`${archive}:Zone.Identifier`).catch(() => null)
+  if (!note) return
+  for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) if (e.isFile()) await writeFile(`${join(e.parentPath, e.name)}:Zone.Identifier`, note).catch(() => {}) // a drive without such notes (exFAT) has nowhere to keep it
+}
+const numbered = (dir: string, wanted: string, ext = ''): string => { let name = `${wanted}${ext}`; for (let n = 2; existsSync(join(dir, name)); n += 1) name = `${wanted} (${n})${ext}`; return join(dir, name) }
+
+/** Everything in an archive into a new folder of its name. Unpacked under a name of our own first, so a stop or a broken archive leaves nothing half done. */
+export async function extract(raw: unknown, intoDir: unknown, hooks: FxHooks): Promise<string> {
+  const archive = readable(raw), dir = intoDir ? localPath(intoDir) : dirname(archive)
+  guardHome(join(dir, 'x'))
+  const stem = basename(archive).replace(/(\.tar)?\.[^.]+$/i, '').replace(/[\s.]+$/, '') || 'Archive'
+  const part = join(dir, `${stem.slice(0, 100)}.${randomUUID().slice(0, 8)}.part`)
+  try {
+    await mkdir(part)
+    await unpack(archive, part, hooks)
+    await passOn(archive, part)
+    // An archive that holds one folder and nothing else is that folder: not a folder in a folder.
+    const inside = await readdir(part, { withFileTypes: true }), only = inside.length === 1 && inside[0].isDirectory() ? inside[0].name : ''
+    const to = numbered(dir, only || stem)
+    await shift(only ? join(part, only) : part, to, true)
+    remember(`extract ${basename(archive)}`, [{ to, mark: await markOf(to) }])
+    return to
+  } catch (error) { throw error instanceof Stopped ? new Error('Stopped. Nothing was extracted.') : new Error(inWords(error)) } finally { await rm(part, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}) }
+}
+
+/** Files and folders of one folder into a new zip beside them. */
+export async function compress(paths: unknown[], hooks: FxHooks): Promise<string> {
+  const list = paths.map(readable)
+  if (!list.length) throw new Error('There is nothing to compress.')
+  const dir = dirname(list[0])
+  if (list.some(p => !same(dirname(p), dir))) throw new Error('These are in different folders. Compress what lies in one folder.')
+  guardHome(join(dir, 'x'))
+  const stem = list.length > 1 ? basename(dir).replace(/[\\:]/g, '') || 'Archive' : (await lstat(list[0])).isDirectory() ? basename(list[0]) : basename(list[0], extname(list[0]))
+  const part = join(dir, `${stem.slice(0, 100)}.${randomUUID().slice(0, 8)}.part`)
+  try {
+    await script(ZIP, { HW_ZIP: part, HW_DIR: dir, HW_NAMES: list.map(p => basename(p)).join('|') }, hooks) // no name can hold a |
+    const to = numbered(dir, stem, '.zip')
+    await shift(part, to, true)
+    remember(`compress ${count(list.length)}`, [{ to, mark: await markOf(to) }])
+    return to
+  } catch (error) { throw error instanceof Stopped ? new Error('Stopped. Nothing was made.') : new Error(inWords(error)) } finally { await rm(part, { force: true, maxRetries: 3 }).catch(() => {}) }
 }
 
 const IMAGES = new Set(['png', 'jpg', 'jpeg', 'jfif', 'webp', 'gif', 'bmp', 'ico'])

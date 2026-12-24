@@ -21,13 +21,13 @@ Annotations are not complete secret sanitization: a crop can contain visible pri
 These are persistent marks **shown to the user**, not user comments, cropped attachments or messages. They have a separate overlay from Inspect & Annotate.
 
 ```bash
-canvas look -t N
-canvas annotate 12 'Review this control' -t N
-canvas annotate 'Save changes' 'This button' -t N
-canvas annotate --css '#summary' 'Summary' -t N
-canvas annotate hold -t N
-canvas annotate remove 12 -t N
-canvas annotate clear -t N
+canvas -t N look
+canvas -t N annotate 12 'Review this control'
+canvas -t N annotate 'Save changes' 'This button'
+canvas -t N annotate --css '#summary' 'Summary'
+canvas -t N annotate hold
+canvas -t N annotate remove 12
+canvas -t N annotate clear
 ```
 
 Numbers come from the latest `look` in that tab. Quote a multiword text target as one argument; words after it are the label. `hold` marks the currently visible numbered elements. Text matching uses visible elements. Marks track scrolling, remain until removed/cleared, and reset on navigation.

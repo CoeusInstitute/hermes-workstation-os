@@ -219,6 +219,13 @@ describe('rev 95, cross-window tab drag & merge (Popout <-> Popout, Canvas <-> P
     expect(t.opened).toHaveLength(1)
   })
 
+  it('a tab let go over its own window gets a new one there; a popout behind that window takes nothing', () => {
+    const t = setup()
+    t.setCursor({ x: 1350, y: 50 }) // where pop1 stands
+    expect(t.invoke('popout:drop-at', t.canvas.wc, TAB, { outside: true, above: true, singleTabPopout: false })).toEqual({ outcome: 'opened' })
+    expect(t.pop1.sent).toEqual([])
+  })
+
   it('enforces trust boundaries: rejects non-app senders, self-claims, and file:// tabs', () => {
     const t = setup()
     const rogue = { id: 99, send: vi.fn(), isDestroyed: () => false, once: vi.fn() }

@@ -531,7 +531,7 @@ function holdsName(text: string, name: string): boolean {
 }
 
 // shortcut: a host's own name is the label before its suffix, two-part suffixes guessed (co.uk, com.au); use a public-suffix list if a wrong site ever opens.
-function siteName(host: string): { name: string; domain: string } {
+export function siteName(host: string): { name: string; domain: string } {
   const labels = host.replace(/:\d+$/, '').split('.')
   const twoPart = labels.length > 2 && labels[labels.length - 1].length === 2 && /^(?:co|com|org|net|gov|ac|edu)$/.test(labels[labels.length - 2])
   const at = Math.max(0, labels.length - (twoPart ? 3 : 2))

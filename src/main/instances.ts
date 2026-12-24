@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { load as parseYaml } from 'js-yaml'
@@ -42,6 +43,7 @@ export type DiscoveredRecord =
       detail: string
       note?: string
       reachable: boolean
+      peerControl?: boolean | null
     }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -197,6 +199,7 @@ export function toPublicSnapshot(
       state,
       detail: `${rec.detail} · ${hostSummary(rec.url)}`,
       note: rec.note,
+      ...(rec.peerControl !== undefined ? { peerControl: rec.peerControl } : {}),
       ...(isActive && activeRemoteError ? { error: activeRemoteError } : {})
     }
   })
@@ -252,6 +255,7 @@ export function mapApiServerSession(raw: Record<string, any>) {
     message_count: Number(raw?.message_count ?? 0) || 0,
     running: Boolean(raw?.running),
     pinned: Boolean(raw?.pinned),
+    ...(typeof raw?.preview === 'string' && raw.preview ? { preview: raw.preview } : {}),
     cwd: typeof raw?.cwd === 'string' ? raw.cwd : undefined
   }
 }
@@ -474,16 +478,64 @@ function createCloudAdapter(
   }
 }
 
+/** Maps a prompt returned by `peerlink-control` or LAN SSE into Workstation's gateway prompt shape. */
+function mapPeerlinkPrompt(raw: Record<string, any>, fallbackGen = 1): Record<string, any> | null {
+  const promptId = typeof raw?.prompt_id === 'string' && raw.prompt_id
+    ? raw.prompt_id
+    : typeof raw?.request_id === 'string' && raw.request_id
+      ? raw.request_id
+      : typeof raw?.id === 'string' && raw.id
+        ? raw.id
+        : ''
+  if (!promptId) return null
+  const kind = raw?.kind === 'clarify' ? 'clarify' : 'approval'
+  const gen = typeof raw?.execution_generation === 'number' ? raw.execution_generation : fallbackGen
+  if (kind === 'clarify') {
+    return {
+      kind: 'clarify',
+      prompt_id: promptId,
+      execution_generation: gen,
+      question: typeof raw.question === 'string' ? raw.question : '',
+      choices: Array.isArray(raw.choices) ? raw.choices.map(String) : [],
+      ...(raw.multi_select ? { multi_select: true } : {})
+    }
+  }
+  const rawChoices = Array.isArray(raw.choices) ? raw.choices.map(String).filter(c => c === 'once' || c === 'deny') : []
+  return {
+    kind: 'approval',
+    prompt_id: promptId,
+    execution_generation: gen,
+    command: typeof raw.command === 'string' ? raw.command : undefined,
+    description: typeof raw.description === 'string' ? raw.description : undefined,
+    choices: rawChoices.length ? rawChoices : ['once', 'deny'],
+    ...(typeof raw.runs_on === 'string' ? { runs_on: raw.runs_on } : {}),
+    ...(typeof raw.why === 'string' ? { why: raw.why } : {}),
+    ...(raw.boundary && typeof raw.boundary === 'object' ? { boundary: raw.boundary } : {}),
+    ...(raw.effect && typeof raw.effect === 'object' ? { effect: raw.effect } : {})
+  }
+}
+
 /** Creates an adapter for a Home Network LAN Hermes `api_server` peer (`config.yaml` `bot_peers`). */
-function createLanAdapter(
+export function createLanAdapter(
   rec: Extract<DiscoveredRecord, { kind: 'lan' }>,
   host: GatewayHost,
-  onStateChange: (state: ConnStatus['state'], error?: string) => void
+  onStateChange: (state: ConnStatus['state'], error?: string) => void,
+  onMetaChange?: () => void,
+  opts?: { resolveKey?: () => Promise<string>; pollWaitS?: number }
 ): RemoteGatewayAdapter {
   let status: ConnStatus = { state: 'connecting', detail: `Connecting to ${rec.name}…` }
   let disposed = false
   let peerKey = ''
+  let peerControl: boolean | null = rec.peerControl ?? null
+  let latestCursor = ''
+  let latestStateSig = ''
+  let latestSessions: Array<Record<string, any>> = []
+  let pollAbort: AbortController | null = null
+  let pollingStarted = false
+  const openPrompts = new Map<string, { sessionId: string; kind: 'approval' | 'clarify'; generation: number }>()
   const activeStreams = new Map<string, { abort: AbortController; runId?: string }>()
+  const peerFromName = hostname().trim() || 'workstation'
+  const pollWaitS = opts?.pollWaitS ?? 25
 
   const setStatus = (next: ConnStatus) => {
     status = next
@@ -493,39 +545,178 @@ function createLanAdapter(
 
   const ensureKey = async (): Promise<string> => {
     if (peerKey) return peerKey
-    const k = await fetchPeerKeyForInstances(rec.envKey)
+    const k = opts?.resolveKey ? await opts.resolveKey() : await fetchPeerKeyForInstances(rec.envKey)
     if (!k) throw new Error(`No API key found for LAN peer "${rec.peerName}" (${rec.envKey}).`)
     peerKey = k
     return k
   }
 
-  const lanFetch = async (path: string, opts: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<any> => {
+  const lanRaw = async (path: string, reqOpts: { method?: string; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<{ ok: boolean; status: number; json: any; text: string }> => {
     const key = await ensureKey()
     const headers: Record<string, string> = { Authorization: `Bearer ${key}` }
     let body: string | undefined
-    if (opts.body !== undefined) {
+    if (reqOpts.body !== undefined) {
       headers['Content-Type'] = 'application/json'
-      body = JSON.stringify(opts.body)
+      body = JSON.stringify(reqOpts.body)
     }
+    const timeoutSig = AbortSignal.timeout(reqOpts.timeoutMs ?? 20_000)
+    const signal = reqOpts.signal ? AbortSignal.any([timeoutSig, reqOpts.signal]) : timeoutSig
     const res = await fetch(`${rec.url}${path}`, {
-      method: opts.method ?? 'GET',
+      method: reqOpts.method ?? 'GET',
       headers,
       ...(body !== undefined ? { body } : {}),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000)
+      signal
     })
     const txt = await res.text()
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${sanitizeDetail(txt.slice(0, 200))}`)
-    return txt.trim() ? JSON.parse(txt) : {}
+    let parsed: any = {}
+    if (txt.trim()) {
+      try { parsed = JSON.parse(txt) } catch { parsed = { raw: txt } }
+    }
+    return { ok: res.ok, status: res.status, json: parsed, text: txt }
   }
+
+  const lanFetch = async (path: string, reqOpts: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<any> => {
+    const res = await lanRaw(path, reqOpts)
+    if (!res.ok) {
+      const msg = typeof res.json?.error?.message === 'string' ? res.json.error.message : sanitizeDetail(res.text.slice(0, 200))
+      throw new Error(`HTTP ${res.status}: ${msg || 'request failed'}`)
+    }
+    return res.json
+  }
+
+  const syncPeerState = (stateBody: any, emitEvents: boolean) => {
+    const rows: Array<Record<string, any>> = Array.isArray(stateBody?.sessions) ? stateBody.sessions : []
+    latestSessions = rows
+    if (typeof stateBody?.cursor === 'string') latestCursor = stateBody.cursor
+    const nextSig = rows.map(s => `${s.session_id}:${s.state}:${s.generation}:${(s.prompts ?? []).map((p: any) => p?.prompt_id ?? '').join(',')}`).sort().join('|')
+    const seenPromptIds = new Set<string>()
+    for (const s of rows) {
+      const sid = typeof s?.session_id === 'string' ? s.session_id : ''
+      if (!sid) continue
+      const gen = typeof s?.generation === 'number' ? s.generation : 1
+      for (const rawPrompt of Array.isArray(s?.prompts) ? s.prompts : []) {
+        const mapped = mapPeerlinkPrompt(rawPrompt, gen)
+        if (!mapped) continue
+        seenPromptIds.add(mapped.prompt_id)
+        const wasOpen = openPrompts.has(mapped.prompt_id)
+        openPrompts.set(mapped.prompt_id, {
+          sessionId: sid,
+          kind: mapped.kind,
+          generation: mapped.execution_generation
+        })
+        if (emitEvents && !wasOpen) {
+          host.emitRemoteEvent(rec.id, {
+            type: mapped.kind === 'clarify' ? 'clarify.request' : 'approval.request',
+            session_id: sid,
+            execution_generation: mapped.execution_generation,
+            payload: mapped
+          })
+        }
+      }
+    }
+    for (const [pid, prev] of [...openPrompts]) {
+      if (seenPromptIds.has(pid)) continue
+      openPrompts.delete(pid)
+      if (emitEvents) {
+        host.emitRemoteEvent(rec.id, {
+          type: 'request.cancel',
+          session_id: prev.sessionId,
+          payload: { id: pid, reason: 'resolved' }
+        })
+      }
+    }
+    if (emitEvents && nextSig !== latestStateSig) {
+      host.emitRemoteEvent(rec.id, { type: 'sessions.changed', payload: {} })
+    }
+    latestStateSig = nextSig
+  }
+
+  const probePeerlink = async (): Promise<boolean> => {
+    try {
+      const res = await lanRaw('/api/peerlink/v1/state', { timeoutMs: LAN_HEALTH_TIMEOUT_MS })
+      if (disposed) return false
+      if (res.ok && res.json?.object === 'peerlink.state') {
+        peerControl = true
+        rec.peerControl = true
+        syncPeerState(res.json, false)
+        onMetaChange?.()
+        return true
+      }
+      if (res.status === 404 || res.status === 405 || res.status === 501 || res.ok) {
+        peerControl = false
+        rec.peerControl = false
+        onMetaChange?.()
+        return false
+      }
+    } catch { /* transient network/timeout leaves peerControl undecided */ }
+    return peerControl === true
+  }
+
+  const startPolling = () => {
+    if (pollingStarted || disposed || peerControl !== true || pollWaitS <= 0) return
+    pollingStarted = true
+    void (async () => {
+      while (!disposed && peerControl === true) {
+        pollAbort = new AbortController()
+        try {
+          const qs = `?wait=${pollWaitS}${latestCursor ? `&cursor=${encodeURIComponent(latestCursor)}` : ''}`
+          const res = await lanRaw(`/api/peerlink/v1/state${qs}`, { timeoutMs: (pollWaitS + 8) * 1000, signal: pollAbort.signal })
+          if (disposed) break
+          if (res.ok && res.json?.object === 'peerlink.state') {
+            syncPeerState(res.json, true)
+            continue
+          }
+          if (res.status === 404 || res.status === 405 || res.status === 501) {
+            peerControl = false
+            rec.peerControl = false
+            onMetaChange?.()
+            break
+          }
+        } catch {
+          if (disposed) break
+        } finally {
+          pollAbort = null
+        }
+        await sleep(2_000)
+      }
+    })()
+  }
+
+  const postPeerlinkRespond = async (
+    sid: string,
+    payload: { prompt_id: string; generation?: number; choice?: string; answer?: string }
+  ): Promise<Record<string, unknown>> => {
+    const body: Record<string, unknown> = {
+      prompt_id: payload.prompt_id,
+      from: peerFromName,
+      authorized_by: 'Answered by the user in Hermes Workstation',
+      ...(typeof payload.generation === 'number' ? { generation: payload.generation } : {}),
+      ...(payload.choice !== undefined ? { choice: payload.choice } : { answer: payload.answer ?? '' })
+    }
+    const out = await lanFetch(`/api/peerlink/v1/sessions/${encodeURIComponent(sid)}/respond`, { method: 'POST', body })
+    openPrompts.delete(payload.prompt_id)
+    host.emitRemoteEvent(rec.id, {
+      type: 'request.cancel',
+      session_id: sid,
+      payload: { id: payload.prompt_id, reason: 'resolved' }
+    })
+    return { status: out?.status ?? 'resolved', prompt_id: payload.prompt_id }
+  }
+
+  const noPluginError = () =>
+    new Error(`${rec.name} does not have the peerlink-control plugin installed. Answer this prompt directly on ${rec.name}.`)
 
   void (async () => {
     try {
       await ensureKey()
-      await lanFetch('/api/sessions?limit=1', { timeoutMs: 4_000 })
+      await lanFetch('/api/sessions?limit=1', { timeoutMs: LAN_HEALTH_TIMEOUT_MS })
+      if (disposed) return
+      await probePeerlink()
       if (disposed) return
       rec.reachable = true
       setStatus({ state: 'ready' })
       host.emitRemoteEvent(rec.id, { type: 'gateway.ready', payload: {} })
+      if (peerControl === true) startPolling()
     } catch (error) {
       if (disposed) return
       rec.reachable = false
@@ -540,19 +731,37 @@ function createLanAdapter(
       if (method === 'session.list') {
         const isStored = params.scope === 'stored'
         if (!isStored) {
-          // Live list: only sessions currently streaming from this window.
-          return { sessions: [] }
+          if (peerControl === null) await probePeerlink()
+          if (peerControl !== true) return { sessions: [] }
+          const stateBody = await lanFetch('/api/peerlink/v1/state', { timeoutMs: LAN_CHECK_TIMEOUT_MS })
+          syncPeerState(stateBody, false)
+          const nowSec = Math.floor(Date.now() / 1000)
+          const sessions = (Array.isArray(stateBody?.sessions) ? stateBody.sessions : [])
+            .map((s: Record<string, any>) => {
+              const sid = String(s?.session_id ?? '')
+              if (!sid) return null
+              const state = String(s?.state ?? '')
+              const running = state === 'running' || state === 'waiting' || activeStreams.has(sid)
+              return {
+                ...mapApiServerSession({ ...s, id: sid, running }),
+                started_at: Number(s?.started_at ?? nowSec) || nowSec,
+                last_active_at: Number(s?.last_active ?? s?.last_active_at ?? nowSec) || nowSec
+              }
+            })
+            .filter(Boolean)
+          return { sessions }
         }
         const limit = Math.min(200, Math.max(1, Number(params.limit) || 100))
         const [visible, botChat] = await Promise.all([
           lanFetch(`/api/sessions?limit=${limit}`),
           lanFetch(`/api/sessions?limit=10&title=${encodeURIComponent(BOT_CHAT_TITLE)}&include_hidden=1`).catch(() => ({ data: [] }))
         ])
+        const liveIds = new Set(latestSessions.filter(s => s?.state === 'running' || s?.state === 'waiting').map(s => String(s.session_id)))
         const merged = new Map<string, ReturnType<typeof mapApiServerSession>>()
         for (const row of [...(botChat?.data ?? []), ...(visible?.data ?? [])]) {
           const mapped = mapApiServerSession(row)
           if (mapped.session_id) {
-            mapped.running = activeStreams.has(mapped.session_id)
+            mapped.running = activeStreams.has(mapped.session_id) || liveIds.has(mapped.session_id)
             merged.set(mapped.session_id, mapped)
           }
         }
@@ -590,16 +799,43 @@ function createLanAdapter(
         const sid = String(params.session_id ?? '')
         const res = await lanFetch(`/api/sessions/${encodeURIComponent(sid)}`)
         const s = res?.session ?? res
+        let liveRow = latestSessions.find(row => row?.session_id === sid)
+        if (peerControl === null) await probePeerlink()
+        if (peerControl === true) {
+          try {
+            const stateBody = await lanFetch('/api/peerlink/v1/state', { timeoutMs: LAN_HEALTH_TIMEOUT_MS })
+            syncPeerState(stateBody, false)
+            liveRow = latestSessions.find(row => row?.session_id === sid)
+          } catch { /* fall back to cached state */ }
+        }
+        const gen = typeof liveRow?.generation === 'number' ? liveRow.generation : 1
+        const prompts = peerControl === true && Array.isArray(liveRow?.prompts)
+          ? liveRow.prompts.map((p: any) => mapPeerlinkPrompt(p, gen)).filter(Boolean)
+          : []
+        const isLiveRunning = Boolean(liveRow && (liveRow.state === 'running' || liveRow.state === 'waiting'))
         return {
           session_id: sid,
           subscription_id: `lan:${sid}`,
           revision: 1,
-          execution_generation: 1,
-          running: activeStreams.has(sid),
+          execution_generation: gen,
+          running: activeStreams.has(sid) || isLiveRunning,
+          ...(prompts.length ? { prompts } : {}),
           info: { model: s?.model ?? '', provider: '' }
         }
       }
       if (method === 'session.detach') return { ok: true }
+      if (method === 'approval.respond' || method === 'clarify.respond') {
+        if (peerControl === null) await probePeerlink()
+        if (peerControl !== true) throw noPluginError()
+        const sid = String(params.session_id ?? '')
+        const promptId = String(params.prompt_id ?? '')
+        const gen = typeof params.execution_generation === 'number' ? params.execution_generation : undefined
+        if (method === 'approval.respond') {
+          const choice = params.choice === 'deny' ? 'deny' : 'once'
+          return postPeerlinkRespond(sid, { prompt_id: promptId, generation: gen, choice })
+        }
+        return postPeerlinkRespond(sid, { prompt_id: promptId, generation: gen, answer: String(params.answer ?? '') })
+      }
       if (method === 'session.mutate') {
         const sid = encodeURIComponent(String(params.session_id ?? ''))
         const op = String(params.operation ?? '')
@@ -656,6 +892,25 @@ function createLanAdapter(
                 host.emitRemoteEvent(rec.id, { type: 'tool.start', session_id: sid, payload: { name: d.tool_name, args: d.args, call_id: d.tool_call_id } })
               } else if (frame.event === 'tool.completed' || frame.event === 'tool.failed') {
                 host.emitRemoteEvent(rec.id, { type: 'tool.complete', session_id: sid, payload: { name: d.tool_name, preview: d.preview, error: frame.event === 'tool.failed', call_id: d.tool_call_id } })
+              } else if (frame.event === 'approval.request') {
+                if (peerControl === null) await probePeerlink()
+                if (peerControl === true) {
+                  // Refresh authoritative prompt_id & generation from peerlink-control state when available, falling back to SSE fields.
+                  let mapped = mapPeerlinkPrompt(d, typeof d.execution_generation === 'number' ? d.execution_generation : 1)
+                  try {
+                    const stateBody = await lanFetch('/api/peerlink/v1/state', { timeoutMs: LAN_HEALTH_TIMEOUT_MS })
+                    syncPeerState(stateBody, false)
+                    const liveRow = latestSessions.find(row => row?.session_id === sid)
+                    const livePrompt = Array.isArray(liveRow?.prompts) ? liveRow.prompts[0] : null
+                    if (livePrompt) mapped = mapPeerlinkPrompt(livePrompt, typeof liveRow?.generation === 'number' ? liveRow.generation : 1)
+                  } catch { /* use SSE payload */ }
+                  if (mapped) {
+                    openPrompts.set(mapped.prompt_id, { sessionId: sid, kind: 'approval', generation: mapped.execution_generation })
+                    host.emitRemoteEvent(rec.id, { type: 'approval.request', session_id: sid, execution_generation: mapped.execution_generation, payload: mapped })
+                  }
+                } else {
+                  host.emitRemoteEvent(rec.id, { type: 'shell.unsupported_request', session_id: sid, payload: { method: 'approval', peerName: rec.name } })
+                }
               } else if (frame.event === 'assistant.completed') {
                 completed = true
                 const content = typeof d.content === 'string' ? d.content : chunks.join('')
@@ -690,6 +945,11 @@ function createLanAdapter(
           if (active.runId) {
             void lanFetch(`/v1/runs/${encodeURIComponent(active.runId)}/stop`, { method: 'POST', body: {} }).catch(() => {})
           }
+        } else if (peerControl === true) {
+          await lanFetch(`/api/peerlink/v1/sessions/${encodeURIComponent(sid)}/stop`, {
+            method: 'POST',
+            body: { authorized_by: 'Stopped by the user in Hermes Workstation', from: peerFromName }
+          }).catch(() => {})
         }
         return { ok: true }
       }
@@ -705,12 +965,31 @@ function createLanAdapter(
       if (method === 'config.get') return { value: 'queue' }
       return {}
     },
-    respondRequest: () => false,
+    respondRequest: async (requestId, result) => {
+      if (peerControl !== true) return false
+      const entry = openPrompts.get(requestId)
+      if (!entry) return false
+      try {
+        if (entry.kind === 'approval') {
+          const choice = result?.choice === 'deny' ? 'deny' : 'once'
+          await postPeerlinkRespond(entry.sessionId, { prompt_id: requestId, generation: entry.generation, choice })
+        } else {
+          const rawVal = result?.answer ?? result?.value ?? ''
+          await postPeerlinkRespond(entry.sessionId, { prompt_id: requestId, generation: entry.generation, answer: String(rawVal) })
+        }
+        return true
+      } catch {
+        return false
+      }
+    },
     searchSessions: async () => [],
     dispose: () => {
       disposed = true
+      try { pollAbort?.abort() } catch { /* ignore */ }
+      pollAbort = null
       for (const s of activeStreams.values()) s.abort.abort()
       activeStreams.clear()
+      openPrompts.clear()
     }
   }
 }
@@ -963,7 +1242,7 @@ export function registerInstancesIpc(
     }
     const adapter = rec.kind === 'cloud'
       ? createCloudAdapter(rec, host, version, onStateChange)
-      : createLanAdapter(rec, host, onStateChange)
+      : createLanAdapter(rec, host, onStateChange, broadcast)
     host.setRemoteAdapter?.(adapter)
     broadcast()
     return { ok: true, activeId: rec.id }

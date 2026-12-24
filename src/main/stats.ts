@@ -1,6 +1,8 @@
 import { statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { isPeerNoiseSession, parseControlAuditLines, parsePeerEnvelope, type PeerAuditMark } from '../shared/peerJobs'
 import { collectSessionFiles, EMPTY_STORED_FILES, type SessionFile, type SessionFileRow, type StoredSessionFiles } from '../shared/sessionFiles'
 import type { SessionCostBreakdown, SessionCostModelRow } from '../shared/types'
 import { hermesHome } from './attach'
@@ -345,5 +347,56 @@ export function readSessionFiles(id: string, path = dbPath()): StoredSessionFile
     return EMPTY_STORED_FILES
   } finally {
     db?.close()
+  }
+}
+
+export interface PeerSessionMeta {
+  from?: string
+  firstBody?: string
+  isNoise: boolean
+}
+
+/** Reads origin (`from=<name>`), unwrapped body, and health/benchmark noise flag for recent `api_server` sessions.
+ *  Open, read, close per call — never holds a handle on state.db. */
+export function readPeerSessionMeta(path = dbPath()): Record<string, PeerSessionMeta> {
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(path, { readOnly: true })
+    const rows = db.prepare(`
+      SELECT s.id, s.title,
+        (SELECT m.content FROM messages m
+         WHERE m.session_id = s.id AND m.role = 'user'
+         ORDER BY m.id ASC LIMIT 1) AS first_msg
+      FROM sessions s
+      WHERE s.source = 'api_server' AND COALESCE(s.archived, 0) = 0 AND COALESCE(s.hidden, 0) = 0
+      ORDER BY COALESCE(s.last_activity_at, s.started_at) DESC
+      LIMIT 200
+    `).all() as Array<{ id: string; title?: string | null; first_msg?: string | null }>
+    const out: Record<string, PeerSessionMeta> = {}
+    for (const row of rows) {
+      if (!row?.id) continue
+      const rawMsg = typeof row.first_msg === 'string' ? row.first_msg : ''
+      const env = parsePeerEnvelope(rawMsg)
+      out[row.id] = {
+        ...(env.from ? { from: env.from } : {}),
+        ...(env.body ? { firstBody: env.body } : {}),
+        isNoise: isPeerNoiseSession({ title: row.title, firstMessage: rawMsg, kind: env.kind })
+      }
+    }
+    return out
+  } catch {
+    return {}
+  } finally {
+    db?.close()
+  }
+}
+
+/** Reads peer steer/answer audit marks from `<hermesHome>/peerlink/control-audit.jsonl` cleanly without any file watcher. */
+export async function readPeerControlAudit(filePath = join(hermesHome(), 'peerlink', 'control-audit.jsonl')): Promise<Record<string, PeerAuditMark>> {
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    return parseControlAuditLines(raw)
+  } catch {
+    return {}
   }
 }

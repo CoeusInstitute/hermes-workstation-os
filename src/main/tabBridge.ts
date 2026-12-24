@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path'
 import { BROWSER_PARTITIONS, profileOfPartition } from '../shared/browserProfiles'
 import { readBookmarksFile } from './bookmarksImport'
+import { whileDriving } from './picker'
 
 /**
  * A small local control channel for the window's tabs, for Hermes itself.
@@ -164,7 +165,8 @@ export function startTabBridge(getWindow: () => BrowserWindow | null): void {
       return json(res, 404, { ok: false, error: 'unknown endpoint; use GET /state or POST /open, /close, /activate, /read, /act, /batch, /sites, /bookmarks, /files, /kanban, /explorer' })
     }
     try {
-      json(res, 200, await finish(action, await run(getWindow, action, { ...bridgeArgs(action, await body(req)), ...session })))
+      const reply = run(getWindow, action, { ...bridgeArgs(action, await body(req)), ...session })
+      json(res, 200, await finish(action, await (action === 'act' || action === 'batch' ? whileDriving(reply) : reply)))
     } catch (error) {
       json(res, 400, { ok: false, error: String((error as Error).message ?? error) })
     }

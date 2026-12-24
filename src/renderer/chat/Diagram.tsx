@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cssToHex, tokenHex, useAppearance } from '../ui/appearance'
+import { useHost } from '../ui/host'
 
 // Pele draws Mermaid syntax as plain SVG (the engine native Desktop uses) and takes its colours from `--pele-*` properties. The drawing is
 // shown as an <img>: a document of its own, with no script and no reach into this window, so the tokens are resolved to colours here.
@@ -38,6 +39,7 @@ const decodeXmlTitle = (s: string): string =>
 export default function Diagram({ code, streaming }: { code: string; streaming: boolean }) {
   const look = useAppearance()
   const box = useRef<HTMLDivElement>(null)
+  const host = useHost()
   const [svg, setSvg] = useState('')
   // The room a drawing has: the column's width in steps of 40 px, so dragging the column does not draw at every pixel. Unknown while the box
   // has no width (a folded column, a conversation behind another): laid out then, a chart would be drawn for no width and stay that way.
@@ -46,10 +48,10 @@ export default function Diagram({ code, streaming }: { code: string; streaming: 
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const seen = new ResizeObserver(() => { if (el.clientWidth > 0) setRoom(Math.max(STEP, Math.floor((el.clientWidth - PAD * 2) / STEP) * STEP)) })
+    const seen = new host.ResizeObserver(() => { if (el.clientWidth > 0) setRoom(Math.max(STEP, Math.floor((el.clientWidth - PAD * 2) / STEP) * STEP)) })
     seen.observe(el)
     return () => seen.disconnect()
-  }, [])
+  }, [host])
 
   useEffect(() => {
     if (streaming) { setSvg(''); return } // a diagram still being written does not parse
