@@ -13,9 +13,16 @@ Fixes land on `main`. There are no maintained release branches.
 
 - It talks to the local Hermes gateway on loopback, using single-use tickets it obtains from the `hermes` CLI.
   It keeps no conversation database of its own.
-- Besides the pages you open in the browser, the app itself makes these outbound requests, none of which carry
-  your conversations: OpenRouter's public model and endpoint price lists (`openrouter.ai`), the public Hermes plugin feed
-  (`nousresearch.github.io`), plugin catalog artwork from GitHub, and site icons for your tabs and bookmarks.
+- Everything you write in a session goes through Hermes to the provider you chose there. Rapid Response and Model Lab
+  send the text you type in them straight to OpenRouter with your own key.
+- When you message or search another Hermes machine from the Instances panel, your words go to that machine with its key.
+  A machine on your home network may be reached over plain `http`, which is not encrypted.
+- The app saves some text of its own: Rapid Response threads in your Hermes folder, Model Lab prompts and answers in
+  your Documents folder (inside OneDrive when you have it), and pinned excerpts and queued messages in its data folder.
+- Besides those and the pages you open in the browser, the app itself makes these outbound requests: OpenRouter's public
+  model, price and comparison pages without your key, the list of models your account may use with it, the public Hermes
+  plugin feed (`nousresearch.github.io`), plugin catalog artwork and the check for a new Workstation version from GitHub,
+  and site icons for your tabs and bookmarks.
   If Honcho is configured in your Hermes, it also reads your Honcho workspace (`api.honcho.dev`) with your own
   key to draw the Knowledge Globe.
 - Saved browser logins are encrypted with Windows DPAPI for the current user and stay in the app's data folder.
