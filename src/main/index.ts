@@ -7,7 +7,7 @@ import { decodeArchiveMediaUrl, decodeMediaUrl, mediaMimeForExt, viewerFor } fro
 import { pickBounds } from './bounds'
 import { hardenWebviews } from './browser'
 import { registerClipboardHistoryIpc } from './clipboardHistory'
-import { faviconResponse, registerFaviconUrl, setFaviconDir } from './favicons'
+import { checkedFetch, faviconResponse, registerFaviconUrl, setFaviconDir } from './favicons'
 import { assertSafeLocalPath } from './files'
 import { initPicker, pickOpen } from './picker'
 import { registerUploadIpc } from './uploads'
@@ -23,6 +23,7 @@ import { catalogArtUrls, registerHermesApiIpc } from './hermesApi'
 import { stopTickets } from './hermesHttp'
 import { type InstancesController, registerInstancesIpc } from './instances'
 import { fillLogin, listLogins, removeLogin, saveLogin } from './logins'
+import { allowLeave, noteLink, pageHasUnsaved } from './leaveQuestion'
 import { registerLoginOffersIpc } from './loginOffers'
 import { askAbout, askLink, askPage, askQuote } from '../shared/askText'
 import { executePageMenuAction, hostMenuPayload, type PageMenuClipRequest, type PageMenuDeps, registerPageMenuIpc, setPageMenuPresenter } from './pageMenu'
@@ -31,7 +32,7 @@ import { readBookmarksFile } from './bookmarksImport'
 import { createFloats } from './floats'
 import { createPopouts, type PopoutSlots } from './popouts'
 import { registerTabDragIpc } from './tabDrag'
-import { BROWSER_PARTITIONS } from '../shared/browserProfiles'
+import { BROWSER_PARTITIONS, FILE_PARTITION } from '../shared/browserProfiles'
 import { cleanDockItem, cleanPopoutTab, cleanPopoutWindowSpec, cleanRemoteTabs, FAR_ACTIONS, type FarAction, type PopoutTab, type PopoutWindowSpec, type RemoteTab } from '../shared/popout'
 import { cleanAnnotatePins } from '../shared/annotate'
 import { createAsker } from './windowAsk'
@@ -46,6 +47,7 @@ import { registerProjectIpc } from './project'
 import { capturePreviewContents, type CaptureRect, type CaptureViewport } from './previewCapture'
 import { invalidateSettingsCaches, registerSettingsIpc } from './settings'
 import { spellCheckAllText } from './spellcheck'
+import { pickSpellCheckerLanguage } from './spellLanguage'
 import { EMPTY_STORED_FILES } from '../shared/sessionFiles'
 import { isPeerNoiseSession, parsePeerEnvelope } from '../shared/peerJobs'
 import { hermesFetchJson } from './hermesHttp'
@@ -67,6 +69,7 @@ if (process.platform !== 'win32') {
 
 // The packaged app and a development copy keep separate profile folders, so a development copy can run beside the live app.
 protocol.registerSchemesAsPrivileged([
+  // `file` stays out (upstream 6596a3b585): its codeCache needs `standard`, which lets every renderer, web tabs included, request file: URLs.
   { scheme: 'hw-file', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 const customDataDir = (() => {
@@ -92,6 +95,9 @@ const primary = app.requestSingleInstanceLock({ open: app.isPackaged ? handedOve
 if (!primary) app.quit()
 // Files opened with the Workstation from Windows wait here until the window asks for them.
 const toOpen: Array<{ path: string; dir: boolean }> = primary && app.isPackaged ? handedOver(process.argv) : []
+// Windows starts an associated program in the document's folder, and cmd.exe looks there before PATH: a `hermes.cmd` beside a
+// downloaded file would run. The home folder, not this app's own: the gateway outlives the app and would lock the next release.
+if (app.isPackaged) process.chdir(app.getPath('home'))
 
 // Nothing reached disk when main threw: keep the last 256 KB of errors in userData/main.log. A rejection is logged and the app goes on;
 // an uncaught exception is logged and then shown in Electron's own box (a listener alone would silence it).
@@ -399,7 +405,14 @@ function createWindow() {
     })
     if (w.isDestroyed()) return
     if (response === 0) w.reload()
-    else w.destroy()
+    else if (!dirtyFarCount()) w.destroy()
+    else {
+      dirtyTabCount = 0 // the edits of this window went with its page; those in windows of their own are still there, so the close asks about them
+      w.close()
+      if (w.isDestroyed()) return
+      if (allowDirtyClose) w.destroy()
+      else w.reload() // they are kept: a window that works again, not a dead page
+    }
   })
   let unresponsiveBox: AbortController | null = null
   win.on('unresponsive', async () => {
@@ -414,6 +427,7 @@ function createWindow() {
         cancelId: 0,
         title: 'Hermes Workstation is not responding',
         message: 'The window stopped responding.',
+        ...(dirtyTabCount ? { detail: `${dirtyTabCount} ${dirtyTabCount === 1 ? 'tab has' : 'tabs have'} unsaved edits. Reloading drops them.` } : {}),
         signal: box.signal
       })
       if (response === 1 && !box.signal.aborted && !w.isDestroyed()) w.reload()
@@ -434,10 +448,9 @@ function createWindow() {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('did-navigate', () => floats.closeAll()) // not at the start of one: a navigation that is refused leaves the page, and its popups, as they are
   // A reload (the two below, or a development reload) leaves old shells and voice streams running: end them, the new page starts its own.
-  win.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) {
-      killAllTerminals(); instancesCtrl?.disconnectRemote(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
-    }
+  // Not at the start of a navigation: one that is refused (a link in a card) leaves the page, and its shells, as they are.
+  win.webContents.on('did-navigate', () => {
+    killAllTerminals(); instancesCtrl?.disconnectRemote(); voiceControlMain?.resetOnReload(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream(); setAwake(false); workflowRecorder.stopIfActive().catch(note('stopIfActive'))
   })
   win.webContents.on('render-process-gone', () => { floats.closeAll(); stopExplorer(); stopAllVoiceStreams(); stopAllModelLabRuns(); stopAllRapidAskRuns(); stopKanbanStream() })
   // Right-click on selected text, editable fields, or misspelled words in any part of the window (ui/SpellMenu).
@@ -765,20 +778,41 @@ ipcMain.on('guest:pointer-down', event => {
   if (!sender || sender.isDestroyed() || sender.getType() !== 'webview') return
   if (pageMenuPopup.isVisible()) pageMenuPopup.hide()
 })
-ipcMain.handle('favicon:register', (event, url: unknown) => {
+ipcMain.handle('favicon:register', (event, url: unknown, pageUrl: unknown) => {
   fromAppWindow(event)
-  return typeof url === 'string' ? registerFaviconUrl(url) : null
+  return typeof url === 'string' ? registerFaviconUrl(url, typeof pageUrl === 'string' ? pageUrl : null) : null
+})
+// A page that refused to leave: the window answers Leave or Stay, and asks whether closing a tab would lose text.
+ipcMain.on('guest:link', (event, url: unknown) => noteLink(event.sender, url)) // kept only for a page this window watches
+ipcMain.handle('browser:leave-allow', (event, contentsId: unknown, again: unknown) => {
+  fromAppWindow(event)
+  allowLeave(guestPage(contentsId, event.sender), again === true)
+  return true
+})
+ipcMain.handle('browser:page-unsaved', (event, contentsId: unknown) => {
+  fromAppWindow(event)
+  return pageHasUnsaved(guestPage(contentsId, event.sender))
 })
 
 // Paste in a terminal tab. Only the app window asks: a guest page has no IPC, and the check keeps it so.
 ipcMain.handle('clipboard:read', event => (event.sender === win?.webContents ? clipboard.readText() : ''))
 
 const toasts = new Set<Notification>()
+const flashingWindows = new WeakSet<BrowserWindow>()
+const flashUntilFocused = (target: BrowserWindow) => {
+  if (flashingWindows.has(target)) return
+  flashingWindows.add(target)
+  target.flashFrame(true)
+  target.once('focus', () => {
+    flashingWindows.delete(target)
+    if (!target.isDestroyed()) target.flashFrame(false)
+  })
+}
 ipcMain.handle('notify:show', (event, payload: unknown) => {
   if (event.sender !== win?.webContents) return false
-  const n = payload as { title?: unknown; body?: unknown; sessionId?: unknown } | null
+  const n = payload as { title?: unknown; body?: unknown; sessionId?: unknown; silent?: unknown } | null
   if (!n || typeof n.title !== 'string' || !Notification.isSupported()) return false
-  const toast = new Notification({ title: n.title.slice(0, 120), body: String(n.body ?? '').slice(0, 220) })
+  const toast = new Notification({ title: n.title.slice(0, 120), body: String(n.body ?? '').slice(0, 220), silent: n.silent === true })
   toasts.add(toast) // Windows may collect a toast nobody holds before its click arrives
   toast.on('close', () => toasts.delete(toast))
   toast.on('click', () => {
@@ -790,6 +824,7 @@ ipcMain.handle('notify:show', (event, payload: unknown) => {
     win.webContents.send('notify:open', typeof n.sessionId === 'string' ? n.sessionId : null)
   })
   toast.show()
+  if (win && !win.isDestroyed() && !win.isFocused()) flashUntilFocused(win)
   return true
 })
 
@@ -947,6 +982,7 @@ app.on('second-instance', (_event, _argv, _cwd, data) => {
   if (win.isMinimized()) win.restore()
   win.focus()
   if (toOpen.length) win.webContents.send('file:handed-over')
+  else win.webContents.send('update:ended') // Hermes's updater opens this app when it is done: it is asked how that went
 })
 ipcMain.handle('file:handed-over', event => { fromMainWindow(event); return toOpen.splice(0) })
 ipcMain.handle('file-types:get', event => { fromMainWindow(event); return fileTypes(process.execPath, app.isPackaged) })
@@ -1020,7 +1056,7 @@ app.whenReady().then(() => {
     if (host === 'catalog') return catalogArtResponse(request.url).catch(() => new Response('Not found', { status: 404 }))
     if (host === 'favicon') {
       const ses = session.fromPartition('persist:hw-browser')
-      return faviconResponse(request.url, (u, init) => ses.fetch(u, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' })).catch(() => new Response('Not found', { status: 404 }))
+      return faviconResponse(request.url, checkedFetch(u => net.request({ url: u, session: ses, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer' }))).catch(() => new Response('Not found', { status: 404 }))
     }
     if (host === 'archive') {
       const parsed = decodeArchiveMediaUrl(request.url)
@@ -1054,6 +1090,13 @@ app.whenReady().then(() => {
       return new Response('Not found', { status: 404 })
     }
   })
+  // Chromium checks nothing on Windows until it is told a language. It may fetch that language's word list from Google once; no text is sent.
+  for (const ses of [session.defaultSession, ...BROWSER_PARTITIONS.map(p => session.fromPartition(p)), session.fromPartition(FILE_PARTITION)]) {
+    try {
+      const language = pickSpellCheckerLanguage(ses.availableSpellCheckerLanguages, app.getPreferredSystemLanguages(), app.getLocale())
+      if (language) ses.setSpellCheckerLanguages([language])
+    } catch { /* no spell checker in this build */ }
+  }
   createWindow()
   clipHistory.start()
   // The Workstation window is the app: when it closes, destroy hidden auxiliary windows (pageMenuPopup, voice HUD) and close popouts so window-all-closed fires cleanly.

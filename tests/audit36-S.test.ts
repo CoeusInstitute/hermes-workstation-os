@@ -393,8 +393,8 @@ describe('audit 36 S: H2, typed /undo /retry /steer /queue run in this window', 
 
   it('every other slash command still goes to the gateway, and its failure no longer names Desktop', async () => {
     const { useChat, of } = await chat({ 'slash.exec': () => ({ output: 'ok' }) })
-    await useChat.getState().send('/model x')
+    await useChat.getState().send('/status')
     await useChat.getState().send('/quit')
-    expect(of('slash.exec').map(p => p.command)).toEqual(['/model x', '/quit'])
+    expect(of('slash.exec').map(p => p.command)).toEqual(['/status', '/quit'])
   })
 })

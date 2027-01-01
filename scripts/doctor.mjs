@@ -177,7 +177,13 @@ const shaMatch = Boolean(vendoredFull && liveFull && (vendoredFull.startsWith(li
 
 let commitsBehind = 0
 let relevantCommits = []
-if (vendoredFull && liveFull && !shaMatch) {
+// An official release is often older than the client shipped here. The app falls back where it has to, and syncing would take the client back.
+const liveTime = liveFull ? Number(run('git log -1 --format=%ct HEAD', HERMES_REPO).out) * 1000 : 0
+const liveOlder = Boolean(vendoredFull && liveFull && !shaMatch && liveTime && liveTime < Date.parse(syncMeta?.syncedAt ?? '') &&
+  !run(`git merge-base --is-ancestor ${vendoredFull} HEAD`, HERMES_REPO).ok)
+if (liveOlder) {
+  addFinding('P3', 'upstream', `This Hermes (${liveSha}) is older than the shipped client (${vendoredSha}). Keep the client as it is and do not run sync.`)
+} else if (vendoredFull && liveFull && !shaMatch) {
   const count = run(`git rev-list --count ${vendoredFull}..HEAD`, HERMES_REPO)
   commitsBehind = count.ok ? Number(count.out) || 0 : -1
   const logRes = run(
@@ -193,6 +199,7 @@ report.upstream = {
   vendoredSha,
   syncedAt: syncMeta?.syncedAt || null,
   liveSha,
+  liveOlder,
   commitsBehind,
   relevantCommits
 }
@@ -235,10 +242,12 @@ const vEvents = schemaEvents(vendoredSchema)
 const lEvents = schemaEvents(liveSchema)
 
 const missingInVendored = usedMethods.filter(m => !vMethods.has(m))
-const missingInLive = liveSchema ? usedMethods.filter(m => !lMethods.has(m)) : []
-const newLiveMethods = liveSchema ? [...lMethods].filter(m => !vMethods.has(m)) : []
-const missingEventsLive = liveSchema ? usedEvents.filter(e => !lEvents.has(e)) : []
-const newLiveEvents = liveSchema && lEvents.size ? [...lEvents].filter(e => !vEvents.has(e)) : []
+const withFallback = new Set(extractSet('NEWER_THAN_RELEASE'))
+const notYetInLive = liveSchema ? [...withFallback].filter(n => !lMethods.has(n) && !lEvents.has(n)) : []
+const missingInLive = liveSchema ? usedMethods.filter(m => !lMethods.has(m) && !withFallback.has(m)) : []
+const newLiveMethods = liveSchema && !liveOlder ? [...lMethods].filter(m => !vMethods.has(m)) : []
+const missingEventsLive = liveSchema ? usedEvents.filter(e => !lEvents.has(e) && !withFallback.has(e)) : []
+const newLiveEvents = liveSchema && lEvents.size && !liveOlder ? [...lEvents].filter(e => !vEvents.has(e)) : []
 
 if (!usedMethods.length || !usedEvents.length) addFinding('P0', 'contract', 'Cannot read method and event lists from used-contract.ts')
 const missingEventsVendored = usedEvents.filter(e => !vEvents.has(e))
@@ -252,6 +261,7 @@ report.contract = {
   liveMethodsCount: lMethods.size,
   missingInVendored,
   missingInLive,
+  notYetInLive,
   newLiveMethods,
   missingEventsLive,
   newLiveEvents
@@ -260,6 +270,7 @@ report.contract = {
 if (missingInVendored.length) addFinding('P0', 'contract', `Used methods missing from vendored OpenRPC: ${missingInVendored.join(', ')}`)
 if (missingInLive.length) addFinding('P0', 'contract', `Used methods REMOVED/RENAMED in live Hermes OpenRPC: ${missingInLive.join(', ')}`)
 if (missingEventsLive.length) addFinding('P0', 'contract', `Used events missing in live Hermes OpenRPC: ${missingEventsLive.join(', ')}`)
+if (notYetInLive.length) addFinding('P3', 'contract', `Not in this Hermes yet, the app uses its fallback: ${notYetInLive.join(', ')}`)
 if (newLiveMethods.length) addFinding('P1', 'contract', `New upstream OpenRPC methods available: ${newLiveMethods.join(', ')}`)
 if (newLiveEvents.length) addFinding('P3', 'contract', `New upstream OpenRPC events since the vendored snapshot: ${newLiveEvents.slice(0, 10).join(', ')}`)
 // Hermes loads AGENTS.md as a context file and cuts it past this size, so rules at the end would silently vanish.
@@ -291,7 +302,8 @@ if (existsSync(HERMES_REPO)) {
 }
 
 const unmatchedApi = upstreamApi.size ? [...calledApi].filter(r => {
-  if (upstreamApi.has(r)) return false
+  // Served by the optional `peerlink-control` plugin, not by Hermes itself.
+  if (upstreamApi.has(r) || r.startsWith('/api/peerlink/')) return false
   const prefix = r.split('{param}')[0]
   return ![...upstreamApi].some(u => u.startsWith(prefix) || r.startsWith(u.split('{param}')[0]))
 }) : []

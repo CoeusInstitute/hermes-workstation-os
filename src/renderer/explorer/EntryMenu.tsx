@@ -6,6 +6,7 @@ import { bringHome } from '../ui/host'
 import { useTwoClick } from '../ui/twoClick'
 import { referenceFor } from '../viewport/projectLogic'
 import { openFile, openTerminal } from '../viewport/useTabs'
+import { forgetAsked } from './asked'
 import { Glyph, ICONS, kindKey, pathKey, TONE, TONE_NAME } from './icons'
 import { addTab, compressFiles, copyFiles, createHere, extractFiles, type FxPane, type FxTab, type FxWindow, go, load, openExplorer, openOutside, pasteFiles, patchLive, patchTab, patchWindow, said, setIcon, setSizes, SIZES, togglePin, transfer, trashFiles, undoLast, useExplorer } from './useExplorer'
 
@@ -173,7 +174,7 @@ export function FolderMenu({ at, w, tab, all, onClose }: { at: MenuAt; w: FxWind
       <MenuLine />
       <MenuRow icon={ZoomIn} label="View and size" more onPick={() => setPage('view')} />
       <MenuRow icon={ArrowUpDown} label="Sort by" hint={SORTS[tab.by]} more onPick={() => setPage('sort')} />
-      <MenuRow icon={RefreshCw} label="Refresh" hint="F5" onPick={act(() => load(tab.id, true))} />
+      <MenuRow icon={RefreshCw} label="Refresh" hint="F5" onPick={act(() => { forgetAsked(); return load(tab.id, true) })} />
       <MenuLine />
       <MenuRow icon={pinned ? PinOff : Pin} label={pinned ? 'Unpin this folder' : 'Pin this folder'} onPick={act(() => togglePin(tab.path))} />
       {pick ? null : <MenuRow icon={SquareTerminal} label="Terminal here" onPick={act(() => { void openTerminal(tab.path); bringHome() })} />}

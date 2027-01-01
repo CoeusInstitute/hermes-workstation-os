@@ -19,14 +19,18 @@ export const ICONS: Record<string, LucideIcon> = {
 export const kindKey = (e: Pick<FxEntry, 'dir' | 'path'>): string => (e.dir ? 'dir' : `.${fileExt(e.path)}`)
 export const pathKey = (path: string): string => path.toLowerCase()
 
+/** The stroke of an icon in lucide's own 24 units. Its line grew with it (4 px in a large tile): a full unit thinner now,
+ *  but never under one pixel, where a small icon would fade away. */
+export const strokeFor = (size: number): number => Math.min(1.5, Math.max(0.5, 24 / size))
+
 export function Glyph({ icon, size, className = '' }: { icon: FxIcon; size: number; className?: string }) {
   const [bad, setBad] = useState(false)
   if (icon.picture && !bad) return <img src={thumbUrl({ path: icon.picture, mtime: icon.at ?? 0 }, size > 90 ? 256 : 96)} alt="" draggable={false} style={{ width: size, height: size }} className={`shrink-0 rounded-sm object-contain ${className}`} onError={() => setBad(true)} />
   const Icon = ICONS[icon.name ?? ''] ?? File
-  return <Icon size={size} strokeWidth={1.5} className={`shrink-0 ${TONE[icon.tone ?? 'ac']} ${className}`} />
+  return <Icon size={size} strokeWidth={strokeFor(size)} className={`shrink-0 ${TONE[icon.tone ?? 'ac']} ${className}`} />
 }
 export function EntryIcon({ e, size = 15 }: { e: Pick<FxEntry, 'dir' | 'path'>; size?: number }) {
   const own = useExplorer(s => s.icons[pathKey(e.path)] ?? s.icons[kindKey(e)])
   if (own) return <Glyph icon={own} size={size} />
-  return e.dir ? <Folder size={size} strokeWidth={1.5} className="shrink-0 fill-ac/20 text-ac" /> : <FileIcon path={e.path} size={size} className={`shrink-0 ${TONE[fileTypeMeta(e.path).tone]}`} />
+  return e.dir ? <Folder size={size} strokeWidth={strokeFor(size)} className="shrink-0 fill-ac/20 text-ac" /> : <FileIcon path={e.path} size={size} strokeWidth={strokeFor(size)} className={`shrink-0 ${TONE[fileTypeMeta(e.path).tone]}`} />
 }

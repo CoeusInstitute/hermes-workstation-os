@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { extension } from '../../shared/canvasFiles'
 import { useHost } from '../ui/host'
 import { highlight } from './highlight'
+import { fileIndentation } from './codeEditorIndentation'
 
 const theme = EditorView.theme({
   '&': { backgroundColor: 'var(--sunk)', color: 'var(--tx)', fontSize: '13px', height: '100%' },
@@ -40,7 +41,7 @@ export default function CodeEditor({
   readOnly: boolean
   onChange(value: string): void
 }) {
-  const extensions = useMemo(() => [theme, highlight, EditorView.lineWrapping, ...language(path)], [path])
+  const extensions = useMemo(() => [theme, highlight, EditorView.lineWrapping, ...language(path), fileIndentation(path, value)], [path]) // eslint-disable-line react-hooks/exhaustive-deps -- indentation comes from the file as opened
   const { document: root } = useHost()
   const view = useRef<EditorView | null>(null)
   useEffect(() => { view.current?.setRoot(root) }, [root]) // carried to another window with its undo steps, caret and scroll: it listens and measures there now

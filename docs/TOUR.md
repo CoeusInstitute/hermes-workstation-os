@@ -1,6 +1,6 @@
 # Hermes Workstation OS: Visual Tour
 
-[![Hermes Workstation OS widescreen UI walkthrough preview showing Thinking Orbs, parallel subagents, live 3D Matrix Sphere voice visualization, OpenRouter provider and model menus, Floating Session Files hover previews, dual-profile browser tabs and workbench drawer, Inspect and Annotate, Flow capture, standalone popout windows, collapsible panels, Obsidian 3D vault spheres, 19-section Settings, Capabilities hub, Status Bar customization, and Dark/Light Warm/Cool themes](media/hermes-workstation-os-promo.webp)](media/hermes-workstation-os-promo.mp4)
+[![Hermes Workstation OS widescreen UI walkthrough preview showing Thinking Orbs, parallel subagents, live 3D Matrix Sphere voice visualization, OpenRouter provider and model menus, Floating Session Files hover previews, dual-profile browser tabs and workbench drawer, Inspect and Annotate, Flow capture, standalone popout windows, collapsible panels, Obsidian 3D vault spheres, Settings, Capabilities hub, Status Bar customization, and Dark/Light Warm/Cool themes](media/hermes-workstation-os-promo.webp)](media/hermes-workstation-os-promo.mp4)
 
 > **Short version** (real screen capture with synthetic demo data, Dark-Cool default). Click the preview above or [watch / download the full 2m 28s 1920x960 30fps H.264 MP4](media/hermes-workstation-os-promo.mp4).
 >
@@ -32,17 +32,17 @@ Drag any browser or file tab out of the canvas tab strip (or open a dedicated br
 
 ![Standalone frameless Hermes Workstation OS popout browser window showing two named tabs, Personal profile pill, bright white and blue Gateway Docs page, populated Bookmarks bar, and horizontal Bookmarks Workbench Drawer](images/popout-browser-window.png)
 
-### 5. 19-Section Settings Navigation & Unified 4-Stage Voice Pipeline
+### 5. Settings Navigation & Unified 4-Stage Voice Pipeline
 
-Every Hermes setting, provider credential, model route, keybind, gateway control, and voice engine lives in one structured 19-section workspace with live search (`Search settings & keys...`) and a `Changed only` filter. Configure local CUDA `faster-whisper` or cloud STT, Voice Chat and Speech Tags auxiliary models, Fast Voice Control reflexes, and ElevenLabs / Gemini 3.1 Flash / Edge / Piper / OpenAI TTS with real-time studio sliders.
+Every Hermes setting, provider credential, model route, keybind, gateway control, and voice engine lives in one structured 21-section workspace with live search (`Search settings & keys...`) and a `Changed only` filter. Configure local CUDA `faster-whisper` or cloud STT, Voice Chat and Speech Tags auxiliary models, Fast Voice Control reflexes, and ElevenLabs / Gemini 3.1 Flash / Edge / Piper / OpenAI TTS with real-time studio sliders.
 
-![Hermes Workstation OS 2560x1280 Dark-Warm Settings Voice Text-to-Speech tab showing 19-section Settings sidebar, ElevenLabs Ready badge, configured credentials pill, Stability Similarity Style Speed and Speaker Boost sliders, and 2x2 Session Metrics](images/settings-voice-pipeline.png)
+![Hermes Workstation OS 2560x1280 Dark-Warm Settings Voice Text-to-Speech tab showing the Settings sidebar, ElevenLabs Ready badge, configured credentials pill, Stability Similarity Style Speed and Speaker Boost sliders, and 2x2 Session Metrics](images/settings-voice-pipeline.png)
 
 ### 6. Live 3D Matrix Sphere Visualizer & Exact Theme Palette Matching
 
 The **Visualizer** sub-tab pairs a real-time 11.6k-point 3D Matrix Sphere (`Body`, `Vowels`, `Clarity`, `Air` frequency bands) with 8 calibrated palettes (`Match Theme`, `Warm Brass`, `Warm Ember`, `Jade & Sage`, `Steel Cobalt`, `Arctic Frost`, `Aurora`, `Graphite Ink`). Whenever voice is speaking or listening, the right-side 2x2 Session Metrics slot crossfades into the live circular Matrix Sphere and returns once speech finishes.
 
-![Hermes Workstation OS 2560x1280 Dark-Cool Settings Voice Visualizer showing live 3D cyan Matrix Sphere point cloud, 8 theme-matched palette swatches, point density and frame limit controls, 19-section Settings navigation, and 2x2 Session Metrics](images/settings-visualizer-cool.png)
+![Hermes Workstation OS 2560x1280 Dark-Cool Settings Voice Visualizer showing live 3D cyan Matrix Sphere point cloud, 8 theme-matched palette swatches, point density and frame limit controls, Settings navigation, and 2x2 Session Metrics](images/settings-visualizer-cool.png)
 
 ### 7. Light-Cool Appearance, Capabilities Hub & Plugin Ecosystem
 

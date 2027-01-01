@@ -9,6 +9,7 @@ import { waitsAtHermes } from '../chat/queue'
 import { useModalDrag } from '../ui/Modal'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
+import { ipcMessage } from '../ui/ipcMessage'
 
 interface Category { id: string; label: string; tokens: number }
 interface ContextFile { label: string; path: string; chars: number; est_tokens: number; loaded: boolean; status: string }
@@ -17,7 +18,7 @@ interface Breakdown {
   estimated_total?: number; context_source?: string; context_files?: ContextFile[]
 }
 
-const compact = (n?: number) => (n === undefined ? '' : n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+const compact = (n?: number) => (n === undefined ? '' : n >= 999_500 ? `${+(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 // The gateway names its own colours for another theme; use this app's tokens instead, strongest category first.
 const SWATCH = ['--ac', '--nu', '--ps', '--tx2', '--tx3', '--ng', '--rk']
 const PANEL_W = 330
@@ -68,9 +69,9 @@ export function ContextBreakdown({ percent, used, max }: { percent: number | nul
         if (useChat.getState().sessionId !== id) return
         setSqueezed(out)
         // The figures changed: read the breakdown again now (the effect above rereads only when a turn starts or ends).
-        void window.gw.request<Breakdown>('session.context_breakdown', { session_id: id }).then(d => { if (useChat.getState().sessionId === id) setData(d) }).catch(e => { if (useChat.getState().sessionId === id) setError(String((e as Error).message)) })
+        void window.gw.request<Breakdown>('session.context_breakdown', { session_id: id }).then(d => { if (useChat.getState().sessionId === id) setData(d) }).catch(e => { if (useChat.getState().sessionId === id) setError(ipcMessage(e)) })
       },
-      e => { if (useChat.getState().sessionId === id) setSqueezeError(String((e as Error)?.message ?? e)) }
+      e => { if (useChat.getState().sessionId === id) setSqueezeError(ipcMessage(e)) }
     ).finally(() => { if (useChat.getState().sessionId === id) setCompressing(false) })
   }
 
@@ -80,7 +81,7 @@ export function ContextBreakdown({ percent, used, max }: { percent: number | nul
     setError(null)
     void window.gw.request<Breakdown>('session.context_breakdown', { session_id: sessionId })
       .then(d => { if (!stale) setData(d) })
-      .catch(e => { if (!stale) setError(String((e as Error).message)) })
+      .catch(e => { if (!stale) setError(ipcMessage(e)) })
     return () => { stale = true }
   }, [open, sessionId, attached, busy, compressions]) // a turn starting/ending or an off-turn compaction rereads it
 

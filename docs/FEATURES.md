@@ -2,11 +2,11 @@
 
 Comprehensive catalog of every feature, UI component, capability, and integration shipped in **Hermes-Workstation OS** (`CoeusInstitute/hermes-workstation-os`), compared side-by-side against **Native `hermes-desktop`**, with the exact open-source release version each capability was added.
 
-- **Current Release:** `v1.1.7`
+- **Current Release:** `v1.1.8`, tested on the official Hermes 1.1.2
 - **Release History:** See [`CHANGELOG.md`](../CHANGELOG.md) for chronological upgrade notes.
 - **Quick Start & Overview:** See [`README.md`](../README.md).
 
-> **How Workstation and Native `hermes-desktop` relate:** Both apps connect to the exact same local Hermes gateway and SQLite session ledger and share your sessions, config, skills, and plugins. Native `hermes-desktop` is Nous Research's official cross-platform client (macOS, Windows, Linux, WebApp) and includes desktop-exclusive features like Quick Entry, Kanban boards, Starmap, Pet overlay, Radio, Webhooks, Routines, Messaging/Inbox, and Marketplace Themes. **Hermes-Workstation OS** is a purpose-built Windows 11 widescreen command center that leaves native `hermes-desktop` completely untouched alongside it as a fallback.
+> **How Workstation and Native `hermes-desktop` relate:** Both apps connect to the exact same local Hermes gateway and SQLite session ledger and share your sessions, config, skills, and plugins. Native `hermes-desktop` is Nous Research's official cross-platform client (macOS, Windows, Linux, WebApp) and includes desktop-exclusive features like Quick Entry, Starmap, Pet overlay, Radio, and Marketplace Themes. **Hermes-Workstation OS** is a purpose-built Windows 11 widescreen command center that leaves native `hermes-desktop` completely untouched alongside it as a fallback.
 
 ---
 
@@ -36,7 +36,15 @@ Comprehensive catalog of every feature, UI component, capability, and integratio
 | **Workstation File Picker** | `v1.1.7` | Not compared | Attach, website upload, download, save, export and import open in the explorer, with a **Windows dialog** button and automatic fallback |
 | **Explorer Archives, Windows Menu & Icons** | `v1.1.7` | Not compared | Extract all, zip, "More from Windows", Properties, chosen icons and colours, text and icon sizes |
 | **Optional Windows "Open with"** | `v1.1.7` | Not compared | Off by default; once switched on, lists the app under "Open with" and Default apps for the current user without changing any default |
-| **Native Desktop Exclusives** | — | **Quick Entry, Starmap, Pet overlay, Radio, Webhooks, Routines, Inbox, Marketplace Themes** | Not duplicated; native `hermes-desktop` stays installed and untouched alongside Workstation |
+| **Hermes Projects in the Session List** | `v1.1.8` | Included | Group sessions by Hermes project, create one from a folder, rename, archive, fold or delete it. Deleting a project keeps its sessions and files |
+| **Background Work on Screen** | `v1.1.8` | Not compared | A strip above the message field lists the processes a conversation left running, with what each runs, its latest line and Stop; the session list marks them and filters by them |
+| **Slash Commands & Side Answers** | `v1.1.8` | Included | `/btw` side questions and `/bg` background prompts, plus `/stop`, `/history`, `/agents`, `/model`, `/branch`, `/save` and `/resume` |
+| **Failed-Turn Recovery** | `v1.1.8` | Included | The error card says what went wrong and offers Retry, Copy details and Switch model |
+| **Steer or Stop One Sub-Agent** | `v1.1.8` | Included | Send a running sub-agent a note, read its transcript, or stop it while the others keep working |
+| **Job Templates & Inbox** | `v1.1.8` | Included | Scheduled jobs start from a template, take their own model and a number of runs, and deliver to several places or to the Inbox above the session list |
+| **Shared Read State** | `v1.1.8` | Included | A conversation read here is read in Hermes Desktop and on your other devices, and the other way round |
+| **Thumbnails Drawn From Contents** | `v1.1.8` | Not compared | Word files, spreadsheets, text, code and ZIP files show what is in them; folders show up to three of their files. Documents whose name or contents look like passwords or keys are not drawn |
+| **Native Desktop Exclusives** | — | **Quick Entry, Starmap, Pet overlay, Radio, Marketplace Themes** | Not duplicated; native `hermes-desktop` stays installed and untouched alongside Workstation |
 
 ---
 
@@ -102,11 +110,15 @@ Comprehensive catalog of every feature, UI component, capability, and integratio
 
 | Feature / Component | Added In | Native `hermes-desktop` | Hermes-Workstation OS |
 |---|---|---|---|
-| **19-Section Settings Workspace** | `v1.0.0` | Multi-page Settings | Instant `Search settings & keys...`, `Changed only` diff filter, solid elevated dropdowns, safe inline `.env` key management, live OpenRouter pricing, and dedicated **Rapid Response** settings card (`v1.1.5`) |
+| **21-Section Settings Workspace** | `v1.0.0` (Messaging & Webhooks `v1.1.8`) | Multi-page Settings | Instant `Search settings & keys...`, `Changed only` diff filter, solid elevated dropdowns, safe inline `.env` key management, live OpenRouter pricing, and dedicated **Rapid Response** settings card (`v1.1.5`) |
 | **Starred OpenRouter & Nous Portal Providers** | `v1.1.5` | Standard provider list | **OpenRouter** (#1, `Primary` with inline `OPENROUTER_API_KEY` editor) and **Nous Portal** (#2, `Featured`) starred and pinned first on both `Providers -> Accounts` and `Providers -> API Keys` with clickable account sign-up links |
 | **Aligned Searchable Model Picker & Thinking Selector** | `v1.0.0` (Fixed columns & recessed search `v1.1.5`) | Model dropdown | Searchable catalog with favorites, live pricing, recessed search input, accent-highlighted selection, and locked vertical columns for prices, routing-policy shields, and checkmarks |
 | **4 Calibrated OKLCH Themes** | `v1.0.0` | Multiple skins + Marketplace themes | `Dark-Cool`, `Dark-Warm`, `Light-Cool`, `Light-Warm` with status-bar toggle, bundled Geist & Geist Mono fonts, and automated token lint |
 | **Hardened Hermes Update & Auto Workstation Doctor** | `v1.1.5` | Native Hermes Desktop updater | System32 `EncodedCommand` update handoff preserving spaces in paths, marker reclaim safety, and post-update drift detection with automatic `/hermes-workstation-doctor` trigger |
+| **Messaging, Webhooks & Profiles** | `v1.1.8` | Included | Connect messaging platforms and approve pairing requests, create webhooks whose secret is shown once, and create, rename, switch or delete Hermes profiles |
+| **Memory Writes That Wait for You** | `v1.1.8` | Included | With write approval on, each pending memory write is listed for you to approve or reject |
+| **Conversation Import & Clean-Up** | `v1.1.8` | Included | Import Claude Code and Codex conversations, archive old ones automatically, and delete empty ones |
+| **Update When Idle** | `v1.1.8` | Not compared | Lists what Hermes is still working on and waits for it, or stops it after two clicks; a failed update says why |
 | **Built-In Workstation UI Updater** | `v1.1.0` (Enhanced step-by-step prompt `v1.1.5`) | Official Hermes Desktop updater | On-demand GitHub version/commit check in Settings -> About, Backend popover, Maintenance, and `Ctrl+K` Palette that prefills an unsent, guardrail-hardened step-by-step upgrade prompt safe for any model tier |
 
 ---

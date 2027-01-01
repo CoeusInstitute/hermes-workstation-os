@@ -263,7 +263,9 @@ export function mapApiServerSession(raw: Record<string, any>) {
 /** Maps a LAN `api_server` message object to Workstation's transcript `Row` shape. */
 export function mapApiServerMessage(raw: Record<string, any>) {
   const role = raw?.role === 'user' || raw?.role === 'assistant' || raw?.role === 'tool' || raw?.role === 'system' ? raw.role : 'assistant'
-  const text = typeof raw?.content === 'string' ? raw.content : typeof raw?.text === 'string' ? raw.text : ''
+  const text = typeof raw?.content === 'string' ? raw.content
+    : Array.isArray(raw?.content) ? raw.content.map(part => (typeof part?.text === 'string' ? part.text : '')).filter(Boolean).join('\n')
+      : typeof raw?.text === 'string' ? raw.text : ''
   return {
     role,
     text,
@@ -271,7 +273,9 @@ export function mapApiServerMessage(raw: Record<string, any>) {
     name: typeof raw?.tool_name === 'string' ? raw.tool_name : typeof raw?.name === 'string' ? raw.name : undefined,
     reasoning: typeof raw?.reasoning === 'string' ? raw.reasoning : undefined,
     timestamp: Number(raw?.timestamp ?? 0) || undefined,
-    row_id: typeof raw?.id === 'number' ? raw.id : undefined
+    row_id: typeof raw?.id === 'number' ? raw.id : undefined,
+    // A person's own API message is stored as `internal_notification` too, and this endpoint does not say which it is.
+    display_kind: typeof raw?.display_kind === 'string' && raw.display_kind !== 'internal_notification' ? raw.display_kind : undefined
   }
 }
 
@@ -511,7 +515,10 @@ function mapPeerlinkPrompt(raw: Record<string, any>, fallbackGen = 1): Record<st
     ...(typeof raw.runs_on === 'string' ? { runs_on: raw.runs_on } : {}),
     ...(typeof raw.why === 'string' ? { why: raw.why } : {}),
     ...(raw.boundary && typeof raw.boundary === 'object' ? { boundary: raw.boundary } : {}),
-    ...(raw.effect && typeof raw.effect === 'object' ? { effect: raw.effect } : {})
+    ...(raw.effect && typeof raw.effect === 'object' ? { effect: raw.effect } : {}),
+    ...(typeof raw.approval_kind === 'string' ? { approval_kind: raw.approval_kind } : {}),
+    ...(Array.isArray(raw.jobs) ? { jobs: raw.jobs } : {}),
+    ...(raw.file_diff && typeof raw.file_diff === 'object' ? { file_diff: raw.file_diff } : {})
   }
 }
 
@@ -684,14 +691,16 @@ export function createLanAdapter(
 
   const postPeerlinkRespond = async (
     sid: string,
-    payload: { prompt_id: string; generation?: number; choice?: string; answer?: string }
+    payload: { prompt_id: string; generation?: number; choice?: string; include?: unknown; answer?: string }
   ): Promise<Record<string, unknown>> => {
     const body: Record<string, unknown> = {
       prompt_id: payload.prompt_id,
       from: peerFromName,
       authorized_by: 'Answered by the user in Hermes Workstation',
       ...(typeof payload.generation === 'number' ? { generation: payload.generation } : {}),
-      ...(payload.choice !== undefined ? { choice: payload.choice } : { answer: payload.answer ?? '' })
+      ...(payload.choice !== undefined ? { choice: payload.choice } : { answer: payload.answer ?? '' }),
+      // The jobs kept on a schedule card; never with a deny. The peer's gateway checks them against its card.
+      ...(payload.choice !== 'deny' && Array.isArray(payload.include) ? { include: payload.include } : {})
     }
     const out = await lanFetch(`/api/peerlink/v1/sessions/${encodeURIComponent(sid)}/respond`, { method: 'POST', body })
     openPrompts.delete(payload.prompt_id)
@@ -770,7 +779,8 @@ export function createLanAdapter(
       if (method === 'session.transcript') {
         const sid = encodeURIComponent(String(params.session_id ?? ''))
         const limit = Math.min(500, Math.max(1, Number(params.limit) || 200))
-        const before = typeof params.before_cursor === 'string' && params.before_cursor ? `&before_cursor=${encodeURIComponent(params.before_cursor)}` : ''
+        // The window asks for older rows with `cursor`; the api_server calls it `before_cursor`.
+        const before = typeof params.cursor === 'string' && params.cursor ? `&before_cursor=${encodeURIComponent(params.cursor)}` : ''
         const res = await lanFetch(`/api/sessions/${sid}/messages?limit=${limit}&order=latest&include_compacted=1${before}`)
         const rows = Array.isArray(res?.data) ? res.data.map(mapApiServerMessage) : []
         return { rows, next_cursor: res?.pagination?.next_cursor ?? null }
@@ -832,7 +842,7 @@ export function createLanAdapter(
         const gen = typeof params.execution_generation === 'number' ? params.execution_generation : undefined
         if (method === 'approval.respond') {
           const choice = params.choice === 'deny' ? 'deny' : 'once'
-          return postPeerlinkRespond(sid, { prompt_id: promptId, generation: gen, choice })
+          return postPeerlinkRespond(sid, { prompt_id: promptId, generation: gen, choice, include: params.include })
         }
         return postPeerlinkRespond(sid, { prompt_id: promptId, generation: gen, answer: String(params.answer ?? '') })
       }
@@ -850,8 +860,8 @@ export function createLanAdapter(
           host.emitRemoteEvent(rec.id, { type: 'sessions.changed', payload: {} })
           return { ok: true, revision: 1, execution_generation: 1 }
         }
-        if (op === 'pin' || op === 'unpin') {
-          await lanFetch(`/api/sessions/${sid}`, { method: 'PATCH', body: { pinned: op === 'pin' } })
+        if (op === 'sidebar' && typeof payload.pinned === 'boolean') {
+          await lanFetch(`/api/sessions/${sid}`, { method: 'PATCH', body: { pinned: payload.pinned } })
           host.emitRemoteEvent(rec.id, { type: 'sessions.changed', payload: {} })
           return { ok: true, revision: 1, execution_generation: 1 }
         }
@@ -885,9 +895,9 @@ export function createLanAdapter(
               if (typeof d.run_id === 'string' && !track.runId) track.runId = d.run_id
               if (frame.event === 'assistant.delta' && typeof d.delta === 'string') {
                 chunks.push(d.delta)
-                host.emitRemoteEvent(rec.id, { type: 'message.delta', session_id: sid, payload: { delta: d.delta } })
+                host.emitRemoteEvent(rec.id, { type: 'message.delta', session_id: sid, payload: { text: d.delta } })
               } else if (frame.event === 'tool.progress' && typeof d.delta === 'string') {
-                host.emitRemoteEvent(rec.id, { type: 'reasoning.delta', session_id: sid, payload: { delta: d.delta } })
+                host.emitRemoteEvent(rec.id, { type: 'reasoning.delta', session_id: sid, payload: { text: d.delta } })
               } else if (frame.event === 'tool.started') {
                 host.emitRemoteEvent(rec.id, { type: 'tool.start', session_id: sid, payload: { name: d.tool_name, args: d.args, call_id: d.tool_call_id } })
               } else if (frame.event === 'tool.completed' || frame.event === 'tool.failed') {
@@ -914,7 +924,7 @@ export function createLanAdapter(
               } else if (frame.event === 'assistant.completed') {
                 completed = true
                 const content = typeof d.content === 'string' ? d.content : chunks.join('')
-                host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { content, status: 'completed', submission_id: subId } })
+                host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { text: content, status: 'completed', submission_id: subId } })
                 host.emitRemoteEvent(rec.id, { type: 'sessions.changed', payload: {} })
               } else if (frame.event === 'error') {
                 completed = true
@@ -922,14 +932,14 @@ export function createLanAdapter(
               }
             }
             if (!completed && !abort.signal.aborted) {
-              host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { content: chunks.join(''), status: 'completed', submission_id: subId } })
+              host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { text: chunks.join(''), status: 'completed', submission_id: subId } })
               host.emitRemoteEvent(rec.id, { type: 'sessions.changed', payload: {} })
             }
           } catch (error) {
             if (!disposed && !abort.signal.aborted) {
               host.emitRemoteEvent(rec.id, { type: 'error', session_id: sid, payload: { message: sanitizeDetail(String((error as Error)?.message ?? error)) } })
             } else if (abort.signal.aborted) {
-              host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { content: chunks.join(''), status: 'cancelled', submission_id: subId } })
+              host.emitRemoteEvent(rec.id, { type: 'message.complete', session_id: sid, payload: { text: chunks.join(''), status: 'cancelled', submission_id: subId } })
             }
           } finally {
             activeStreams.delete(sid)
@@ -972,7 +982,7 @@ export function createLanAdapter(
       try {
         if (entry.kind === 'approval') {
           const choice = result?.choice === 'deny' ? 'deny' : 'once'
-          await postPeerlinkRespond(entry.sessionId, { prompt_id: requestId, generation: entry.generation, choice })
+          await postPeerlinkRespond(entry.sessionId, { prompt_id: requestId, generation: entry.generation, choice, include: result?.include })
         } else {
           const rawVal = result?.answer ?? result?.value ?? ''
           await postPeerlinkRespond(entry.sessionId, { prompt_id: requestId, generation: entry.generation, answer: String(rawVal) })
@@ -1053,7 +1063,7 @@ async function quickSendToInstance(rec: DiscoveredRecord, message: string, versi
       const resumed = await client.request<{ session_id: string }>('session.resume', { session_id: bot.resolved_id ?? bot.session_id ?? bot.id, omit_messages: true })
       sid = resumed.session_id
     } else {
-      const created = await client.request<{ session_id: string }>('session.create', { title: BOT_CHAT_TITLE, hidden: true })
+      const created = await client.request<{ session_id: string }>('session.create', { title: BOT_CHAT_TITLE })
       sid = created.session_id
     }
     const subId = `ws-quick-${randomUUID().slice(0, 12)}`
@@ -1062,10 +1072,10 @@ async function quickSendToInstance(rec: DiscoveredRecord, message: string, versi
       const timer = setTimeout(() => resolve(chunks.join('').trim() || 'Delivered (still working on cloud instance).'), 150_000)
       client.on('event', (ev: GwEvent) => {
         if (ev.session_id && ev.session_id !== sid) return
-        if (ev.type === 'message.delta' && typeof ev.payload?.delta === 'string') chunks.push(ev.payload.delta)
+        if (ev.type === 'message.delta' && typeof ev.payload?.text === 'string') chunks.push(ev.payload.text)
         else if (ev.type === 'message.complete') {
           clearTimeout(timer)
-          const content = typeof ev.payload?.content === 'string' && ev.payload.content.trim() ? ev.payload.content : chunks.join('')
+          const content = typeof ev.payload?.text === 'string' && ev.payload.text.trim() ? ev.payload.text : chunks.join('')
           resolve(content.trim())
         } else if (ev.type === 'error') {
           clearTimeout(timer)

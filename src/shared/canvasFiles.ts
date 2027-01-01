@@ -131,6 +131,9 @@ export function deliveredFiles(text: string): string[] {
 /** The reply without its delivery lines: they are shown as file chips, not as text. */
 export const withoutDeliveries = (text: string): string => text.replace(MEDIA, '').replace(PREVIEW, '').replace(/\n{3,}/g, '\n\n').trim()
 
+const KNOWN = new RegExp(`\\.(?:${EXT})$`, 'i')
+/** Whether a name ends in an extension the canvas knows: what makes a relative link a file and not an address. */
+export const hasKnownExtension = (path: string): boolean => KNOWN.test(path)
 const BARE = new RegExp(`^${PATH}$`, 'i')
 /** Whether a piece of inline code is nothing but the path of a file the canvas could open. */
 export const isFilePath = (text: string): boolean => BARE.test(text)

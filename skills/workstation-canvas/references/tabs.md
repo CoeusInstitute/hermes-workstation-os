@@ -39,6 +39,7 @@ Ordinary addresses default to HTTPS. Use explicit `http://localhost:5173/` or an
 ## Popped-out windows of their own
 
 Both **browser tabs** and **file tabs** can pop out into their own windows (right-click tab -> Move to new window, or drag out onto another monitor; clean file tabs only — save edits first). A popped-out tab retains its number, live file slide/sheet state (`viewNote`), and session owner (`owner` travels across popout/dock moves). `canvas tabs` shows `(in browser window N)` and `shown there`. A background caller can drive or close its own popped-out tab as well as the shared mailbox exception, while unowned user tabs remain foreground-only. `canvas -t N read/save/look/click/fill/go/js/annotate` work under the same foreground/owner/claim rules as canvas tabs, and `canvas close` refuses a popped-out file tab with unsaved edits. `canvas show N` selects it in that window when caller rights allow. A shot requires a painted web/HTML tab shown in its own window. No CLI verb moves tabs between windows; the user does that in the UI. Moving recreates web `<webview>` guests, so web form drafts and back history may be lost while cookies persist.
+Reference images the user shows in a popup canvas window are tabs marked `(in browser window N)`. To study them at full size, read each address with `canvas -t N js 'location.href'`, download the original (a search image-proxy address carries it in `u=`) into the project folder, and view the files.
 
 ### Other tabs in a window of their own
 

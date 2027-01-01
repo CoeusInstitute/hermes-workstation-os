@@ -12,8 +12,11 @@ import { FileTab } from '../viewport/FileTab'
 import { referenceFor } from '../viewport/projectLogic'
 import { openFile, savers, useTabs } from '../viewport/useTabs'
 import { CropBox } from './CropBox'
-import { EntryIcon, Thumb, when } from './ExplorerPane'
+import { when } from './ExplorerPane'
+import { FolderArt } from './FolderArt'
+import { EntryIcon } from './icons'
 import { type Crop, cropPixels, FORMATS, type ImageEdit, type ImageFormat, previewStyle, renderImage } from './imageTools'
+import { Thumb } from './Thumb'
 import { activeTab, copyFiles, focusedPane, type FxWindow, load, openOutside, patchWindow, previewTab, toast } from './useExplorer'
 
 /** The panel that slides out for the selected file: seen at once from Windows' thumbnail, then in the canvas's own viewer,
@@ -128,8 +131,8 @@ function FolderFacts({ e }: { e: FxEntry }) {
   }, [e.path])
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center gap-3 bg-sunk p-4">
-      <EntryIcon e={e} size={48} />
-      {sum ? <p className="num text-center text-sm text-tx2"><span className="block text-lg text-tx">{sizeText(sum.bytes)}</span>{sum.files.toLocaleString()} files in {sum.folders.toLocaleString()} folders{sum.denied ? `, ${sum.denied} locked` : ''}</p> : <p className="flex items-center gap-2 text-sm text-tx3"><TerminalSpinner size={14} />Adding it up</p>}
+      <FolderArt e={e} w={230} h={170} />
+      {sum ? <p className="num text-center text-sm text-tx2"><span className="block text-lg text-tx">{sizeText(sum.bytes)}</span>{sum.files.toLocaleString()} {sum.files === 1 ? 'file' : 'files'}{sum.folders ? ` in ${sum.folders.toLocaleString()} ${sum.folders === 1 ? 'folder' : 'folders'}` : ''}{sum.denied ? `, ${sum.denied} locked` : ''}</p> : <p className="flex items-center gap-2 text-sm text-tx3"><TerminalSpinner size={14} />Adding it up</p>}
       <ul aria-label={`Inside ${e.name}`} className="min-h-0 w-full flex-1 overflow-y-auto rounded bg-sf p-1.5">
         {inside.slice(0, 100).map(x => <li key={x.path} className="flex h-6 items-center gap-2 px-1.5 text-sm text-tx2"><EntryIcon e={x} size={13} /><span className="min-w-0 flex-1 truncate">{x.name}</span>{x.dir ? null : <span className="num shrink-0 text-xs text-tx3">{sizeText(x.size)}</span>}</li>)}
         {inside.length > 100 ? <li className="num px-1.5 py-1 text-xs text-tx3">and {(inside.length - 100).toLocaleString()} more</li> : null}
@@ -182,7 +185,7 @@ export function ExplorerPreview({ w, moving = false, e, picked, width, sized, on
       </header>
       {dirty && held ? <div className="flex shrink-0 items-center gap-2 border-b border-ln-soft bg-ng/10 px-3 py-1.5 text-sm text-tx2"><span className="min-w-0 flex-1 truncate">Unsaved edits{e && e.path !== held.path ? ` in ${held.name}` : ''}</span><button type="button" className="btn !h-6 !px-2 text-xs" onClick={() => void savers.get(key)?.()}>Save</button><button type="button" className="btn btn-quiet !h-6 !px-2 text-xs" title="Lose these edits (takes a second click)" onClick={() => { if (two.confirm('discard')) { useTabs.getState().setDirty(key, false); setHeld(null); setSettled('') } }}>{two.armed === 'discard' ? 'Lose them?' : 'Discard'}</button></div> : null}
       {many ? (
-        <div className="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto bg-sunk p-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))' }}>{picked.slice(0, 60).map(p => <div key={p.path} className="flex h-24 items-center justify-center overflow-hidden rounded-sm bg-sf p-1.5" title={p.name}><Thumb e={p} px={96} icon={30} /></div>)}</div>
+        <div className="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto bg-sunk p-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))' }}>{picked.slice(0, 60).map(p => <div key={p.path} className="flex h-24 items-center justify-center overflow-hidden rounded-sm bg-sf p-1.5" title={p.name}>{p.dir ? <FolderArt e={p} w={96} h={80} /> : <Thumb e={p} px={96} icon={44} w={96} h={84} />}</div>)}</div>
       ) : !shown ? <p className="m-auto px-6 text-center text-sm text-tx3">Select a file to see it here.</p>
         : shown.dir ? <FolderFacts key={shown.path} e={shown} />
         : cloud ? <Hero e={shown} note="This file is only in the cloud. Showing it downloads it." action={<button type="button" className="btn" onClick={() => setFetching(shown.path)}>Download and show</button>} />

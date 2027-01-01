@@ -10,7 +10,7 @@ import { invalidatePreview } from '../ui/previewCache'
 import { Stage } from '../ui/Stage'
 import { useTwoClick } from '../ui/twoClick'
 import { AnnotateCard, AnnotateControls } from './AnnotateUI'
-import { ArchiveView, DocumentView, SheetView, SlidesView } from './fileViewers'
+import { ArchiveView, DocumentView, SheetView, SlidesView, useOneFlight } from './fileViewers'
 import { useWebviewAnnotate } from './useAnnotate'
 import { buffers, hermesOwned, savers, type Tab, useTabs } from './useTabs'
 import { registerWebview, reportShown, reportViewState, setMediaPlaying } from './webviews'
@@ -518,19 +518,20 @@ function TextFile({ id, path, turn, end, quiet = false }: { id: string; path: st
   useEffect(() => { useTabs.getState().setDirty(id, dirty) }, [id, dirty])
   useEffect(() => () => { useTabs.getState().setDirty(id, false) }, [id])
 
-  const save = useCallback(async (force = false) => {
+  const write = useCallback(async (force: boolean) => {
     if (text === null || readOnly) return false
     try {
       base.current = (await window.files.write(path, text, force, base.current)).mtimeMs
       invalidatePreview(path)
       setSaved(text); setConflict(false); setNotice(null)
-      return true
+      return textRef.current === text // false when more was typed while it was written
     } catch (e) {
       if (rawMessage(e).includes('CHANGED_ON_DISK')) setConflict(true)
       else setNotice(cleanMessage(e))
       return false
     }
   }, [path, text, readOnly])
+  const save = useOneFlight(write)
   useEffect(() => {
     savers.set(id, () => save())
     return () => { savers.delete(id) }

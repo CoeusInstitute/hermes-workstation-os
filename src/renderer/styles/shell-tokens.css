@@ -84,6 +84,14 @@
   --ms-adaptive-1: oklch(0.34 0.13 265); --ms-adaptive-2: var(--act); --ms-adaptive-3: var(--ac); --ms-adaptive-4: oklch(0.48 0.12 228); --ms-adaptive-5: var(--nu); --ms-adaptive-6: oklch(0.40 0.10 192);
 }
 
+/* The file explorer's tiles: a page drawn from a file's contents is paper in every appearance, as a PDF's picture is. A folder is
+   a back, what is in it, and a flap in front. */
+:root {
+  --paper: oklch(0.975 0.003 90); --paper-ink: oklch(0.27 0.008 260); --paper-soft: oklch(0.50 0.010 260); --paper-line: oklch(0.86 0.006 260); --paper-head: oklch(0.91 0.040 155);
+  --fold-back: color-mix(in oklab, var(--ac) 34%, var(--sunk)); --fold-front: color-mix(in oklab, var(--ac) 40%, var(--sf2)); --fold-edge: color-mix(in oklab, var(--ac) 72%, var(--sf2));
+}
+[data-mode="light"] { --fold-back: color-mix(in oklab, var(--ac) 46%, var(--sf)); --fold-front: color-mix(in oklab, var(--ac) 28%, var(--sf)); --fold-edge: color-mix(in oklab, var(--ac) 60%, var(--sf)); }
+
 /* Series: which model a line, point or bar belongs to. Never a status and never the accent, the same four hues in both tones, so
    a model keeps its colour when the theme changes. Checked apart under red-green colour blindness and at 3:1 or more on every
    surface; a series is always named beside its mark as well. */

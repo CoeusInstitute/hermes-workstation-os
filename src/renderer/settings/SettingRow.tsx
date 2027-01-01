@@ -6,11 +6,12 @@ import { useTwoClick } from '../ui/twoClick'
 import { explain, SOURCE_NOTE, unitOf } from '../../shared/help'
 import {
   AUX_EFFORT_OPTIONS, brief, cannotReset, fromDraft, isEffortField, isModelField, isPlainList, isProviderField, isRouteListField,
-  parseRouteList, PERSONALITY_CHOICES, type RouteEntry, routeProviderFor, rowNotice, type SettingField, toDraft
+  parseRouteList, PERSONALITY_CHOICES, type RouteEntry, routeListIncomplete, routeProviderFor, rowNotice, type SettingField, toDraft
 } from '../../shared/settings'
+import type { RealProfiles } from '../../shared/types'
 import { ModelPicker, useModelCatalog } from '../chat/ModelMenus'
 import { alignModelForProvider, findProvider, platforms } from '../chat/models'
-import { OPENAI_TTS1_VOICES, VOICE_FIELD_PRESETS, VOICE_PRESET_NOTES } from '../chat/voicePrefs'
+import { OPENAI_SPEECH_ONLY_VOICES, OPENAI_TTS1_VOICES, VOICE_FIELD_PRESETS, VOICE_PRESET_NOTES } from '../chat/voicePrefs'
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { GlassSelect } from '../ui/GlassSelect'
 import { menuKeys, panelPlace } from '../ui/Menu'
@@ -239,6 +240,9 @@ function PresetCombobox({ draft, stored, presets, labels, disabled, label, place
   )
 }
 
+// What points a route at one provider's own endpoint and key; none of it carries over to another provider.
+const ROUTE_ENDPOINT_KEYS = ['base_url', 'api_key', 'api', 'key_env', 'api_key_env', 'api_mode', 'transport', 'reasoning_echo']
+
 /** Structured editor for ordered `{ provider, model }` fallback lists, backed by the same JSON draft as the raw textarea. */
 function FallbackRoutesEditor({ draft, disabled, onChange, onSave }: {
   draft: string; disabled: boolean; onChange(nextDraft: string): void; onSave(): void
@@ -286,7 +290,9 @@ function FallbackRoutesEditor({ draft, disabled, onChange, onSave }: {
             <select className="input !h-8 w-[124px] shrink-0 !px-2 !py-1 text-xs" disabled={disabled} aria-label={`Fallback ${i + 1} provider`}
               value={provVal} onChange={e => {
                 const nextProv = e.target.value
-                update(i, { provider: nextProv, model: alignModelForProvider(entry.model, matched, findProvider(offeredPlatforms, nextProv)) })
+                // A row with no provider yet is only being completed, so it keeps what was written.
+                const left = entry.provider ? Object.fromEntries(ROUTE_ENDPOINT_KEYS.map(k => [k, undefined])) : {}
+                update(i, { ...left, provider: nextProv, model: alignModelForProvider(entry.model, matched, findProvider(offeredPlatforms, nextProv)) })
               }}>
               {providerChoices.map(slug => <option key={slug} value={slug}>{providerLabels.get(slug) ?? slug}</option>)}
             </select>
@@ -320,6 +326,53 @@ export function placeholderFor(field: Pick<SettingField, 'key' | 'type' | 'value
   return 'Empty'
 }
 
+const REAL_BROWSER = 'browser.real_profile_browser'
+const REAL_PIN = 'browser.real_profile_pin'
+
+/** Hermes's own list for the two real-profile rows, read again when either choice changes (its `error` speaks of the saved
+ *  one). Null for every other row, and when Hermes cannot list them: the row then stays a text field. */
+function useRealProfiles(key: string): RealProfiles | null {
+  const wanted = key === REAL_BROWSER || key === REAL_PIN
+  const choice = useSettings(s => (wanted ? JSON.stringify([REAL_BROWSER, REAL_PIN].map(k => s.fields.find(f => f.key === k)?.value)) : ''))
+  const [data, setData] = useState<RealProfiles | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    let on = true
+    void window.settings?.realProfile?.().then(d => { if (on) setData(d?.supported && Array.isArray(d.browsers) ? d : null) }, () => {})
+    return () => { on = false }
+  }, [wanted, choice])
+  return wanted ? data : null
+}
+
+/** Which browser, or which profile in it, Hermes borrows logins from. Only what a launch could use is offered. */
+function RealProfileSelect({ field, data, label, disabled }: { field: SettingField; data: RealProfiles; label: string; disabled: boolean }) {
+  const store = useSettings(s => s.set)
+  const stored = (key: string) => String(useSettings.getState().fields.find(f => f.key === key)?.value ?? '')
+  const value = String(field.value ?? '')
+  const isBrowser = field.key === REAL_BROWSER
+  const chosen = (isBrowser ? value : stored(REAL_BROWSER)).toLowerCase() || data.detected_default
+  const active = data.browsers.find(b => b.key === chosen)
+  const detected = data.browsers.find(b => b.key === data.detected_default)
+  const lastUsed = active?.profiles.find(p => p.last_used)
+  const options = isBrowser
+    ? [{ value: '', label: detected ? `System default (${detected.label})` : 'System default' }, ...data.browsers.filter(b => b.installed && b.has_profile).map(b => ({ value: b.key, label: b.label }))]
+    : [{ value: '', label: lastUsed ? `Last used (${lastUsed.name})` : 'Last used' }, ...(active?.profiles ?? []).map(p => ({ value: p.directory, label: p.name === p.directory ? p.name : `${p.name} (${p.directory})` }))]
+  if (!options.some(o => o.value === value)) options.push({ value, label: `${value} (stored)` })
+  // The launch refuses a choice it cannot use: the browser when none resolves, else the profile.
+  const problem = data.error && isBrowser === !data.resolved_browser ? data.error : null
+  const pick = async (next: string) => {
+    await store(field.key, next)
+    // A pinned profile names a folder inside one browser, so it never carries over to another.
+    if (isBrowser && stored(REAL_PIN) && useSettings.getState().writes[field.key]?.state !== 'error') await store(REAL_PIN, '')
+  }
+  return (
+    <>
+      <GlassSelect label={label} value={value} disabled={disabled} options={options} onChange={v => void pick(v)} />
+      {problem ? <p className="text-xs leading-5 text-ng">{problem}</p> : null}
+    </>
+  )
+}
+
 // A credential stored inside a side task's or a sub-agent's block is an override; the normal place for a key is the API keys page.
 const isOverrideKey = (key: string) => /^(auxiliary|delegation|moa)\./.test(key)
 
@@ -346,17 +399,19 @@ export function SettingRow({ field, path }: { field: SettingField; path?: string
   const sliderSpec = editable && field.type === 'number' ? SLIDER_SPECS[field.key] : undefined
   const dirty = !sliderSpec && draft !== stored
   const parsed = dirty ? fromDraft(field, draft) : null
-  const problem = parsed && 'problem' in parsed ? parsed.problem : null
-  const save = () => { if (parsed && 'value' in parsed && !saving) void store(field.key, parsed.value) }
-  const notice = rowNotice({ saving, dirty, problem, write })
-  const help = explain(field.key, field.description)
-  const unit = unitOf(field.key)
   const modelControl = editable && field.type === 'string' && isModelField(field.key)
   const providerControl = editable && field.type === 'string' && isProviderField(field.key)
   const effortControl = editable && (field.type === 'select' || field.type === 'string') && isEffortField(field.key)
   const personalityControl = editable && field.key === 'display.personality' && field.type === 'string'
   const routeListControl = editable && field.type === 'list' && isRouteListField(field.key)
   const multiline = field.type === 'list' || field.type === 'json'
+  const problem = parsed && 'problem' in parsed ? parsed.problem
+    : routeListControl && parsed && 'value' in parsed && routeListIncomplete(parseRouteList(parsed.value)) ? 'Every fallback route needs a model' : null
+  const save = () => { if (parsed && 'value' in parsed && !problem && !saving) void store(field.key, parsed.value) }
+  const notice = rowNotice({ saving, dirty, problem, write })
+  const help = explain(field.key, field.description)
+  const unit = unitOf(field.key)
+  const realProfiles = useRealProfiles(field.key)
   useEffect(() => { if (providerControl) ensureCatalog() }, [providerControl, ensureCatalog])
   const offeredPlatforms = useMemo(() => (providerControl ? platforms(options?.providers ?? []) : []), [providerControl, options])
   const providerLabels = useMemo(() => new Map(offeredPlatforms.map(p => [p.slug, p.name])), [offeredPlatforms])
@@ -390,14 +445,21 @@ export function SettingRow({ field, path }: { field: SettingField; path?: string
   }, [isElevenlabsVoice, elevenlabsVoices])
   const voicePresets = useMemo(() => {
     if (isElevenlabsVoice) return elevenlabsVoices.length ? elevenlabsVoices.map(v => v.voice_id) : null
-    const base = VOICE_FIELD_PRESETS[field.key]
-    if (!base) return null
+    const presets = VOICE_FIELD_PRESETS[field.key]
+    if (!presets) return null
+    const saved = String(field.value ?? '')
+    if (field.options?.length) return presets.filter(v => field.options!.includes(v) || v === saved)
+    if (field.key === 'tts.gemini.model') {
+      const schemaDefault = String(fields.find(f => f.key === 'tts.gemini.model')?.fallback ?? '')
+      if (schemaDefault && !/gemini-3\.8/i.test(schemaDefault)) return presets.filter(v => !/gemini-3\.8/i.test(v) || v === saved)
+    }
     if (field.key === 'tts.openai.voice') {
       const oaiModel = String(fields.find(f => f.key === 'tts.openai.model')?.value ?? '')
-      if (oaiModel === 'tts-1' || oaiModel === 'tts-1-hd') return base.filter(v => OPENAI_TTS1_VOICES.has(v))
+      if (oaiModel === 'tts-1' || oaiModel === 'tts-1-hd') return presets.filter(v => OPENAI_TTS1_VOICES.has(v))
+      if (oaiModel.startsWith('gpt-realtime')) return presets.filter(v => !OPENAI_SPEECH_ONLY_VOICES.has(v))
     }
-    return base
-  }, [isElevenlabsVoice, elevenlabsVoices, field.key, fields])
+    return presets
+  }, [isElevenlabsVoice, elevenlabsVoices, field.key, field.value, field.options, fields])
   const selectOptions = useMemo(() => {
     const opts = [...(field.options ?? [])]
     // Managed speech is a valid selection even when the schema lists only direct providers.
@@ -499,6 +561,8 @@ export function SettingRow({ field, path }: { field: SettingField; path?: string
             ]}
             onChange={v => void store(field.key, v)}
           />
+        ) : realProfiles ? (
+          <RealProfileSelect field={field} data={realProfiles} label={help.label} disabled={saving} />
         ) : routeListControl ? (
           <FallbackRoutesEditor draft={draft} disabled={saving} onChange={setDraft} onSave={save} />
         ) : sliderSpec ? (

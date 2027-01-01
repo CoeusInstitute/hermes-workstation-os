@@ -59,26 +59,27 @@ const TAB_DRAG = 'application/x-hw-tab'
 // Resolved `hw-file://favicon/<key>` URLs cached in renderer memory so switching tabs never re-invokes IPC.
 const resolvedFavicons = new Map<string, string | null>()
 
-function TabFavicon({ src, fallback, sizeClass = 'h-4 w-4 rounded-[3px]', darkInvert = false, lightInvert = false }: { src?: string; fallback: React.ReactNode; sizeClass?: string; darkInvert?: boolean; lightInvert?: boolean }) {
-  const [resolved, setResolved] = useState<string | null>(() => (src && resolvedFavicons.has(src) ? resolvedFavicons.get(src)! : null))
+function TabFavicon({ src, pageUrl, fallback, sizeClass = 'h-4 w-4 rounded-[3px]', darkInvert = false, lightInvert = false }: { src?: string; pageUrl?: string; fallback: React.ReactNode; sizeClass?: string; darkInvert?: boolean; lightInvert?: boolean }) {
+  const cacheKey = `${src ?? ''}|${pageUrl ?? ''}`
+  const [resolved, setResolved] = useState<string | null>(() => (src && resolvedFavicons.has(cacheKey) ? resolvedFavicons.get(cacheKey)! : null))
   const [broken, setBroken] = useState(false)
 
   useEffect(() => {
     setBroken(false)
     if (!src) { setResolved(null); return }
-    if (resolvedFavicons.has(src)) { setResolved(resolvedFavicons.get(src)!); return }
+    if (resolvedFavicons.has(cacheKey)) { setResolved(resolvedFavicons.get(cacheKey)!); return }
     let cancelled = false
-    void window.shell?.registerFavicon?.(src)
+    void window.shell?.registerFavicon?.(src, pageUrl)
       .then(url => {
-        resolvedFavicons.set(src, url ?? null)
+        resolvedFavicons.set(cacheKey, url ?? null)
         if (!cancelled) setResolved(url ?? null)
       })
       .catch(() => {
-        resolvedFavicons.set(src, null)
+        resolvedFavicons.set(cacheKey, null)
         if (!cancelled) setResolved(null)
       })
     return () => { cancelled = true }
-  }, [src])
+  }, [src, pageUrl, cacheKey])
 
   if (!resolved || broken) return <>{fallback}</>
   return <img src={resolved} alt="" className={`${sizeClass} shrink-0 object-contain${darkInvert ? ' tab-icon-dark-invert' : ''}${lightInvert ? ' tab-icon-light-invert' : ''}`} data-tab-favicon onError={() => setBroken(true)} />
@@ -90,8 +91,8 @@ function TabIcon({ tab, prominent = false, darkInvert = false, lightInvert = fal
   // A page that has not loaded yet (restored, opened behind) borrows its site's icon from the last visit to that host; a mailbox with no address uses its home.
   const icon = tab.kind === 'web' || tab.kind === 'mail' ? tab.favicon ?? knownFavicon(hostOf(tab.url ?? (tab.kind === 'mail' ? MAIL[tab.account].url : ''))) : undefined
   return tab.kind === 'graph' ? <Orbit size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
-    : tab.kind === 'mail' ? <TabFavicon src={icon} sizeClass={faviconClass} darkInvert={darkInvert} lightInvert={lightInvert} fallback={<Mail size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />} />
-      : tab.kind === 'web' ? <TabFavicon src={icon} sizeClass={faviconClass} darkInvert={darkInvert} lightInvert={lightInvert} fallback={<Globe size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />} />
+    : tab.kind === 'mail' ? <TabFavicon src={icon} pageUrl={tab.url ?? MAIL[tab.account].url} sizeClass={faviconClass} darkInvert={darkInvert} lightInvert={lightInvert} fallback={<Mail size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />} />
+      : tab.kind === 'web' ? <TabFavicon src={icon} pageUrl={tab.url} sizeClass={faviconClass} darkInvert={darkInvert} lightInvert={lightInvert} fallback={<Globe size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />} />
         : tab.kind === 'file' ? <FileIcon path={tab.path} size={iconPx} />
           : tab.kind === 'terminal' ? <SquareTerminal size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
             : tab.kind === 'artifacts' ? <Layers size={iconPx} strokeWidth={1.6} className="shrink-0 text-tx2" />
@@ -217,8 +218,22 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
     return () => { cancelAnimationFrame(raf); ro.disconnect() }
   }, [active, tabs.length, order, overflowed, activeTitle])
 
-  // Unsaved file tabs and a terminal that is running something ask first; everything else closes at once.
+  // Unsaved file tabs and a terminal that is running something ask first; a page asks when it holds unsaved text; everything else closes at once.
   const requestClose = (id: string) => {
+    const tab = useTabs.getState().tabs.find(t => t.id === id)
+    if (tab && (tab.kind === 'web' || tab.kind === 'mail') && window.shell.pageUnsaved) {
+      let contentsId: number | null = null
+      try { contentsId = webviewFor(id)?.getWebContentsId() ?? null } catch { /* page not attached yet */ }
+      if (contentsId !== null) {
+        void window.shell.pageUnsaved(contentsId).then(unsaved => {
+          if (!useTabs.getState().tabs.some(t => t.id === id)) return
+          if (!unsaved) { close(id); return }
+          if (useTabs.getState().out[id]) { tabFloat(id)?.dock(); bringUp() }
+          activate(id); setAsking(id)
+        }, () => { if (useTabs.getState().tabs.some(t => t.id === id)) close(id) })
+        return
+      }
+    }
     if (!useTabs.getState().dirty[id] && !terminalFor(id)?.busy()) return close(id)
     if (useTabs.getState().out[id]) { tabFloat(id)?.dock(); bringUp() } // the question stands here
     activate(id); setAsking(id)
@@ -548,7 +563,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div className="drag-region relative z-10 flex h-9 shrink-0 items-center bg-sb" role="tablist">
+      <div className="drag-region relative z-10 flex h-9 shrink-0 items-center bg-sb" role="tablist" aria-label="Canvas tabs">
         {/* Strip sizes to its tabs (shrinking when they overflow) so the new-tab button sits right beside the last tab and the remaining space drags the window. */}
         <div ref={strip} className="flex h-full min-w-0 shrink items-center gap-[5px] overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           onWheel={e => { if (e.deltaY && strip.current) strip.current.scrollLeft += e.deltaY }}
@@ -575,7 +590,7 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
               <div
                 key={tab.id}
                 role="tab"
-                tabIndex={0}
+                tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
                 className={`canvas-tab group/tab no-drag ${compact ? 'shrink-0 gap-1.5' : tab.kind === 'graph' ? 'shrink-0 gap-2 !px-2.5' : 'min-w-[96px] max-w-[188px] flex-1 basis-[156px] gap-1.5 normal-case'} ${mark?.id === tab.id ? (mark.after ? '!rounded-none shadow-[inset_-2px_0_0_var(--ac)]' : '!rounded-none shadow-[inset_2px_0_0_var(--ac)]') : ''}`}
                 data-kind={tab.kind}
@@ -642,7 +657,17 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
                 }}
                 onContextMenu={e => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: tab.id }) }}
                 onClick={() => activate(tab.id)}
-                onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) activate(tab.id) }}
+                onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); activate(tab.id) }
+                  else if (e.target === e.currentTarget && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                    const siblings = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+                    const at = siblings.indexOf(e.currentTarget)
+                    const next = siblings[(at + (e.key === 'ArrowRight' ? 1 : -1) + siblings.length) % siblings.length]
+                    if (!next) return
+                    e.preventDefault()
+                    const id = next.getAttribute('data-tab-id')
+                    if (id) activate(id)
+                    next.focus()
+                  } }}
                 onMouseDown={e => { pressedButton.current = Boolean((e.target as HTMLElement).closest('button')); if (e.button === 1) e.preventDefault() }} // no autoscroll cursor
                 onAuxClick={e => { if (e.button === 1 && tab.kind !== 'graph') requestClose(tab.id) }}
               >
@@ -1005,6 +1030,24 @@ export function Viewport({ graph, popout = false }: { graph: React.ReactNode | (
             <p className="text-tx2">
               <span className="font-medium text-tx">{tabTitle(tabs.find(t => t.id === asking) ?? tabs[0])}</span> is still running something. Closing it ends the shell and what runs in it.
             </p>
+          </Modal>
+        ) : tabs.find(t => t.id === asking)?.kind === 'web' || tabs.find(t => t.id === asking)?.kind === 'mail' ? (
+          <Modal
+            title="Leave this page?"
+            subtitle="Unsaved text"
+            ariaLabel="Leave this page?"
+            icon={<AlertTriangle size={15} strokeWidth={1.6} />}
+            scrimClass="absolute inset-0 z-30"
+            widthClass="w-[min(410px,92%)]"
+            onClose={() => setAsking(null)}
+            footer={
+              <>
+                <button type="button" className="btn btn-secondary" autoFocus onClick={() => setAsking(null)}>Stay</button>
+                <button type="button" className="btn btn-danger" onClick={() => { close(asking); setAsking(null) }}>Leave</button>
+              </>
+            }
+          >
+            <p className="text-tx2">Your text on this page will be lost if you leave.</p>
           </Modal>
         ) : (
           <Modal

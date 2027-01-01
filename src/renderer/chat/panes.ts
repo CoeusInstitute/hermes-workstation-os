@@ -5,6 +5,7 @@ import { useSessions } from '../sessions/useSessions'
 import { fileUrlPath, type Tab, useTabs } from '../viewport/useTabs'
 import { releaseCompose } from './ChatContext'
 import { LIST_LIMIT } from './queue'
+import { heldElsewhere } from './remoteFile'
 import { cleanUserPrompt } from './transcriptLogic'
 import { type ChatStore, createChat, useChat } from './useChat'
 
@@ -53,6 +54,7 @@ export function openPreview(url: string, quiet = false, sessionId = ''): void {
   // A malformed `file:` URL must never fall through to `<webview>` (trust boundary: bypasses `files.ts` UNC guard).
   if (/^file:/i.test(target) && !path) return
   if (path) {
+    if (heldElsewhere(path)) return
     const existed = tabs.tabs.some(t => t.kind === 'file' && samePath(t.path, path))
     tabs.openFile(path, quiet)
     if (!existed) {

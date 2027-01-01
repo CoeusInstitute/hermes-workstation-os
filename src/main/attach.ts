@@ -60,8 +60,12 @@ export function attachCommand(start: boolean, recover: boolean): { command: stri
   }
 }
 
+/** Set while this app has stopped the gateway for an update: a reconnect that recovers it would start the old one again under the updater. */
+export const dial = { held: false }
+
 /** Called by the gateway client for the first dial and again for every reconnect (tickets are single-use, 30 s). */
 export async function attach(start: boolean, recover: boolean): Promise<Grant> {
+  if (dial.held) throw new Error('update_paused')
   const { command, timeout } = attachCommand(start, recover)
   // Constant command line, no user input. `hermes` is hermes.cmd on Windows, so a shell is required.
   try {

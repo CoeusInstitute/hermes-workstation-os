@@ -57,7 +57,7 @@ function iconFor(path: string): typeof File {
 }
 
 /** The icon of a file by its extension/viewer: the same mark on its tab and on its card in a reply. */
-export function FileIcon({ path, size = 12, className }: { path: string; size?: number; className?: string }) {
+export function FileIcon({ path, size = 12, className, strokeWidth = 1.5 }: { path: string; size?: number; className?: string; strokeWidth?: number }) {
   const Icon = iconFor(path)
-  return <Icon size={size} strokeWidth={1.5} className={className ?? 'shrink-0 text-tx3'} />
+  return <Icon size={size} strokeWidth={strokeWidth} className={className ?? 'shrink-0 text-tx3'} />
 }

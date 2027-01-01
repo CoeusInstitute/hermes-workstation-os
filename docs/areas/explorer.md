@@ -12,7 +12,8 @@ Built to replace spawning separate Windows File Explorer windows across daily wo
 | `src/main/fxHelper.ts` | A process of its own (`utilityProcess`): folder listings, search, sizes, drives, thumbnails, the clipboard's file list. Reads only |
 | `src/main/fxOps.ts` | Everything that changes a file, and undo |
 | `src/main/explorer.ts` | IPC (`fx:*`), the helpers' lives, the thumbnail address `hw-file://thumb/` |
-| `src/renderer/explorer/` | `useExplorer.ts` (store), `Explorer.tsx` (windows, sidebar, proposals), `Places.tsx` (menu of a shortcut or drive, the drive card), `ExplorerPane.tsx` (list, views, menus), `ExplorerPreview.tsx`, `CropBox.tsx`, `imageTools.ts`, `explorerBridge.ts` (Hermes) |
+| `src/main/fxMini.ts` | A file drawn small from its contents: what `fx:mini` answers. Reads only |
+| `src/renderer/explorer/` | `Thumb.tsx` (a file's picture), `Mini.tsx` (draws what `fxMini.ts` read), `FolderArt.tsx` (folder tile, hover card), `asked.ts` (queue and memory of both), `useExplorer.ts` (store), `Explorer.tsx` (windows, sidebar, proposals), `Places.tsx` (menu of a shortcut or drive, the drive card), `ExplorerPane.tsx` (list, views, menus), `ExplorerPreview.tsx`, `CropBox.tsx`, `imageTools.ts`, `explorerBridge.ts` (Hermes) |
 
 ## "Show in folder" (revision 124)
 
@@ -62,6 +63,24 @@ the user, 2026-12-23: replace the Windows picker for attaching files, website up
 - "More from Windows" is read by `fxMenu.ts` in a process of its own, because shell extensions can be slow (about a second for 170 rows) or crash. The window gets numbered rows and sends a number back, never a command. Rows this menu has already, and doubles, are left out; rows that wipe take a second click.
 - Icons are kept by path and by kind (`icons` in the store); a path wins over its kind, and a chosen icon over a thumbnail. Sizes (`sizes`) hold for every explorer window; every row height is reckoned from them.
 - A folder tab that moves to another window is drawn anew there, so its `dragend` never comes: `dropFolderTab` ends the drag, or every page would stay deaf to the pointer (`holdPages`).
+
+## Thumbnails and folder tiles (revision 131)
+
+The aim: a picture of the contents instead of a generic icon, folders that show what is in them, and as few generic icons as possible, sized to the magnification and with a thin line.
+
+- A file's picture falls through four steps in `Thumb`: Windows' own (one flat colour is no picture: Office files made by other programs carry an empty one), one drawn from its contents, the icon of its program (`&app=1`, only when Windows has more than its blank page for that ending), a drawn icon. A chosen icon comes before all of them.
+- `miniOf` reads the start only. A Word page is laid out at its real size with the file's own sizes, colours, shading, tables and pictures, then scaled; text boxes, headers and footers are not drawn. Lengths may carry a unit (`4.3mm`, from Teams transcripts).
+- A page is paper in every appearance (`--paper-*`), so it always sets its own ink: without it the window's light text colour comes through and the page looks blank.
+- Secrets are not pictured: by name (`holdsSecrets`, for every step, folder sheets included, badge with a lock) and by what the text says (`readsLikeSecrets`, for what is drawn here). A grid of thumbnails is seen by whoever looks at the screen. Pictures are exempt by name. A folder with such a name hides the files in it too (`isSecret`). A value left to fill in (`<PASSWORD>`, `your-key`) does not count.
+- `miniOf` runs in a helper process of its own (`mini`), one file at a time with 5 s each: the Office readers' patterns take time that grows with the square of a file made for it (one of 10 KB was still being read when its 5 s ended). Never call it in main. A link's file is not read, because a link does not say that its file is only in the cloud; a folder that links to another machine is not looked into (`leadsAway` reads the link without following it).
+- A helper that was stopped (`Stopped`) has answered nothing: it is not remembered as "no picture" or "closed".
+- A file that is only in the cloud is never read for its picture, and never stands for its folder.
+- A folder tile shows two files (under 150 px) or three, picked by `pickShown`: each kind gets places by its number and by how much a picture of it tells. Settings files (JSON, YAML, logs) never stand for a folder and loose `.txt` notes come last: they say little and are where keys lie. When nothing there makes a picture, up to six folders further in are looked at, not build output. A page runs on behind the flap; a picture or an icon stands whole in the part in sight, and is not blown up (`fills`).
+- The hover card comes after 550 ms beside the tile, never above or below it, takes no pointer, and any press, key or wheel ends it.
+- `asked.ts` looks into folders before it draws files. Together in one queue, the first folders on screen waited more than 7 s. `fx:peek` has a helper process of its own for the same reason.
+- A folder's answer is kept under its own date, which does not move when a file inside is edited: F5 or Refresh forgets all answers.
+- Generic icons: 56% of the picture's height, stroke by `strokeFor` (a unit thinner when large, never under one pixel, so the 15 px icons of a list stay as they were).
+- Measured in the development copy: looking into a folder 0 to 1 ms, a first Word page 3 to 6 ms, 57 project folders complete in under 5 s from Enter, `System32` as thumbnails scrolls at 60 frames a second.
 
 ## Speed
 

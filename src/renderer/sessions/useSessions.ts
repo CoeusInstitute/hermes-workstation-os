@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { isPeerNoiseSession, parsePeerEnvelope, type PeerAuditMark } from '../../shared/peerJobs'
+import { parseGatewayError } from '../chat/useChat'
+import { parseProcesses, shortCommand } from '../chat/processes'
 import { pruneHeld } from '../chat/queue'
+import { otherMachine } from '../chat/remoteFile'
+import { useInbox } from '../cron/inboxStore'
+import { ipcMessage } from '../ui/ipcMessage'
 import { type ActiveSub, DEFAULT_PREFS, type ListPrefs, mergeSessions, parseOrder, parsePrefs, pruneOrder, type SessionRow, subCounts } from './groupSessions'
 
 import type { CronJob } from '../cron/cronLogic'
@@ -10,16 +15,30 @@ interface SessionsState {
   rows: SessionRow[]; jobs: CronJob[]; selected: string | null; loading: boolean; error: string | null
   /** A list at its cap (200 live or 200 stored) may merely lack older sessions: "not listed" then proves nothing is gone. */
   truncated: boolean
+  /** Rows read past the first 200 through the stored-list route, kept across reloads and merged into `rows`. */
+  older: SessionRow[]
+  /** A short older page came back: there is nothing more to load. */
+  olderDone: boolean
+  /** The older route failed or does not exist: hide the button. */
+  olderUnavailable: boolean
+  olderLoading: boolean
+  /** How many stored rows the first load held: where the older pages begin. */
+  baseOffset: number
+  /** How many rows the older route has answered so far. */
+  olderFetched: number
   /** The sub-agents working right now, read with the list from the gateway's own registry. Each row carries its count (`subs`). */
   delegated: ActiveSub[]
   /** Latest successful peer steer/answer audit mark per session from `peerlink/control-audit.jsonl`. */
   peerAudit: Record<string, PeerAuditMark>
-  load(): Promise<void>; /** One read of the list; `load` is the guarded entry. */ loadOnce(): Promise<void>; refreshDelegated(): Promise<void>; refreshPeerAudit(): Promise<void>; loadJobs(): Promise<void>; select(id: string | null): void
+  /** Reads which background processes run for these conversations (`background` on their rows). */
+  refreshBackground(ids: string[]): Promise<void>
+  load(): Promise<void>; /** One read of the list; `load` is the guarded entry. */ loadOnce(): Promise<void>; loadOlder(): Promise<void>; refreshDelegated(): Promise<void>; refreshPeerAudit(): Promise<void>; loadJobs(): Promise<void>; select(id: string | null): void
 }
 
+const OLDER_LIMIT = 50
+
 const cleanSessionError = (err: unknown): string => {
-  const raw = String((err as Error)?.message ?? err)
-    .replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  const raw = ipcMessage(err)
   try {
     const j = JSON.parse(raw)
     if (typeof j?.message === 'string') return j.message
@@ -36,6 +55,28 @@ const LIST_CAP = 200
 /** One list load at a time (a focus, an action and a watcher could overlap, and an older answer could land last); callers during a load share one more load after it. */
 let running: Promise<void> | null = null
 let queued: Promise<void> | null = null
+
+/** Background processes at work per conversation, what each runs in short form. Hermes answers `process.list` only for a
+ *  conversation it holds (a live row). */
+const background = new Map<string, string[]>()
+/** What each live row showed when its processes were last read: a turn, a sub-agent or a new message can change them. */
+const readAt = new Map<string, string>()
+/** The newest read per conversation, so a slow answer never lands over a later one. */
+const reads = new Map<string, number>()
+let jobTimer: ReturnType<typeof setTimeout> | undefined
+export const BACKGROUND_POLL_MS = 5_000
+/** Only while a conversation has a process running, and only for those: nothing is asked for on a clock otherwise. */
+const pollBackground = () => {
+  if (jobTimer || !background.size) return
+  jobTimer = setTimeout(() => { jobTimer = undefined; void useSessions.getState().refreshBackground([...background.keys()]) }, BACKGROUND_POLL_MS)
+}
+const withBackground = (row: SessionRow): SessionRow => {
+  const jobs = background.get(row.session_id)
+  if (jobs) return { ...row, background: jobs }
+  if (!row.background) return row
+  const { background: _drop, ...rest } = row
+  return rest
+}
 
 /** How the list is ordered, grouped and filtered: a view preference, one stored object. */
 const PREFS_KEY = 'hermes-workstation:v1:session-list'
@@ -62,6 +103,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
   loading: true,
   error: null,
   truncated: false,
+  older: [],
+  olderDone: false,
+  olderUnavailable: false,
+  olderLoading: false,
+  baseOffset: 0,
+  olderFetched: 0,
   // The gateway is the only source; nothing is cached between loads. It serves the sidebar as two lists, 200 rows each.
   load: () => {
     if (!running) { running = get().loadOnce().finally(() => { running = null }); return running }
@@ -101,10 +148,68 @@ export const useSessions = create<SessionsState>((set, get) => ({
       const truncated = live.sessions.length >= LIST_CAP || stored.sessions.length >= LIST_CAP
       if (!truncated) useSessionOrder.getState().prune(rows) // the sessions that are gone leave the order
       pruneHeld(rows.map(r => r.session_id)) // and their held messages
-      set({ rows, truncated, delegated: delegated.active ?? [], peerAudit: audit ?? {}, loading: false, error: null, ...(last && !get().selected && (truncated || rows.some(r => r.session_id === last)) ? { selected: last } : {}) })
+      // Older rows stay merged until a full (uncapped) list proves they are all that exists.
+      const older = truncated ? get().older : []
+      if (!truncated) set({ older: [], olderDone: false, olderFetched: 0, olderUnavailable: false })
+      const have = new Set(rows.map(r => r.session_id))
+      const withOlder = [...rows, ...older.filter(r => !have.has(r.session_id))]
+      // Another machine's processes are not read (nothing shows); back on this one everything is read afresh.
+      if (otherMachine()) { background.clear(); readAt.clear() }
+      const listed = new Set(withOlder.map(r => r.session_id))
+      for (const map of [background, readAt, reads]) for (const id of map.keys()) if (!listed.has(id)) map.delete(id)
+      const due = rows.filter(r => r.live && readAt.get(r.session_id) !== `${r.running}|${r.subs ?? 0}|${r.message_count}`)
+      for (const r of due) readAt.set(r.session_id, `${r.running}|${r.subs ?? 0}|${r.message_count}`)
+      set({ rows: withOlder.map(withBackground), truncated, baseOffset: stored.sessions.length, delegated: delegated.active ?? [], peerAudit: audit ?? {}, loading: false, error: null, ...(last && !get().selected && (truncated || rows.some(r => r.session_id === last)) ? { selected: last } : {}) })
+      if (due.length) void get().refreshBackground(due.map(r => r.session_id))
     } catch (error) {
       set({ loading: false, error: cleanSessionError(error) })
     }
+  },
+  loadOlder: async () => {
+    const state = get()
+    if (state.olderLoading || state.olderDone || state.olderUnavailable || !state.truncated) return
+    set({ olderLoading: true })
+    try {
+      const fetched = await window.sessionSearch.older(state.baseOffset + state.olderFetched)
+      const list = Array.isArray(fetched) ? fetched : []
+      set(s => {
+        const have = new Set([...s.rows.map(r => r.session_id), ...s.older.map(r => r.session_id)])
+        const fresh = (list as SessionRow[]).map(row => ({ ...row, live: false })).filter(row => !have.has(row.session_id))
+        return { older: [...s.older, ...fresh], rows: [...s.rows, ...fresh], olderFetched: s.olderFetched + list.length, olderDone: list.length < OLDER_LIMIT, olderLoading: false }
+      })
+    } catch {
+      set({ olderLoading: false, olderUnavailable: true })
+    }
+  },
+  refreshBackground: async ids => {
+    if (otherMachine()) return
+    await Promise.all(ids.map(async id => {
+      const read = (reads.get(id) ?? 0) + 1
+      reads.set(id, read)
+      let jobs: string[] = []
+      try {
+        const out = await window.gw.request<{ processes?: unknown }>('process.list', { session_id: id })
+        jobs = parseProcesses(out?.processes).filter(p => p.running).map(p => shortCommand(p.command))
+      } catch (error) {
+        // A conversation Hermes no longer holds has no process it can tell of; any other failure keeps what is shown and
+        // the read stamp, so the next list load does not ask again for the same state.
+        const reason = (parseGatewayError(error) as Error & { data?: { reason?: string } }).data?.reason ?? (error as { data?: { reason?: string } })?.data?.reason
+        if (reason === 'not_found') { background.delete(id); readAt.delete(id); return }
+        return
+      }
+      if (reads.get(id) !== read) return
+      if (jobs.length) background.set(id, jobs); else background.delete(id)
+    }))
+    set(state => {
+      let changed = false
+      const rows = state.rows.map(row => {
+        if (row.background?.join('\n') === background.get(row.session_id)?.join('\n')) return row
+        changed = true
+        return withBackground(row)
+      })
+      return changed ? { rows } : state
+    })
+    pollBackground()
   },
   refreshPeerAudit: async () => {
     try {
@@ -154,6 +259,7 @@ function runLoadJobs(set: (partial: Partial<SessionsState>) => void): Promise<vo
   return loadingJobs
 }
 const REFRESH = new Set(['gateway.ready', 'sessions.changed', 'session.title', 'message.complete'])
+const INBOX_REFRESH = new Set(['cron.changed', 'sessions.changed'])
 const AUDIT_REFRESH = new Set(['approval.settled', 'clarify.settled', 'request.cancel'])
 // A sub-agent starting or ending changes only which sessions carry the delegated mark: one call, not the whole list.
 const SUBAGENT = new Set(['subagent.spawn_requested', 'subagent.start', 'subagent.complete'])
@@ -161,17 +267,24 @@ const SUBAGENT = new Set(['subagent.spawn_requested', 'subagent.start', 'subagen
 export function watchSessions(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let subTimer: ReturnType<typeof setTimeout> | undefined
+  let inboxTimer: ReturnType<typeof setTimeout> | undefined
   const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void useSessions.getState().load(), 250) }
   const scheduleSubs = () => { clearTimeout(subTimer); subTimer = setTimeout(() => void useSessions.getState().refreshDelegated(), 250) }
+  const scheduleInbox = () => { clearTimeout(inboxTimer); inboxTimer = setTimeout(() => void useInbox.getState().load(), 250) }
   schedule()
   void useSessions.getState().loadJobs()
+  void useInbox.getState().load()
   const stop = window.gw.onEvent(event => {
+    if (event.type === 'gateway.ready') readAt.clear() // a new connection: read every live row again
+    // A turn starts and ends background processes through these; the list's own reload covers conversations not attached here.
+    if (event.session_id && (event.type === 'subagent.complete' || (event.type === 'tool.complete' && /terminal|process|tool_call/.test(String(event.payload?.name))))) void useSessions.getState().refreshBackground([event.session_id])
     if (REFRESH.has(event.type)) schedule()
     else if (SUBAGENT.has(event.type)) scheduleSubs()
     else if (AUDIT_REFRESH.has(event.type)) void useSessions.getState().refreshPeerAudit()
+    if (INBOX_REFRESH.has(event.type)) scheduleInbox()
     if (event.type === 'cron.changed' || event.type === 'gateway.ready') void useSessions.getState().loadJobs()
   })
   // The gateway may have been ready before this window subscribed.
-  const stopStatus = window.gw.onStatus(status => { if (status.state === 'ready') { schedule(); void useSessions.getState().loadJobs() } })
-  return () => { clearTimeout(timer); clearTimeout(subTimer); stop(); stopStatus() }
+  const stopStatus = window.gw.onStatus(status => { if (status.state === 'ready') { readAt.clear(); schedule(); void useSessions.getState().loadJobs(); void useInbox.getState().load() } })
+  return () => { clearTimeout(timer); clearTimeout(subTimer); clearTimeout(inboxTimer); clearTimeout(jobTimer); jobTimer = undefined; stop(); stopStatus() }
 }

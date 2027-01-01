@@ -46,6 +46,6 @@ Never run the app, the installer or Hermes elevated.
 
 ## Dependencies
 
-`npm audit` reports advisories in build-time tooling (the Electron packaging chain). They are not shipped inside
-the packaged app. Install with the committed lockfile (`npm ci`) and do not force major downgrades to silence
-them. Report anything that affects the packaged app itself.
+`npm audit` reported nothing when v1.1.8 was released. Advisories found later are often in build-time tooling (the
+Electron packaging chain), which is not shipped inside the packaged app. Install with the committed lockfile (`npm ci`)
+and do not force major downgrades to silence them. Report anything that affects the packaged app itself.

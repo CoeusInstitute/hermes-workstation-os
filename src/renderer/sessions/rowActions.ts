@@ -3,9 +3,9 @@ import type { SessionRow } from './groupSessions'
 import { isWatched } from './watch'
 
 /** What the gateway is asked to change about a session. */
-export type MutateAction = 'pin' | 'unpin' | 'rename' | 'archive' | 'unarchive' | 'delete' | 'branch'
+export type MutateAction = 'pin' | 'unpin' | 'rename' | 'archive' | 'unarchive' | 'delete' | 'branch' | 'read' | 'unread'
 /** Everything a row's menu offers: the gateway's changes, and what this window does itself. */
-export type RowAction = Exclude<MutateAction, 'unarchive'> | 'ask' | 'unread' | 'read' | 'copy-id' | 'export' | 'terminal' | 'beside'
+export type RowAction = Exclude<MutateAction, 'unarchive'> | 'ask' | 'copy-id' | 'export' | 'terminal' | 'beside'
 export type MenuEntry = { action: RowAction; label: string } | 'divider'
 
 /** The context menu for one row, in display order and grouped as native Desktop groups it: where to open it, what it is
@@ -53,6 +53,8 @@ export function mutation(action: MutateAction, title = ''): { operation: string;
     case 'delete': return { operation: 'delete', payload: {} }
     // From the end of the conversation: a copy that carries on separately. The gateway answers with the new session's id.
     case 'branch': return { operation: 'branch', payload: {} }
+    case 'read': return { operation: 'sidebar', payload: { unread: false } }
+    case 'unread': return { operation: 'sidebar', payload: { unread: true } }
   }
 }
 
@@ -66,8 +68,14 @@ type Request = <T>(method: string, params: Record<string, unknown>) => Promise<T
 export async function applyToSession(request: Request, id: string, action: MutateAction, opts: { title?: string; known?: number | null; generation?: number | null } = {}): Promise<Record<string, unknown>> {
   let generation = opts.generation ?? undefined
   let revision = opts.known ?? undefined
+  let unopenable = false
   if (revision === undefined) {
-    const resumed = await request<{ revision?: number; execution_generation?: number; subscription_id?: string }>('session.resume', { session_id: id, omit_messages: true })
+    const resumed = await request<{ revision?: number; execution_generation?: number; subscription_id?: string }>('session.resume', { session_id: id, omit_messages: true }).catch(error => {
+      // A conversation whose stored receipt no longer opens can still be deleted: the refusal of the first try brings its fences.
+      if (action !== 'delete' || error?.data?.reason !== 'storage_unavailable') throw error
+      unopenable = true
+      return { revision: 0, execution_generation: 0, subscription_id: undefined }
+    })
     // A watched session shares this subscription with its row's orb: detaching it would freeze that orb.
     if (resumed.subscription_id && !isWatched(id)) await request('session.detach', { session_id: id, subscription_id: resumed.subscription_id }).catch(() => {})
     revision = resumed.revision
@@ -77,9 +85,10 @@ export async function applyToSession(request: Request, id: string, action: Mutat
     try {
       return (await request<Record<string, unknown> | null>('session.mutate', { session_id: id, request_id: crypto.randomUUID(), expected_revision: revision, ...(action === 'delete' || action === 'branch' ? { expected_generation: generation } : {}), ...mutation(action, opts.title) })) ?? {}
     } catch (error) {
-      const data = (error as { data?: { reason?: string; revision?: number } })?.data
-      if (attempt > 0 || data?.reason !== 'revision_conflict' || data.revision === undefined) throw error
+      const data = (error as { data?: { reason?: string; revision?: number; execution_generation?: number } })?.data
+      if (attempt > 0 || !(data?.reason === 'revision_conflict' || (unopenable && data?.reason === 'stale_generation')) || data.revision === undefined) throw error
       revision = data.revision
+      if (unopenable) generation = data.execution_generation
     }
   }
 }

@@ -56,6 +56,7 @@ export class OpsPulseHub {
   private readonly slots = new Map<string, CacheSlot>()
   private coalesced = 0
   private voiceHealth: OpsPulseVoiceHealth | null = null
+  private sttModel = ''
 
   private pruneIdle(): void {
     if (this.slots.size < MAX_SLOTS) return
@@ -145,6 +146,11 @@ export class OpsPulseHub {
     }
   }
 
+  /** The local speech model Hermes reports (`stt.local.model`), so a TinyASR install is not judged as a GPU Whisper one. */
+  setSttModel(model: string): void {
+    this.sttModel = model.trim()
+  }
+
   recordVoice(patch: Partial<OpsPulseVoiceHealth>): void {
     const prev = this.voiceHealth ?? {}
     const clean: Partial<OpsPulseVoiceHealth> = {}
@@ -154,9 +160,9 @@ export class OpsPulseHub {
     const next: OpsPulseVoiceHealth = { ...prev, ...clean, updatedAt: Date.now() }
     if (clean.ok === true && !('error' in clean)) next.error = undefined
     const ms = next.lastTranscribeMs
-    // Local RTX 3090 faster-whisper completes short commands in ~120-250 ms; sustained >550 ms signals CPU fallback or stall.
+    // Local Whisper on an RTX GPU answers short commands in ~120-250 ms; TinyASR is a CPU subprocess and takes longer.
     if (typeof ms === 'number' && Number.isFinite(ms)) {
-      next.slowCpuFallback = ms >= 550 && (!next.provider || /local|whisper/i.test(next.provider))
+      next.slowCpuFallback = ms >= (/tinyasr/i.test(this.sttModel) ? 3000 : 550) && (!next.provider || /local|whisper/i.test(next.provider))
     }
     this.voiceHealth = next
   }

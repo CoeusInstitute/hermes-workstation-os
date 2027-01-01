@@ -38,8 +38,11 @@ export interface ArtifactMessageRow {
 
 const MEDIA_TAG_RE = /(?:^|[\s(>])MEDIA:([^\r\n]+?)(?=$|[\r\n])/gm
 const PREVIEW_FILE_RE = /::preview\{[^}]*?\bfile=(?:"([^"]+)"|'([^']+)')[^}]*\}/g
-const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)\)/g
-const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)\)/g
+// A link destination as native Desktop reads it: `<…>` (how a path with spaces is written; group 2) or a bare run with one
+// level of parentheses (group 3), then an optional title.
+const MARKDOWN_DESTINATION = String.raw`\(\s*(?:<([^<>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)`
+const MARKDOWN_IMAGE_RE = new RegExp(String.raw`!\[([^\]]*)\]` + MARKDOWN_DESTINATION, 'g')
+const MARKDOWN_LINK_RE = new RegExp(String.raw`\[([^\]]+)\]` + MARKDOWN_DESTINATION, 'g')
 const URL_RE = /https?:\/\/[^\s<>"')`]+/g
 const POSIX_PATH_RE = /(^|[\s("'`])((?:\/|~[\\/]|\\\\)[^\s"'`<>]+(?:\.[a-z0-9]{1,8})?)/gi
 const WINDOWS_PATH_RE = /(^|[\s("'`])([A-Za-z]:[\\/][^\r\n"'`<>|?*]+?\.[a-z0-9]{1,8})(?=$|[\s"'`),;.<>])/gi
@@ -111,13 +114,15 @@ export function artifactKind(value: string): ArtifactKind {
 }
 
 export function artifactLabel(value: string): string {
-  try {
-    const u = new URL(value)
-    const seg = u.pathname.split('/').filter(Boolean).pop()
-    return seg ? decodeURIComponent(seg) : u.host || value
-  } catch {
-    return value.split(/[\\/]/).filter(Boolean).pop() || value
+  // `new URL('C:\\x\\y.png')` reads `c:` as a scheme, so a Windows path is never parsed as an address.
+  if (!isWindowsPath(value)) {
+    try {
+      const u = new URL(value)
+      const seg = u.pathname.split('/').filter(Boolean).pop()
+      return seg ? decodeURIComponent(seg) : u.host || value
+    } catch { /* a plain path */ }
   }
+  return value.split(/[\\/]/).filter(Boolean).pop() || value
 }
 
 function normalizeTimestamp(ts: number | null | undefined): number | null {
@@ -144,11 +149,11 @@ type PushValue = (candidate: string, explicit?: boolean) => void
 function collectFromText(text: string, push: PushValue): void {
   for (const m of text.matchAll(MEDIA_TAG_RE)) push(m[1] || '', true)
   for (const m of text.matchAll(PREVIEW_FILE_RE)) push(m[1] || m[2] || '', true)
-  for (const m of text.matchAll(MARKDOWN_IMAGE_RE)) push(m[2] || '')
+  for (const m of text.matchAll(MARKDOWN_IMAGE_RE)) push(m[2] || m[3] || '')
   for (const m of text.matchAll(MARKDOWN_LINK_RE)) {
     const start = m.index ?? 0
     if (start > 0 && text[start - 1] === '!') continue
-    const val = m[2] || ''
+    const val = m[2] || m[3] || ''
     if (looksLikeArtifact(normalizeValue(val))) push(val)
   }
   for (const m of text.matchAll(URL_RE)) push(m[0] || '')

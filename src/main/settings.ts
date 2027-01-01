@@ -6,10 +6,12 @@ import { promisify } from 'node:util'
 import { load as parseYaml } from 'js-yaml'
 import upstream from '../../vendor/hermes-shared/UPSTREAM.json'
 import { serialQueue } from '../shared/serial'
-import { buildFields, cannotReset, decideAuxPinSync, filterWritableImport, isEnvName, isSecret, keyHint, keyValueProblem, resetPatch, resolveAuxPinOnly, safeSegment, type SchemaField, serialize, type SettingField, storedKey, unsetArgv, writableKey } from '../shared/settings'
+import { buildFields, cannotReset, decideAuxPinSync, filterWritableImport, getPath, isEnvName, isSecret, keyHint, keyValueProblem, mergeListEdit, pendingMemoryIds, pendingMemoryTarget, PROFILE_NAME_RE, resetPatch, resolveAuxPinOnly, restoreKeys, safeSegment, type SchemaField, serialize, type SettingField, storedKey, unsetArgv, writableKey } from '../shared/settings'
 import { endpoint, hermesCheckout, hermesHome, installRoot } from './attach'
 import { hermesFetchJson } from './hermesHttp'
 import { clearModelLabKeyCache } from './modelLab'
+import { opsPulse } from './opsPulse'
+import { profileName } from './streamdeck'
 import { clearSpokenClipCache } from './voice'
 
 /**
@@ -178,7 +180,9 @@ function buildPartialPatch(key: string, value: unknown): Record<string, unknown>
 
 export async function readStoredConfig(): Promise<Record<string, unknown>> {
   const file = join(home(), 'config.yaml')
-  const raw = parseYaml(await readFile(file, 'utf8')) ?? {}
+  // A new Hermes has no config.yaml until something is saved: everything stands at its default.
+  const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error })
+  const raw = parseYaml(text) ?? {}
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${file} is not a settings document`)
   return raw as Record<string, unknown>
 }
@@ -208,6 +212,7 @@ async function load(force = false): Promise<{ fields: SettingField[]; note?: str
   } else {
     fields = buildFields(described.schema, described.defaults, stored)
   }
+  opsPulse.setSttModel(String(fields.find(f => f.key === 'stt.local.model')?.value ?? ''))
   return { fields, ...(note ? { note } : {}) }
 }
 
@@ -267,11 +272,14 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
   ipcMain.handle('settings:load', (event, force: unknown) => { fromWindow(event); return load(force === true) })
 
   // Instant write via Hermes's own `PUT /api/config` (runs under CONFIG_MUTATION_LOCK and deep-merges).
-  ipcMain.handle('settings:set', (event, key: unknown, value: unknown) => {
+  ipcMain.handle('settings:set', (event, key: unknown, sent: unknown) => {
     fromWindow(event)
     return oneAtATime(async () => {
       if (typeof key !== 'string' || !writableKey(key, fields)) throw new Error('that setting cannot be changed from this window')
       const field = fields.find(f => f.key === key)!
+      const storedBefore = await readStoredConfig()
+      let value = sent && typeof sent === 'object' ? restoreKeys(sent, getPath(storedBefore, storedKey(key))) : sent
+      if (field.type === 'list') value = mergeListEdit(field.value, value, getPath(storedBefore, storedKey(key)))
       // Validate the typed value through serialize before sending to the backend.
       serialize(field.type, value)
       // Hermes checks that the provider is ready before it stores a memory provider; the config route does not.
@@ -309,11 +317,11 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
       if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('config import must be a JSON object')
       if (!fields.length) await load()
       const { safe, skipped } = filterWritableImport(config as Record<string, unknown>, fields)
-      if (!Object.keys(safe).length) throw new Error(skipped ? `no usable settings found in the imported file (${skipped} had the wrong type)` : 'no writable settings found in the imported file')
+      if (!Object.keys(safe).length) throw new Error(skipped ? `no usable settings found in the imported file (${skipped} had the wrong type or a key the file does not contain)` : 'no writable settings found in the imported file')
       await hermesFetchJson('/api/config', { method: 'PUT', body: { config: safe } })
       clearSpokenClipCache()
       const out = await load(true)
-      return skipped ? { ...out, note: `${skipped} imported value${skipped === 1 ? ' was' : 's were'} skipped: wrong type for the setting.` } : out
+      return skipped ? { ...out, note: `${skipped} imported value${skipped === 1 ? ' was' : 's were'} skipped: the wrong type for the setting, or a key the exported file does not contain.` } : out
     })
   })
   ipcMain.handle('settings:reset-all', event => {
@@ -331,6 +339,8 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
   // Full Desktop-parity env var catalog & mutations (masked only; /api/env/reveal is never exposed).
   ipcMain.handle('settings:env-list', event => { fromWindow(event); return envCatalog() })
   ipcMain.handle('settings:voice-engines', (event, force: unknown) => { fromWindow(event); return probeVoiceEngines(force === true) })
+  // Hermes's own list of the browsers and profiles real-profile browsing can use: read-only, no credential in it.
+  ipcMain.handle('settings:real-profile', event => { fromWindow(event); return hermesFetchJson('/api/tools/browser/real-profile', { timeoutMs: 15_000 }) })
   ipcMain.handle('settings:elevenlabs-voices', (event, force: unknown) => { fromWindow(event); return fetchElevenlabsVoices(force === true) })
   ipcMain.handle('settings:env-set', (event, name: unknown, value: unknown, providerSetup?: unknown) => {
     fromWindow(event)
@@ -401,7 +411,12 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
     await load()
     return res
   }) })
-  ipcMain.handle('settings:delegation-get', event => { fromWindow(event); return hermesFetchJson('/api/delegation/routing') })
+  // Hermes shows the first and last four characters of a route's key; the window needs neither. Its `«redacted` mark is what keeps the stored key on a save.
+  const withoutKeys = (out: any): any => {
+    for (const route of Array.isArray(out?.model_map?.options) ? out.model_map.options : []) if (route?.api_key) route.api_key = '«redacted»'
+    return out
+  }
+  ipcMain.handle('settings:delegation-get', async event => { fromWindow(event); return withoutKeys(await hermesFetchJson('/api/delegation/routing')) })
   ipcMain.handle('settings:delegation-backend', (event, backend: unknown) => { fromWindow(event); return oneAtATime(async () => {
     const res = await hermesFetchJson('/api/delegation/backend', { method: 'PUT', body: { backend: String(backend ?? 'default') } })
     await load()
@@ -410,7 +425,7 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
   ipcMain.handle('settings:delegation-model-map', (event, routes: unknown) => { fromWindow(event); return oneAtATime(async () => {
     const res = await hermesFetchJson('/api/delegation/backends/model_map', { method: 'PUT', body: routes ?? {} })
     await load()
-    return res
+    return withoutKeys(res)
   }) })
 
   // Providers: OAuth accounts & Custom Endpoints
@@ -469,8 +484,42 @@ export function registerSettingsIpc(ipcMain: IpcMain, gw: Gateway, getWindow?: (
   })
   ipcMain.handle('settings:curator-run', event => { fromWindow(event); return hermesFetchJson('/api/curator/run', { method: 'POST', body: {} }) })
 
+  // Pending memory writes waiting for approval
+  ipcMain.handle('settings:memory-pending', event => { fromWindow(event); return hermesFetchJson('/api/memory/pending') })
+  ipcMain.handle('settings:memory-pending-approve', (event, id: unknown, ids?: unknown) => {
+    fromWindow(event)
+    const target = pendingMemoryTarget(id)
+    const body = ids === undefined ? undefined : { ids: pendingMemoryIds(ids) }
+    return hermesFetchJson(`/api/memory/pending/${target}/approve`, { method: 'POST', ...(body ? { body } : {}), timeoutMs: 30_000 })
+  })
+  ipcMain.handle('settings:memory-pending-discard', (event, id: unknown, ids?: unknown) => {
+    fromWindow(event)
+    const target = pendingMemoryTarget(id)
+    const body = ids === undefined ? undefined : { ids: pendingMemoryIds(ids) }
+    return hermesFetchJson(`/api/memory/pending/${target}/discard`, { method: 'POST', ...(body ? { body } : {}), timeoutMs: 30_000 })
+  })
+
+  // Hermes's route for this takes no desktop ticket in any version, so it is the command that route mirrors.
+  ipcMain.handle('ops:profile-activate', async (event, name: unknown) => {
+    fromWindow(event)
+    const target = typeof name === 'string' ? name.trim() : ''
+    if (!PROFILE_NAME_RE.test(target)) throw new Error('that is not a profile name')
+    await hermes(gw, ['profile', 'use', target])
+    opsPulse.invalidate()
+    return { ok: true, active: target }
+  })
+
   // Archived sessions
   ipcMain.handle('settings:sessions-archived', event => { fromWindow(event); return hermesFetchJson('/api/sessions?limit=100&offset=0&archived=only') })
+  // Empty-session clean-up: the window names no path and passes no argument.
+  ipcMain.handle('settings:sessions-empty-count', event => {
+    fromWindow(event)
+    return hermesFetchJson(`/api/sessions/empty/count?profile=${encodeURIComponent(profileName(hermesHome()))}`)
+  })
+  ipcMain.handle('settings:sessions-empty-delete', event => {
+    fromWindow(event)
+    return hermesFetchJson('/api/sessions/empty', { method: 'DELETE', timeoutMs: 60_000 })
+  })
 
   ipcMain.handle('about:info', event => {
     fromWindow(event)

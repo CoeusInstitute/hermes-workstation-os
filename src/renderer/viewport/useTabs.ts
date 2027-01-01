@@ -399,7 +399,7 @@ export const useTabs = create<TabsState>()(
       name: TABS_KEY,
       storage: createJSONStorage(() => localStorage),
       // Paths and URLs only: no titles, no unsaved text. A page tab keeps its icon's address (never an inline image), browser profile, and keep-awake pin, so it shows before the page loads.
-      partialize: s => ({ tabs: s.tabs.map(t => { const favicon = t.kind === 'web' || t.kind === 'mail' ? persistableFavicon(t.favicon) : undefined; const keepAwake = (t.kind === 'web' || t.kind === 'mail') && typeof t.keepAwake === 'boolean' ? { keepAwake: t.keepAwake } : {}; return t.kind === 'web' ? { id: t.id, kind: t.kind, url: t.url, ...(favicon ? { favicon } : {}), ...(t.profile === 'personal' ? { profile: t.profile } : {}), ...keepAwake } : t.kind === 'mail' ? { id: t.id, kind: t.kind, account: t.account, ...(favicon ? { favicon } : {}), ...keepAwake } : t }), active: s.active }),
+      partialize: s => ({ tabs: s.tabs.map(t => { const favicon = t.kind === 'web' || t.kind === 'mail' ? persistableFavicon(t.favicon, t.url) : undefined; const keepAwake = (t.kind === 'web' || t.kind === 'mail') && typeof t.keepAwake === 'boolean' ? { keepAwake: t.keepAwake } : {}; return t.kind === 'web' ? { id: t.id, kind: t.kind, url: t.url, ...(favicon ? { favicon } : {}), ...(t.profile === 'personal' ? { profile: t.profile } : {}), ...keepAwake } : t.kind === 'mail' ? { id: t.id, kind: t.kind, account: t.account, ...(favicon ? { favicon } : {}), ...keepAwake } : t }), active: s.active }),
       merge: (saved, current) => {
         const s = saved as Partial<TabsState> | undefined
         const ok = Array.isArray(s?.tabs) && s.tabs[0]?.kind === 'graph' && s.tabs.some(t => t.id === s.active)

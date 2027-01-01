@@ -250,6 +250,8 @@ async function bridge() {
   const found = dirs.map(dir => { try { return JSON.parse(readFileSync(join(dir, 'tabs-bridge.json'), 'utf8')) } catch { return null } }).filter(Boolean)
   if (!found.length) fail('the Hermes Workstation is not running, so there is no canvas. Deliver files with MEDIA: and use your other tools.', 3)
   for (const candidate of found.sort((a, b) => String(b.started).localeCompare(String(a.started)))) {
+    // The token goes only to this machine's bridge over loopback; anything else in the file is ignored.
+    if (typeof candidate.url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(candidate.url)) continue
     // The app removes its file only on a clean quit: a dead pid is a crash or a kill, and its port may now be another program's.
     if (Number.isInteger(candidate.pid)) { try { process.kill(candidate.pid, 0) } catch (error) { if (error?.code !== 'EPERM') continue } }
     let own = false
@@ -392,7 +394,7 @@ const command = words[0] ?? 'tabs'
 const request = plan(words, options)
 if (options.plan) { process.stdout.write(`${JSON.stringify(request)}\n`); process.exit(0) }
 // The canvas is for a conversation the user is in or has running, never for an unattended run.
-if (process.env.HERMES_CRON_SESSION) fail('the canvas is not for scheduled runs; use your other tools', 3)
+if (process.env.HERMES_CRON_SESSION || process.env.HERMES_CRON_SCRIPT) fail('the canvas is not for scheduled runs; use your other tools', 3)
 const target = await bridge()
 // A saved login is named by its site or its id: the window wants the id.
 if (command === 'login') {

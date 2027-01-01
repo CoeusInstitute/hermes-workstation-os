@@ -45,6 +45,7 @@ vi.mock('electron', () => {
     loadURL() { return Promise.reject(new Error('load failed: boom')) }
     getNormalBounds() { return {} }
     isMaximized() { return false }
+    isFocused() { return true }
     close() { this.emit('closed') }
   }
   const app = {
@@ -72,6 +73,7 @@ vi.mock('electron', () => {
     protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
     safeStorage: { isEncryptionAvailable: () => true },
     screen: { getAllDisplays: () => [] },
+    session: { defaultSession: {}, fromPartition: () => ({}) },
     shell: { openExternal: async () => {}, openPath: async () => '' },
     webContents: { fromId: () => null }
   }
@@ -410,7 +412,7 @@ describe('A2, A12, A13, C18, P1: the main window process', () => {
     busy(own(), false); busy(own(), false)
     expect(el.blockers.stop).toEqual(el.blockers.start)
     busy(own(), true)
-    win.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    win.webContents.emit('did-navigate')
     expect(el.blockers.stop).toHaveLength(2)
     busy(own(), true)
     win.close()

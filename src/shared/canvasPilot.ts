@@ -148,7 +148,9 @@ export function workstationTag(tabs: PilotTab[], sites: string[], explorer = '')
 
 const TAG_TEST = /\[(?:workstation-ui|Recent voice action):[^\]]*\]/
 const ATTACHED_CONTEXT_MARKER = /(?:^|\n)--- Attached Context ---\s*\n/
-const CONTEXT_WARNINGS_MARKER = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
+// How each block and warning agent/context_references.py appends opens, up to the reference it is about. A header over
+// anything else is the user's own text (native Desktop's rule, lib/chat-messages/hydration.ts).
+const CONTEXT_FOOTER = /(?:^|\n)--- (?:Attached Context ---\s*\n(?:📄|🧾|📎|📁|🌐|📌) (\S.*?)(?: \(| — )|Context Warnings ---\s*\n- (\S.*?): )/gu
 const CONTEXT_HEADER_REF_RE = /^(?:(?:#{1,6}|[^\w\s@`]+)\s+)?(@(?:file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+))/gm
 
 /** True when a prompt already carries a hidden `[workstation-ui: ...]` tag. */
@@ -165,14 +167,36 @@ export function stripWorkstationTag(text: string | undefined): string {
     .replace(/^\n+|\n+$/g, '')
 }
 
+const insideFence = (text: string): boolean => {
+  let open = ''
+  for (const line of text.split('\n')) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (mark && !open) open = mark
+    else if (mark && mark.startsWith(open) && line.trim() === mark) open = ''
+  }
+  return open !== ''
+}
+
+/** Where the gateway's footer of a stored prompt starts. The user can quote the headers: a real footer follows the reference
+ *  it expands, outside code. Older rows lost those references, so otherwise the first footer outside code counts. */
+function contextFooterStart(text: string): number | undefined {
+  const footers = Array.from(text.matchAll(CONTEXT_FOOTER), m => {
+    const before = text.slice(0, m.index)
+    const ref = m[1] ?? m[2]
+    return { at: m.index, code: insideFence(before), own: before.includes(ref) || (ref.startsWith('git ') && /@(?:diff|staged|git:)/.test(before)) || ref.startsWith('@ context injection ') }
+  })
+  return (footers.find(f => f.own && !f.code) ?? footers.find(f => !f.code) ?? footers.find(f => f.own))?.at
+}
+
 /** Strip gateway-injected `--- Attached Context ---` and `--- Context Warnings ---` blocks from stored user messages (parity with native Desktop's hydration.ts), keeping any header `@file:`/`@folder:` ref not already in the prose. */
 export function stripAttachedContext(text: string | undefined): string {
   const raw = text ?? ''
-  if (!raw) return ''
-  const marker = raw.match(ATTACHED_CONTEXT_MARKER)
-  if (!marker || marker.index === undefined) return raw.replace(CONTEXT_WARNINGS_MARKER, '').trimEnd()
-  const visible = raw.slice(0, marker.index).replace(CONTEXT_WARNINGS_MARKER, '').trimEnd()
-  const attached = raw.slice(marker.index + marker[0].length)
+  const start = contextFooterStart(raw)
+  const visible = raw.slice(0, start).trimEnd()
+  const footer = start === undefined ? '' : raw.slice(start)
+  const marker = ATTACHED_CONTEXT_MARKER.exec(footer)
+  if (!marker) return visible
+  const attached = footer.slice(marker.index + marker[0].length)
   // Strip fenced code blocks inside attached content before scanning header lines (`📄 @file:...`, `### @file:...`, or standalone `@file:...`), so tokens quoted inside an attached file's body are never hoisted.
   const outsideFences = attached.replace(/```[\s\S]*?```/g, '')
   const refs = [...new Set(Array.from(outsideFences.matchAll(CONTEXT_HEADER_REF_RE)).map(m => m[1]))]

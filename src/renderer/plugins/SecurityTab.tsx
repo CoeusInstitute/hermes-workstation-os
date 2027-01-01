@@ -138,13 +138,12 @@ export function SecurityTab() {
       if (!id) throw new Error('Backend created scan without an id.')
       // Launch the security-audit agent turn in a dedicated session and bind it to the scan (parity with Desktop plugin).
       const folder = target.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || target
-      // The chat belongs to the profile whose store holds the scan; without an answer it starts on this window's profile.
+      // The message names the profile whose store holds the scan. `session.create` takes no profile in any Hermes version: the shared client refuses the call.
       const owner = await window.plugins.rest<{ profile?: string }>('hermes-security', '/owner').catch(() => null)
       const profile = typeof owner?.profile === 'string' && owner.profile.trim() ? { profile: owner.profile.trim() } : {}
       const session = await window.gw.request<{ session_id?: string; stored_session_id?: string }>('session.create', {
         cwd: target,
-        title: scanChatTitle(folder, id),
-        ...profile
+        title: scanChatTitle(folder, id)
       })
       const sessionId = session?.session_id
       if (sessionId) {

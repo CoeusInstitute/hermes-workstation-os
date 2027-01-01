@@ -11,6 +11,7 @@ import { Composer } from './Composer'
 import { shortModel } from './ModelMenus'
 import { justOpened, paneStore, sessionTitle, swapWithRight } from './panes'
 import { EMPTY_TURN } from './reduceTurn'
+import { BackgroundWork } from './BackgroundWork'
 import { StandingWork } from './StandingWork'
 import { Transcript } from './Transcript'
 
@@ -49,7 +50,8 @@ export function ChatPane({ tab, active }: { tab: ChatTab; active: boolean }) {
   const turnModel = store(s => s.turn.model)
   const loading = store(s => s.loading)
   const two = useTwoClick()
-  const plan = orbFor({ ...EMPTY_TURN, busy: turnBusy, phase: turnPhase, prompt: turnHasPrompt ? ({} as any) : null, connection: turnHasConnection ? ({} as any) : null, reviewing: turnReviewing, wait: turnWait, face: turnFace, verb: turnVerb })
+  const jobs = store(s => s.processes.filter(p => p.running).length)
+  const plan = orbFor({ ...EMPTY_TURN, busy: turnBusy, phase: turnPhase, prompt: turnHasPrompt ? ({} as any) : null, connection: turnHasConnection ? ({} as any) : null, reviewing: turnReviewing, wait: turnWait, face: turnFace, verb: turnVerb }, jobs)
   const model = shortModel(turnModel ?? '')
   // The pane shows `tab.sessionId`; a branch made in it moves the tab (and the store has already moved itself).
   useEffect(() => { if (store.getState().sessionId !== tab.sessionId) void store.getState().open(tab.sessionId) }, [store, tab.sessionId])
@@ -65,8 +67,8 @@ export function ChatPane({ tab, active }: { tab: ChatTab; active: boolean }) {
         <div className="flex h-9 shrink-0 items-center gap-2 bg-sb pl-3 pr-2 shadow-[inset_0_-1px_0_var(--ln-soft)]">
           <MessageSquare size={13} strokeWidth={1.5} className="shrink-0 text-tx3" />
           <span className="min-w-0 truncate text-sm text-tx" title={title}>{title}</span>
-          <span className="flex shrink-0 items-center gap-1.5" title={`${word}: ${turnBusy ? 'this conversation is working' : 'this conversation is not running'}`}>
-            {turnBusy || turnHasPrompt ? <Orb loop={plan.loop} size={22} speed={plan.speed} tone={plan.alert ? 'alert' : 'normal'} /> : null}
+          <span className="flex shrink-0 items-center gap-1.5" title={`${word}: ${turnBusy ? 'this conversation is working' : jobs ? 'a background process of this conversation is running' : 'this conversation is not running'}`}>
+            {turnBusy || turnHasPrompt || jobs ? <Orb loop={plan.loop} size={22} speed={plan.speed} tone={plan.alert ? 'alert' : 'normal'} /> : null}
             <span className={`num text-xs ${plan.alert ? 'text-rk' : 'text-tx3'}`}>{word}</span>
           </span>
           {model ? <span className="num min-w-0 shrink truncate text-xs text-tx3" title={`Model of this conversation: ${turnModel}`}>{model}</span> : null}
@@ -86,6 +88,7 @@ export function ChatPane({ tab, active }: { tab: ChatTab; active: boolean }) {
         </div>
         <div className="mx-auto flex min-h-0 w-full max-w-[900px] flex-1 flex-col">
           <Transcript />
+          <ErrorBoundary name="Background processes" quiet><BackgroundWork /></ErrorBoundary>
           <ErrorBoundary name="Standing work" quiet><StandingWork /></ErrorBoundary>
           <Composer pane />
         </div>

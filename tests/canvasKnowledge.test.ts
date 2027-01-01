@@ -50,9 +50,11 @@ describe('canvas knowledge entry points', () => {
     expect(help).toContain('Keep HERMES_SESSION_ID intact')
     expect(help).toContain('Put global flags BEFORE free text')
     for (const contract of ['UI only', 'Tab kinds', 'Profiles', 'Neither sends automatically', 'Default tries live bridge files newest first']) expect(help).toContain(contract)
-    const cron = spawnSync(process.execPath, ['cli/canvas.mjs', 'tabs'], { encoding: 'utf8', env: { ...process.env, HERMES_CRON_SESSION: '1' } })
-    expect(cron.status).toBe(3)
-    expect(cron.stderr).toContain('not for scheduled runs')
+    for (const mark of ['HERMES_CRON_SESSION', 'HERMES_CRON_SCRIPT']) {
+      const cron = spawnSync(process.execPath, ['cli/canvas.mjs', 'tabs'], { encoding: 'utf8', env: { ...process.env, HERMES_CRON_SESSION: '', HERMES_CRON_SCRIPT: '', [mark]: '1' } })
+      expect(cron.status, mark).toBe(3)
+      expect(cron.stderr).toContain('not for scheduled runs')
+    }
     for (const args of [['--plan', 'record'], ['--plan', 'open', 'chat']]) {
       const r = spawnSync(process.execPath, ['cli/canvas.mjs', ...args], { encoding: 'utf8' })
       expect(r.status).not.toBe(0)

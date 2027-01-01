@@ -8,6 +8,8 @@ export interface GatewayPort {
   onEvent(listener: (event: GwEvent) => void): () => void
   onStatus(listener: (status: ConnStatus) => void): () => void
   status(): Promise<ConnStatus>
+  /** `provider.auth.refresh`, called by main: it changes credentials, so `request` does not carry it. */
+  refreshProviderAuth(provider: string, profile?: string | null): Promise<{ health?: unknown }>
 }
 /** One OpenRouter model: price per million tokens (a peak price when it costs more at certain hours) and its thinking levels. */
 /** Artificial Analysis indexes, 0 to 100, as OpenRouter lists them with each model. */
@@ -153,9 +155,9 @@ export interface ShellPort {
   /** Intelligently fixes all misspelled words in a Composer draft via main-process `llm.oneshot`, preserving code/URLs/paths/slash commands. */
   spellCheckAll?(text: string, sessionId?: string | null): Promise<{ text: string; changed: boolean; count: number; fixes: Array<{ from: string; to: string }> }>
   /** Registers a validated website favicon URL in main and returns a CSP-safe `hw-file://favicon/<key>` URL. */
-  registerFavicon(url: string): Promise<string | null>
+  registerFavicon(url: string, pageUrl?: string): Promise<string | null>
   /** A desktop notification, shown only while the window is out of sight. Clicking it opens the session. */
-  notify(note: { title: string; body: string; sessionId?: string | null }): Promise<boolean>
+  notify(note: { title: string; body: string; sessionId?: string | null; silent?: boolean }): Promise<boolean>
   onNotifyOpen(listener: (sessionId: string | null) => void): () => void
   /** "Ask in chat" from a window that has no message field: main hands the text to the Workstation's. */
   askInChat?(text: string): Promise<boolean>
@@ -163,6 +165,13 @@ export interface ShellPort {
   onDownload(listener: (download: { filename: string; path: string; failed?: boolean }) => void): () => void
   /** A page asked for a new tab. `from` is the asking page's webContents id; `background` when it was a Ctrl or middle click; `profile` carries the opener's browser profile. */
   onBrowserOpenTab(listener: (request: { url: string; from?: number; background?: boolean; always?: boolean; profile?: import('./browserProfiles').BrowserProfile }) => void): () => void
+  /** A page refused to leave (beforeunload); the window asks Leave or Stay. */
+  onLeaveQuestion?(listener: (question: { contentsId: number; url: string }) => void): () => void
+  /** Lets the next unload of that page through once. */
+  /** `again`: nothing repeats the navigation, so the person's next press is let through instead. */
+  allowLeave?(contentsId: number, again?: boolean): Promise<boolean>
+  /** Whether closing that page would lose unsaved text. */
+  pageUnsaved?(contentsId: number): Promise<boolean>
   /** Interactive browser device pickers (WebHID/WebUSB/WebSerial/Bluetooth/Display) and site permission prompts for `persist:hw-browser`. */
   browserPrompts: {
     onDevicePrompt(listener: (prompt: BrowserDevicePrompt) => void): () => void
@@ -221,6 +230,12 @@ export interface BrowserDevicePrompt { id: string; kind: BrowserDeviceKind; orig
 export type BrowserPermissionDecision = 'allow' | 'allow-once' | 'deny' | 'dismiss'
 export interface BrowserPermissionPrompt { id: string; origin: string; permission: string; label: string; detail?: string }
 export interface AboutInfo { version: string; packaged: boolean; electron: string; chrome: string; gatewaySha: string | null; clientSha: string; clientSyncedAt: string; home: string; profile: string }
+/** `GET /api/tools/browser/real-profile`: what real-profile browsing can use on this computer, and what is wrong with the
+ *  saved choice. Keys are `browser.real_profile_browser`'s values, `directory` is `browser.real_profile_pin`'s. */
+export interface RealProfiles {
+  supported: boolean; detected_default: string | null; resolved_browser: string | null; error: string | null
+  browsers: Array<{ key: string; label: string; installed: boolean; has_profile: boolean; profiles: Array<{ directory: string; name: string; last_used: boolean }> }>
+}
 export interface SettingsPort {
   /** Every Hermes setting with its stored value, default and type. Credentials arrive masked. `force` also refetches Hermes's schema and defaults. */
   load(force?: boolean): Promise<{ fields: import('./settings').SettingField[]; note?: string }>
@@ -236,6 +251,7 @@ export interface SettingsPort {
   envDelete(name: string): Promise<Record<string, any>>
   voiceEngines(force?: boolean): Promise<{ localPackages: Record<string, boolean>; cudaDevices: number; checked: boolean }>
   elevenlabsVoices(force?: boolean): Promise<{ available: boolean; voices: Array<{ voice_id: string; name: string; label: string }>; error?: string }>
+  realProfile(): Promise<RealProfiles>
   providerValidate(key: string, value: string, apiKey?: string): Promise<{ ok: boolean; reachable: boolean; message: string; models?: string[] }>
   modelSet(body: Record<string, unknown>): Promise<any>
   moaGet(): Promise<any>
@@ -244,11 +260,13 @@ export interface SettingsPort {
   delegationBackend(backend: string): Promise<any>
   delegationModelMap(routes: Record<string, unknown>): Promise<any>
   oauthList(): Promise<{ providers: any[] }>
-  oauthStart(providerId: string): Promise<any>
+  oauthStart(providerId: string, account?: string): Promise<any>
   oauthPoll(providerId: string, sessionId: string): Promise<any>
   oauthSubmit(providerId: string, sessionId: string, code: string): Promise<any>
   oauthCancel(providerId: string, sessionId: string): Promise<any>
   oauthDisconnect(providerId: string): Promise<{ ok: boolean; revoke_error?: string | null }>
+  oauthAccounts(providerId: string): Promise<{ provider?: string; accounts: Array<{ id: string; label: string; state: string; reset_at?: number | null; can_sign_in?: boolean }> }>
+  oauthAccountRemove(providerId: string, entryId: string): Promise<{ ok?: boolean }>
   customEndpointsList(): Promise<{ endpoints: any[]; current?: any }>
   customEndpointsSave(ep: Record<string, unknown>): Promise<any>
   customEndpointsValidate(ep: Record<string, unknown>): Promise<{ ok: boolean; message?: string; models?: string[] }>
@@ -261,6 +279,11 @@ export interface SettingsPort {
   curatorPause(paused: boolean): Promise<{ ok: boolean; paused: boolean }>
   curatorRun(): Promise<any>
   archivedSessions(): Promise<{ sessions: any[]; total: number }>
+  sessionsEmptyCount(): Promise<{ count: number }>
+  sessionsEmptyDelete(): Promise<{ ok: boolean; deleted: number }>
+  memoryPending(): Promise<{ write_approval?: boolean; items?: Array<{ id: string; target?: string; action?: string; created_at?: number; summary?: string; stale?: boolean; unpinned?: boolean; origin?: string; operations?: unknown[] }> }>
+  memoryPendingApprove(id: string, ids?: string[]): Promise<{ ok?: boolean; applied?: number; failed?: Array<{ id?: string; error?: string }>; warnings?: string[]; remaining?: number }>
+  memoryPendingDiscard(id: string, ids?: string[]): Promise<{ ok?: boolean; discarded?: number; failed?: Array<{ id?: string; error?: string }>; remaining?: number }>
   about(): Promise<AboutInfo>
 }
 export interface ArtifactsPort {
@@ -269,7 +292,13 @@ export interface ArtifactsPort {
 }
 /** A hit of the full-text search over every session (`GET /api/sessions/search`, read in main). */
 export interface SessionHit { session_id: string; title: string | null; model: string | null; snippet: string; last_active: number | null }
-export interface SessionSearchPort { find(query: string): Promise<SessionHit[]> }
+/** An older row read past the first 200 through `GET /api/sessions?offset=` (fewer fields than a live row). */
+export interface OlderSessionRow {
+  session_id: string; title: string; source: string; model: string; message_count: number
+  started_at: number; last_active_at?: number; preview?: string; cwd?: string
+  pinned?: boolean; unread?: boolean; last_read_at?: number | null
+}
+export interface SessionSearchPort { find(query: string): Promise<SessionHit[]>; older(offset: number): Promise<OlderSessionRow[]> }
 declare global { interface Window { sessionSearch: SessionSearchPort } }
 export interface CapabilitiesPort {
   skills(): Promise<any[]>
@@ -296,6 +325,7 @@ export interface CapabilitiesPort {
   mcpAdd(body: Record<string, unknown>): Promise<any>
   mcpRemove(name: string): Promise<any>
   mcpAuth(name: string): Promise<any>
+  mcpSignOut(name: string): Promise<{ ok: boolean }>
   pluginsHub(): Promise<{ plugins?: any[] }>
   pluginToggle(key: string, enabled: boolean): Promise<{ ok?: boolean; name?: string; unchanged?: boolean; restart_required?: boolean; gateway_reloaded?: boolean; activation?: unknown; error?: string }>
   pluginsCatalog(): Promise<{ entries: import('./pluginOutcome').CatalogEntry[] }>
@@ -306,6 +336,9 @@ export interface CapabilitiesPort {
   pluginsAutoUpdateGet(): Promise<{ auto_apply?: boolean; check_hours?: number }>
   pluginsAutoUpdateSet(body: Record<string, unknown>): Promise<any>
   pluginsRescan(): Promise<any>
+  mcpTools(name: string, filter: { include?: string[]; exclude?: string[] }): Promise<{ ok?: boolean; name?: string; tools?: { include?: string[]; exclude?: string[] } | null }>
+  skillsUpdates(): Promise<{ updates?: Array<{ name?: string; identifier?: string; source?: string }>; provider_errors?: Array<{ source?: string; code?: string; message?: string }>; canUpdateOne?: boolean }>
+  skillsUpdateOne(name: string): Promise<any>
 }
 export interface PluginsPort {
   status(force?: boolean): Promise<Record<string, boolean>>
@@ -351,9 +384,21 @@ export const UPDATE_CHANNELS = ['main', 'canary', 'stable'] as const
 export type UpdateChannel = typeof UPDATE_CHANNELS[number]
 export type UpdateTarget = UpdateChannel | `branch:${string}`
 export type OpId = 'doctor' | 'audit' | 'backup' | 'update-check' | 'update-plan' | 'restart'
-/** The settings of a scheduled job the window may write (`cronFields` in main checks them); null clears script, workdir, timezone or the missed-run policy. */
-export interface CronFields { name?: string; prompt?: string; schedule?: string; deliver?: string; skills?: string[]; script?: string | null; workdir?: string | null; timezone?: string | null; catch_up?: boolean | null }
-export interface CronEditable { id: string; name: string; prompt: string; deliver: string; schedule: string; skills: string[]; script: string; workdir: string; timezone: string; catch_up: boolean | null; no_agent: boolean }
+/** The settings of a scheduled job the window may write (`cronFields` in main checks them); null clears script, workdir, timezone, model, provider, run limit, remembered run or the missed-run policy. */
+export interface CronFields {
+  name?: string; prompt?: string; schedule?: string; deliver?: string; skills?: string[]
+  script?: string | null; workdir?: string | null; timezone?: string | null; catch_up?: boolean | null
+  model?: string | null; provider?: string | null; repeat?: number | null; context_from?: string[] | null
+}
+export interface CronEditable {
+  id: string; name: string; prompt: string; deliver: string; schedule: string; skills: string[]; script: string; workdir: string; timezone: string
+  catch_up: boolean | null; no_agent: boolean; model: string; provider: string; repeat: number | null; context_from: string[]
+}
+/** One scheduled-job template as `GET /api/cron/blueprints` lists it. */
+export interface CronBlueprintField { name: string; type: string; label: string; default?: unknown; options?: string[]; optional?: boolean; help?: string }
+export interface CronBlueprint { key: string; title: string; description: string; fields: CronBlueprintField[] }
+/** One finished scheduled run filed into the Inbox (`inbox.list`). */
+export interface InboxItem { session_id: string; job_id: string; job_name: string; delivered_at: number; preview: string; unread: boolean; running: boolean }
 /** One run of a job. `source` is `cron` for a session (`id` opens it) and `cron_output` for a run that left only its output. `at` is epoch seconds. */
 export interface CronRun { id: string; source: string; title: string; preview: string; at: number }
 export interface OpRun {
@@ -380,6 +425,15 @@ export interface HermesUpdateInfo {
   commits?: Array<{ sha?: string; summary?: string; author?: string; at?: string }>
 }
 
+/** One thing Hermes would have to finish before it can update. `kind` is Hermes's own word (chat, delegation, process, cron, api). */
+export interface UpdateWork { kind: string; title: string; sessionId: string | null; tool: string | null; elapsedS: number | null; waitingForUser: boolean }
+/** An update between the click and the moment this app closes for it. `failed` is said once, for an update that could not start after waiting. */
+export interface UpdateGateState {
+  phase: 'waiting' | 'countdown' | 'starting' | 'handed-over' | 'failed'
+  since: number; work: UpdateWork[]
+  /** Why Hermes could not be asked, or why the update did not start. */
+  detail?: string
+}
 export interface PostUpdateNotice {
   kind: 'updated' | 'manual' | 'failed' | 'drift'
   message?: string
@@ -422,8 +476,17 @@ export interface OpsPort {
   reconnect(): Promise<boolean>
   /** Starts Hermes's own Windows updater. `closeDesktop` allows it to close native Desktop first, which the update requires.
    *  `runDoctor` defaults to true so Workstation launches `/hermes-workstation-doctor` automatically when it reopens.
-   *  Resolves once the updater has started. This app then closes within seconds; `reopens` says whether the updater will start it again. */
-  update(options: { closeDesktop: boolean; target: UpdateTarget; rollback: boolean; runDoctor?: boolean }): Promise<{ reopens: boolean }>
+   *  Resolves once the updater has started, or with `waiting` when Hermes is at work: the update then starts by itself when it is idle
+   *  (`onUpdateGate` says how that goes, `updateCancel` takes it back). `stopWork` stops that work instead.
+   *  This app closes when Hermes stops for the update; `reopens` says whether the updater will start it again. */
+  update(options: { closeDesktop: boolean; target: UpdateTarget; rollback: boolean; runDoctor?: boolean; stopWork?: boolean }): Promise<{ reopens: boolean; waiting: boolean }>
+  /** What Hermes would have to finish first. */
+  updateWork(): Promise<UpdateWork[]>
+  updateGate(): Promise<UpdateGateState | null>
+  updateCancel(): Promise<boolean>
+  onUpdateGate(listener: (state: UpdateGateState | null) => void): () => void
+  /** The updater ended while this window was still open, so nothing was installed. */
+  onUpdateEnded(listener: () => void): () => void
   /** Checks and consumes any completed Workstation-started Hermes update result (or reports external upstream gateway drift). */
   postUpdate?(): Promise<PostUpdateNotice | null>
   /** Runs a scheduled job now, as its own Hermes process. Resolves once it has started; `onCronDone` says when it ended. */
@@ -438,6 +501,8 @@ export interface OpsPort {
   cronJob(jobId: string): Promise<CronEditable>
   /** Edits a job: only the fields named change, every other field stays as Hermes holds it. */
   cronUpdate(jobId: string, updates: CronFields): Promise<CronEditable>
+  /** Removes a job Hermes saved without a card and tells the conversation that saved it. */
+  cronUndo(jobId: string, sessionId: string): Promise<boolean>
   cronCreate(job: CronFields): Promise<CronEditable>
   /** The newest runs of a job: sessions, and the output of runs that have none (script-only, gated, harvested). */
   cronRuns(jobId: string): Promise<CronRun[]>
@@ -453,10 +518,31 @@ export interface OpsPort {
   analyticsModels(days?: number): Promise<{ models?: any[] }>
   profilesList(): Promise<{ profiles?: any[]; active?: string }>
   profileActivate(name: string): Promise<any>
+  profilesCreate(body: Record<string, unknown>): Promise<any>
+  profilesRename(name: string, newName: string): Promise<any>
+  profilesDelete(name: string): Promise<any>
+  messagingPlatforms(): Promise<{ platforms?: any[]; available?: any[] }>
+  messagingPlatformSave(platformId: string, body: Record<string, unknown>): Promise<any>
+  messagingPlatformTest(platformId: string): Promise<{ ok?: boolean; state?: string; message?: string; auth_posture?: string }>
+  messagingInstall(name: string): Promise<any>
+  pairingList(): Promise<{ pending?: any[]; approved?: any[] }>
+  pairingApprove(platform: string, requestId: string): Promise<any>
+  pairingRevoke(platform: string, userId: string): Promise<any>
+  webhooksList(): Promise<{ enabled?: boolean; base_url?: string; subscriptions?: any[] }>
+  webhooksEnable(): Promise<{ ok?: boolean; restart_started?: boolean; needs_restart?: boolean; restart_error?: string; restart_busy?: boolean }>
+  webhooksCreate(body: Record<string, unknown>): Promise<any>
+  webhooksToggle(name: string, enabled: boolean): Promise<any>
+  webhooksDelete(name: string): Promise<any>
   checkpointsList(): Promise<{ sessions?: any[]; total_bytes?: number }>
   checkpointsPrune(): Promise<any>
   snapshotBackup(): Promise<any>
+  /** Saves a copy of a backup archive Hermes made, where the person chooses. Null when the dialog was cancelled. */
+  backupDownload(archive: string): Promise<string | null>
   systemResources(): Promise<SystemResources>
+  /** The scheduled-job templates Hermes offers; empty when the gateway has no blueprint catalog. */
+  cronBlueprints(): Promise<CronBlueprint[]>
+  /** Creates a job from one template, filling its slots. */
+  cronBlueprintCreate(input: { blueprint: string; values: Record<string, string> }): Promise<CronEditable>
 }
 export interface VoiceNarrateRequest {
   sessionId?: string | null

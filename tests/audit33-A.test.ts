@@ -66,7 +66,7 @@ describe('audit 33 lane A: main process and shared guards', () => {
     const term = read('src/main/terminal.ts')
     expect(term).toMatch(/export const killAllTerminals/)
     expect(term).toMatch(/if \(live\.get\(id\) === pty\) send\('term:data'/)
-    expect(read('src/main/index.ts')).toMatch(/did-start-navigation[\s\S]{0,180}killAllTerminals\(\)/)
+    expect(read('src/main/index.ts')).toMatch(/on\('did-navigate', \(\) => \{\s+killAllTerminals\(\)/)
   })
 
   it('A7: a junction into the Hermes home still counts as inside it', () => {

@@ -4,6 +4,7 @@ import { Maintenance } from './backend/Maintenance'
 import { useOps, watchOps } from './backend/ops'
 import { Composer } from './chat/Composer'
 import { focusCompose } from './chat/ChatContext'
+import { BackgroundWork } from './chat/BackgroundWork'
 import { useModelCatalog } from './chat/ModelMenus'
 import { useSlashCatalog } from './chat/slashCatalog'
 import { StandingWork } from './chat/StandingWork'
@@ -28,6 +29,7 @@ import { stageAnnotations } from './viewport/useAnnotate'
 import { Transcript } from './chat/Transcript'
 import { workstationTag } from './chat/transcriptLogic'
 import { setWorkstationTagBuilder, useChat } from './chat/useChat'
+import { coalesceDeltas } from './chat/coalesce'
 import { closePreview, deliverEvent, liveStores, openBeside, openPreview, routeSelection, watchPanes } from './chat/panes'
 import { StatusBlock } from './context/StatusBlock'
 import { useStatusPanel } from './context/statusPanel'
@@ -83,6 +85,7 @@ function ContextColumn() {
       </div>
       <ErrorBoundary name="Session tabs" resetKey={selected} quiet><SessionTabs /></ErrorBoundary>
       <ErrorBoundary name="Conversation" resetKey={selected}><Transcript /></ErrorBoundary>
+      <ErrorBoundary name="Background processes" resetKey={selected} quiet><BackgroundWork /></ErrorBoundary>
       <ErrorBoundary name="Standing work" resetKey={selected} quiet><StandingWork /></ErrorBoundary>
       <ErrorBoundary name="Message field" resetKey={selected}><Composer /></ErrorBoundary>
     </div>
@@ -91,25 +94,30 @@ function ContextColumn() {
 
 export function App() {
   // One event feed for the open conversation; the session picked in the sidebar is the conversation that is open.
-  useEffect(() => window.gw.onEvent(ev => {
-    const wasBusy = useChat.getState().turn.busy
-    watchEvent(ev) // a turn running in a conversation that is not open: its row in the session list mirrors its orb
-    deliverEvent(ev) // every live store (the right column's and each pane's) takes the event; each ignores other sessions'
-    if (ev.type === 'message.start' && typeof ev.session_id === 'string') clearSessionTakeovers(ev.session_id)
-    if ((ev.type === 'message.complete' || ev.type === 'error') && typeof ev.session_id === 'string') releaseSessionAgentUse(ev.session_id)
-    if (ev.type === 'subagent.complete') {
-      const cid = typeof ev.payload?.child_session_id === 'string' ? ev.payload.child_session_id : typeof ev.payload?.session_id === 'string' ? ev.payload.session_id : ''
-      if (cid) releaseSessionAgentUse(cid)
-    }
-    if (ev.session_id !== useChat.getState().sessionId) return
-    // What the agent reads and writes lights up on the globe; a page it opens lands in a browser tab.
-    if (ev.type === 'tool.start') for (const t of touches(String(ev.payload?.name ?? ''), ev.payload?.args)) useGraphActivity.getState().touch(t.kind, t.target)
-    // The globe keeps a turn's trace until the next prompt. A prompt sent from this window clears it at once (useChat submit);
-    // this covers a prompt sent to the same conversation from somewhere else. A background result re-entering is not a prompt.
-    if (ev.type === 'message.start' && !wasBusy && !ev.payload?.display_kind) useGraphActivity.getState().beginTurn()
-    if (ev.type === 'preview.open' && typeof ev.payload?.url === 'string') openPreview(ev.payload.url, false, ev.session_id ?? '')
-    if (ev.type === 'preview.close') closePreview(typeof ev.payload?.url === 'string' ? ev.payload.url : '', ev.session_id ?? '')
-  }), [])
+  useEffect(() => {
+    // Streamed text comes through once a frame; everything else at once, behind the text that came before it.
+    const feed = coalesceDeltas(ev => {
+      const wasBusy = useChat.getState().turn.busy
+      watchEvent(ev) // a turn running in a conversation that is not open: its row in the session list mirrors its orb
+      deliverEvent(ev) // every live store (the right column's and each pane's) takes the event; each ignores other sessions'
+      if (ev.type === 'message.start' && typeof ev.session_id === 'string') clearSessionTakeovers(ev.session_id)
+      if ((ev.type === 'message.complete' || ev.type === 'error') && typeof ev.session_id === 'string') releaseSessionAgentUse(ev.session_id)
+      if (ev.type === 'subagent.complete') {
+        const cid = typeof ev.payload?.child_session_id === 'string' ? ev.payload.child_session_id : typeof ev.payload?.session_id === 'string' ? ev.payload.session_id : ''
+        if (cid) releaseSessionAgentUse(cid)
+      }
+      if (ev.session_id !== useChat.getState().sessionId) return
+      // What the agent reads and writes lights up on the globe; a page it opens lands in a browser tab.
+      if (ev.type === 'tool.start') for (const t of touches(String(ev.payload?.name ?? ''), ev.payload?.args)) useGraphActivity.getState().touch(t.kind, t.target)
+      // The globe keeps a turn's trace until the next prompt. A prompt sent from this window clears it at once (useChat submit);
+      // this covers a prompt sent to the same conversation from somewhere else. A background result re-entering is not a prompt.
+      if (ev.type === 'message.start' && !wasBusy && !ev.payload?.display_kind) useGraphActivity.getState().beginTurn()
+      if (ev.type === 'preview.open' && typeof ev.payload?.url === 'string') openPreview(ev.payload.url, false, ev.session_id ?? '')
+      if (ev.type === 'preview.close') closePreview(typeof ev.payload?.url === 'string' ? ev.payload.url : '', ev.session_id ?? '')
+    })
+    const off = window.gw.onEvent(feed.push)
+    return () => { off(); feed.dispose() }
+  }, [])
   // The globe's paths pulse while the open conversation's turn runs; another conversation's trace is not this one's.
   useEffect(() => useChat.subscribe((state, before) => {
     const globe = useGraphActivity.getState()

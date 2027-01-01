@@ -44,9 +44,9 @@ export function faviconKeyFor(url: string): string {
   return createHash('sha256').update(url).digest('hex').slice(0, 16)
 }
 
-export function registerFaviconUrl(rawUrl: string): string | null {
+export function registerFaviconUrl(rawUrl: string, pageUrl?: string | null): string | null {
   const url = String(rawUrl ?? '').trim()
-  if (!isAllowedFaviconUrl(url)) return null
+  if (!isAllowedFaviconUrl(url, pageUrl)) return null
   const key = faviconKeyFor(url)
   touch(registeredUrls, key, url)
   return `hw-file://favicon/${key}`
@@ -141,6 +141,25 @@ function responseOf(item: CachedFavicon): Response {
 }
 
 export type FaviconFetcher = (url: string, init: RequestInit) => Promise<Response>
+
+/** A request that looks at every redirect before following it: a remote icon must not lead to a service on this computer.
+ *  `ses.fetch` cannot do this (it follows blindly or throws). `open` is `net.request`. */
+export const checkedFetch = (open: (url: string) => Electron.ClientRequest): FaviconFetcher => (url, init) => new Promise((resolve, reject) => {
+  const request = open(url)
+  const fail = (why: string) => { request.abort(); reject(new Error(why)) }
+  init.signal?.addEventListener('abort', () => fail('timed out'), { once: true })
+  let hops = 0
+  request.on('redirect', (_status, _method, to) => { if (++hops <= 5 && /^https:/i.test(to) && isAllowedFaviconUrl(to)) request.followRedirect(); else fail('redirect refused') })
+  request.on('error', reject)
+  request.on('response', response => {
+    if (response.statusCode !== 200) { fail(`status ${response.statusCode}`); return }
+    const chunks: Buffer[] = []
+    let total = 0
+    response.on('data', chunk => { total += chunk.byteLength; if (total > MAX_FAVICON_FETCH_BYTES) fail('too large'); else chunks.push(chunk) })
+    response.on('end', () => resolve(new Response(Buffer.concat(chunks), { headers: { 'content-type': String(response.headers['content-type'] ?? '') } })))
+  })
+  request.end()
+})
 
 /** One network fetch with every check the image must pass; null when anything is off. */
 async function fetchFavicon(sourceUrl: string, fetcher: FaviconFetcher): Promise<CachedFavicon | null> {

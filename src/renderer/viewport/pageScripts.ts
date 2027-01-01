@@ -56,6 +56,7 @@ export const lookScript = (max = 120, opts: { filter?: string; inViewOnly?: bool
     if (role === 'checkbox' || role === 'radio' || role === 'switch') item.value = (el.checked || el.getAttribute('aria-checked') === 'true') ? 'on' : 'off';
     if (el.getAttribute('aria-expanded') === 'true') item.state = 'open';
     else if (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'page') item.state = 'selected';
+    else if (el.getAttribute('aria-pressed') === 'true') item.state = 'pressed';
     if (href) item.href = href;
     if (!inView(el)) item.below = true;
     items.push(item);
@@ -91,6 +92,7 @@ export const snapScript = (maxItems = 35, maxText = 2000) => `(() => {${HELPERS}
     if (role === 'checkbox' || role === 'radio' || role === 'switch') item.value = (el.checked || el.getAttribute('aria-checked') === 'true') ? 'on' : 'off';
     if (el.getAttribute('aria-expanded') === 'true') item.state = 'open';
     else if (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'page') item.state = 'selected';
+    else if (el.getAttribute('aria-pressed') === 'true') item.state = 'pressed';
     items.push(item);
   }
   return { title: document.title, url: location.href.split('?')[0], text, textTruncated: cleanText.length > ${maxText}, textLength: cleanText.length, items, more: Math.max(0, matched - items.length) };
@@ -100,7 +102,7 @@ export const snapScript = (maxItems = 35, maxText = 2000) => `(() => {${HELPERS}
 const FIND = `
   const find = target => {
     if (target.ref) return byRef(target.ref);
-    if (target.selector) return queryOneDeep(target.selector);
+    if (target.selector) return queryAllDeep(target.selector).filter(visible)[0] || null;
     const wanted = String(target.text || '').trim().toLowerCase(); if (!wanted) return null;
     const pool = queryAllDeep(${JSON.stringify(ACTIONABLE + ',label,tr,li,div[aria-label]')}).filter(el => visible(el) && nameOf(el));
     return pool.find(el => nameOf(el).toLowerCase() === wanted) || pool.find(el => nameOf(el).toLowerCase().includes(wanted)) || null;

@@ -70,14 +70,14 @@ describe('rev 79: hidden workstation prompt tag & attached-context stripping', (
 
   it('strips --- Context Warnings --- and hoists missing refs from --- Attached Context ---', () => {
     const stored =
-      'Summarize this\n\n--- Context Warnings ---\nLarge file truncated\n\n--- Attached Context ---\n\n📄 @file:docs/plan.md (120 tokens)\n```\nhello\n```'
+      'Summarize this\n\n--- Context Warnings ---\n- @file:docs/big.log: file not found\n\n--- Attached Context ---\n\n📄 @file:docs/plan.md (120 tokens)\n```\nhello\n```'
     expect(stripAttachedContext(stored)).toBe('Summarize this\n\n@file:docs/plan.md')
   })
 
   it('strips both workstation tag and attached context in session exports', () => {
     const tag = workstationTag(SAMPLE_TABS, [])
     const rows = [
-      { role: 'user' as const, text: `Export me${tag}\n\n@file:a.pdf\n\n--- Attached Context ---\n\n📎 @file:a.pdf binary` },
+      { role: 'user' as const, text: `Export me${tag}\n\n@file:a.pdf\n\n--- Attached Context ---\n\n📎 @file:a.pdf (application/pdf, 1 KB) — binary file, not inlined as text.` },
       { role: 'assistant' as const, text: 'Done.' }
     ]
     expect(toMarkdown(rows)).not.toContain('[workstation-ui:')

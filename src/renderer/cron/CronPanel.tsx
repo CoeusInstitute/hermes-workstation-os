@@ -1,17 +1,20 @@
 import { Copy, GripHorizontal, History, Loader, MessageSquare, Pause, Pencil, Play, Plus, Square, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { useSessions } from '../sessions/useSessions'
+import { useListPrefs, useSessions } from '../sessions/useSessions'
 import { useGatewayEpoch } from '../shell/ConnectionBanner'
 import { FloatButtons } from '../ui/floatWindow'
 import { keysOf, raiseFloat } from '../ui/host'
 import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
 import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
-import type { CronRun } from '../../shared/types'
-import { cronProblem, formNewJob, formOf, formUpdates, humanSchedule, isFinished, isPaused, latestRunFor, NEW_JOB, nextRunLabel, runLabel, statusTone, statusWord, type CronJob, type JobForm } from './cronLogic'
+import type { CronBlueprint, CronRun } from '../../shared/types'
+import { cronProblem, deliveryTargets, formNewJob, formOf, formUpdates, humanSchedule, isFinished, isPaused, latestRunFor, NEW_JOB, nextRunLabel, runLabel, statusTone, statusWord, toggleDelivery, type CronJob, type JobForm } from './cronLogic'
+import { InboxSection } from './InboxSection'
+import { useInbox } from './inboxStore'
 import { askAbout } from '../../shared/askText'
 import { copyText, useRowMenu } from '../ui/rowMenu'
+import { ipcMessage } from '../ui/ipcMessage'
 
 interface CronPanelState { open: boolean; setOpen(open: boolean): void }
 export const useCronPanel = create<CronPanelState>(set => ({ open: false, setOpen: open => { if (open) raiseFloat('cron'); set({ open }) } }))
@@ -24,8 +27,6 @@ const ago = (ms: number | null | undefined) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
 }
 
-/** The text of an IPC error without Electron's wrapper. */
-const ipcMessage = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const LOCAL_ONLY = [{ id: 'local', name: 'Local (save only)', ready: true }]
 
 /** Every scheduled job in one place: when it next runs, how the last run ended, edit, pause or resume, and the recent runs
@@ -46,8 +47,13 @@ export function CronPanel() {
   const [editor, setEditor] = useState<{ id?: string; orig: JobForm } | null>(null)
   const [values, setValues] = useState<JobForm>(NEW_JOB)
   const [targets, setTargets] = useState(LOCAL_ONLY)
+  const hasInbox = useInbox(st => st.loaded && st.available)
+  const [blueprints, setBlueprints] = useState<CronBlueprint[]>([])
+  const [template, setTemplate] = useState<{ key: string; values: Record<string, string> } | null>(null)
   const [runs, setRuns] = useState<Record<string, CronRun[]>>({}) // newest runs per job, from Hermes's run history route
   const [openRuns, setOpenRuns] = useState<string | null>(null)
+  const showCron = useListPrefs(s => s.prefs.cron)
+  const setListPrefs = useListPrefs(s => s.set)
   const gatewayEpoch = useGatewayEpoch()
   const twoClick = useTwoClick()
   const confirmDelete = twoClick.armed
@@ -70,6 +76,7 @@ export function CronPanel() {
     if (!open) return
     setError(null)
     setEditor(null)
+    setTemplate(null)
     setOpenRuns(null)
     void useSessions.getState().loadJobs()
     void window.ops.cronRunning().then(setRunning).catch(() => {})
@@ -90,7 +97,7 @@ export function CronPanel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.preventDefault(); e.stopImmediatePropagation()
-      if (editorRef.current && !formLockedRef.current) setEditor(null)
+      if (editorRef.current && !formLockedRef.current) { setEditor(null); setTemplate(null) }
       else setOpen(false)
     }
     const offKeys = keysOf(drag.panelRef, onKey)
@@ -133,7 +140,7 @@ export function CronPanel() {
       await cronCall({ action: isPaused(job) ? 'resume' : 'pause', name: job.job_id || job.name })
       await useSessions.getState().loadJobs()
     } catch (e) {
-      setError(`${job.name}: ${(e as Error).message}`)
+      setError(`${job.name}: ${ipcMessage(e)}`)
       void useSessions.getState().loadJobs() // it may have been deleted or changed elsewhere
     } finally { setBusy(null) }
   }
@@ -162,9 +169,15 @@ export function CronPanel() {
     void useSessions.getState().loadJobs()
   }
 
+  const loadBlueprints = () => {
+    const read = window.ops.cronBlueprints
+    if (!read) { setBlueprints([]); return }
+    void read().then(list => setBlueprints(Array.isArray(list) ? list : [])).catch(() => setBlueprints([]))
+  }
   const openForm = (next: { id?: string; orig: JobForm }) => {
-    setEditor(next); setValues(next.orig); setError(null)
+    setEditor(next); setValues(next.orig); setTemplate(null); setError(null)
     void window.ops.cronTargets().then(list => setTargets(list.length ? list : LOCAL_ONLY)).catch(() => setTargets(LOCAL_ONLY))
+    if (!next.id) loadBlueprints()
   }
   // An edit reads the job from Hermes first (the list lacks skills, script, workdir, timezone and the missed-run choice).
   const editJob = async (job: CronJob) => {
@@ -188,10 +201,27 @@ export function CronPanel() {
       setError(`${editor.id ? 'Edit' : 'Create'} failed: ${ipcMessage(e)}`)
     } finally { working.current = false; setBusy(null) }
   }
+  const saveTemplate = async () => {
+    if (!template || working.current) return
+    working.current = true
+    setBusy('form'); setError(null)
+    try {
+      await window.ops.cronBlueprintCreate({ blueprint: template.key, values: template.values })
+      setTemplate(null); setEditor(null)
+      await useSessions.getState().loadJobs()
+    } catch (e) {
+      setError(`Create failed: ${ipcMessage(e)}`)
+    } finally { working.current = false; setBusy(null) }
+  }
   const formLocked = busy === 'form' || busy === 'open' // a save or a read of the job is in flight: no other form may open or close under it
   formLockedRef.current = formLocked
   const complete = !!values.name.trim() && !!values.schedule.trim() && (!!editor?.id || !!values.prompt.trim() || !!values.script.trim())
   const set = (patch: Partial<JobForm>) => setValues(v => ({ ...v, ...patch }))
+  const chosen = deliveryTargets(values.deliver)
+  // Hermes takes `inbox` as a target but leaves it out of its list of them, so it is offered wherever Hermes has an Inbox.
+  const offered = hasInbox && !targets.some(t => t.id === 'inbox') ? [{ id: 'inbox', name: 'Inbox', ready: true }, ...targets] : targets
+  const deliverOptions = [...offered.filter(t => t.id !== 'local'), ...chosen.filter(id => !offered.some(t => t.id === id)).map(id => ({ id, name: id, ready: true }))]
+  const pickedTemplate = template ? blueprints.find(b => b.key === template.key) ?? null : null
 
   const removeJob = async (job: CronJob) => { if (twoClick.confirm(job.job_id)) await dropJob(job) }
   const dropJob = async (job: CronJob) => {
@@ -200,7 +230,7 @@ export function CronPanel() {
       await cronCall({ action: 'remove', name: job.job_id || job.name })
       await useSessions.getState().loadJobs()
     } catch (e) {
-      setError(`${job.name}: ${(e as Error).message}`)
+      setError(`${job.name}: ${ipcMessage(e)}`)
       void useSessions.getState().loadJobs()
     } finally { setBusy(null) }
   }
@@ -213,7 +243,7 @@ export function CronPanel() {
         <div className={`modal-head ${drag.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} title="Drag to move this dialog, also out to another screen. Double-click to re-center." {...drag.handleProps}>
           <span className="flex-1 text-[15px] font-semibold text-tx">Scheduled jobs</span>
           <span className="num text-xs text-tx3">{sorted.length} {sorted.length === 1 ? 'job' : 'jobs'}</span>
-          <button type="button" className="btn btn-primary !h-7 text-xs" disabled={formLocked} onClick={() => (editor ? setEditor(null) : openForm({ orig: NEW_JOB }))}>
+          <button type="button" className="btn btn-primary !h-7 text-xs" disabled={formLocked} onClick={() => (editor ? (setEditor(null), setTemplate(null)) : openForm({ orig: NEW_JOB }))}>
             <Plus size={12} strokeWidth={1.6} />{editor ? 'Cancel' : 'New job'}
           </button>
           <GripHorizontal size={14} strokeWidth={1.5} className="modal-grip shrink-0" aria-hidden="true" />
@@ -225,17 +255,60 @@ export function CronPanel() {
             <TerminalLoader label={busy === 'form' ? 'Saving scheduled job' : 'Updating scheduled job'} />
           </div>
         ) : null}
+        <div className="border-b border-ln-soft px-4 py-2">
+          <InboxSection showEmpty onOpen={() => setOpen(false)} />
+          <label className="mt-2 flex items-center gap-1.5 text-xs text-tx2" title="Show the runs of scheduled jobs in the Sessions list, under Scheduled runs">
+            <input type="checkbox" checked={showCron} onChange={e => setListPrefs({ cron: e.target.checked })} />Show scheduled runs in the list
+          </label>
+        </div>
         {editor ? (
           <div className="space-y-2.5 border-b border-ln bg-bg3/80 px-4 py-3">
-            <p className="text-xs text-tx3">{editor.id ? 'Edit this job. Only what you change is saved; everything else about it stays as Hermes holds it.' : 'New scheduled job.'}</p>
+            <p className="text-xs text-tx3">{editor.id ? 'Edit this job. Only what you change is saved; everything else about it stays as Hermes holds it.' : template ? 'Start from a template. Fill in its slots and Hermes creates the job.' : 'New scheduled job.'}</p>
+            {!editor.id && blueprints.length > 0 ? (
+              <select className="input !h-8 !py-1 w-full text-xs" aria-label="Start from a template" value={template?.key ?? ''}
+                onChange={e => {
+                  const bp = blueprints.find(b => b.key === e.target.value)
+                  if (!bp) { setTemplate(null); return }
+                  setTemplate({ key: bp.key, values: Object.fromEntries(bp.fields.map(f => [f.name, String(f.default ?? '')])) })
+                }}>
+                <option value="">Start from blank</option>
+                {blueprints.map(b => <option key={b.key} value={b.key}>{b.title}</option>)}
+              </select>
+            ) : null}
+            {pickedTemplate && template ? (
+              <div className="space-y-2 rounded-md bg-bg2/60 p-2">
+                <p className="text-xs text-tx2">{pickedTemplate.description}</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {pickedTemplate.fields.map(field => {
+                    const value = template.values[field.name] ?? ''
+                    const change = (next: string) => setTemplate(t => (t ? { ...t, values: { ...t.values, [field.name]: next } } : t))
+                    const options = Array.isArray(field.options) ? field.options : []
+                    return (
+                      <label key={field.name} className="flex min-w-0 flex-col gap-1 text-xs text-tx2">
+                        <span className="label">{field.label}</span>
+                        {options.length > 0 && (field.type === 'enum' || field.type === 'weekdays') ? (
+                          <select className="input !h-8 !py-1 text-xs" aria-label={field.label} value={value} onChange={e => change(e.target.value)}>
+                            {[...(value && !options.includes(value) ? [value] : []), ...options].map(option => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        ) : (
+                          <input className="input !h-8 text-xs" aria-label={field.label} placeholder={field.help || ''} value={value} onChange={e => change(e.target.value)} />
+                        )}
+                      </label>
+                    )
+                  })}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" className="btn btn-secondary !h-8 text-xs" disabled={formLocked} onClick={() => setTemplate(null)}>Cancel</button>
+                  <button type="button" className="btn btn-primary !h-8 text-xs" disabled={busy === 'form'} title="Fill in the template and create the job from it" onClick={() => void saveTemplate()}>
+                    {busy === 'form' ? <><TerminalSpinner /><span>Creating…</span></> : 'Create from template'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input className="input !h-8 text-xs" aria-label="Job name" placeholder="Job name" value={values.name} onChange={e => set({ name: e.target.value })} />
               <input className="input num !h-8 text-xs" aria-label="Cron schedule" placeholder="Cron schedule (e.g. 0 9 * * 1-5)" value={values.schedule} onChange={e => set({ schedule: e.target.value })} />
-              <select className="input !h-8 !py-1 text-xs" aria-label="Deliver to" value={values.deliver} onChange={e => set({ deliver: e.target.value })}>
-                {(targets.some(t => t.id === values.deliver) ? targets : [...targets, { id: values.deliver, name: values.deliver, ready: true }]).map(t => (
-                  <option key={t.id} value={t.id}>{t.ready ? t.name : `${t.name} (no home channel set)`}</option>
-                ))}
-              </select>
             </div>
             <div className="flex flex-wrap gap-1.5 text-xs">
               {[['Daily 9am', '0 9 * * *'], ['Weekdays 8:15am', '15 8 * * 1-5'], ['Mon noon', '0 12 * * 1'], ['Thu noon', '0 12 * * 4'], ['Hourly', '0 * * * *']].map(([label, expr]) => (
@@ -253,13 +326,37 @@ export function CronPanel() {
                 <option value="run">Missed runs: run once to catch up</option>
                 <option value="skip">Missed runs: skip them</option>
               </select>
+              <input className="input num !h-8 text-xs" aria-label="Model" placeholder="Model (empty follows Hermes's default)" value={values.model} onChange={e => set({ model: e.target.value })} />
+              <input className="input num !h-8 text-xs" aria-label="Provider" placeholder="Provider (empty follows Hermes's default)" value={values.provider} onChange={e => set({ provider: e.target.value })} />
+              <input className="input num !h-8 text-xs" aria-label="Run limit" type="number" min={1} placeholder="Stop after N runs" value={values.repeat} onChange={e => set({ repeat: e.target.value })} />
+              <label className="flex items-center gap-1.5 text-xs text-tx2" title="Give each run the output of the last one">
+                <input type="checkbox" checked={values.remember} onChange={e => set({ remember: e.target.checked })} />Remember last run
+              </label>
             </div>
+            <fieldset className="text-xs" aria-label="Deliver to">
+              <legend className="label mb-1">Deliver to</legend>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {deliverOptions.map(t => {
+                  const on = chosen.includes(t.id)
+                  return (
+                    <label key={t.id} className={`flex items-center gap-1.5 ${!t.ready && !on ? 'text-tx3' : 'text-tx2'}`} title={!t.ready ? `${t.name} has no home channel set yet` : `Send each run to ${t.name}`}>
+                      <input type="checkbox" aria-label={t.name} checked={on} disabled={!t.ready && !on}
+                        onChange={e => set({ deliver: toggleDelivery(values.deliver, t.id, e.target.checked) })} />
+                      <span>{t.ready ? t.name : `${t.name} (no home channel set)`}</span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="mt-1 text-xs text-tx3">Nothing checked saves each run without sending it anywhere.</p>
+            </fieldset>
             <div className="flex justify-end gap-2">
               <button type="button" className="btn btn-secondary !h-8 text-xs" disabled={formLocked} onClick={() => setEditor(null)}>Cancel</button>
               <button type="button" className="btn btn-primary !h-8 text-xs" disabled={busy === 'form' || !complete} title={complete ? undefined : 'Fill in a name, a schedule and a prompt first'} onClick={() => void saveJob()}>
                 {busy === 'form' ? <><TerminalSpinner /><span>Saving…</span></> : editor.id ? 'Save changes' : 'Create scheduled job'}
               </button>
             </div>
+            </>
+            )}
           </div>
         ) : null}
         <div className="max-h-[58vh] overflow-y-auto p-2">

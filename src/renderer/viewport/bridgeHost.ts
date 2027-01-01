@@ -491,7 +491,7 @@ async function act(args: Args, caller: Caller, track = true): Promise<unknown> {
       if (!canSave) throw new Error('only an editable file tab (text, CSV/TSV, XLSX, or DOCX) can be saved')
       if (!useTabs.getState().dirty[tab.id]) return { saved: true, note: 'nothing to save' }
       const saved = await savers.get(tab.id)?.()
-      if (!saved) throw new Error('the file was not saved: it changed on disk since it was opened, or it could not be written. The user decides in the tab.')
+      if (!saved) throw new Error('the file was not saved in full: it changed on disk since it was opened, it could not be written, or it was edited while it was being written. The user decides in the tab.')
       return { saved: true }
     }
     if (!isPage(tab)) throw new Error('this tab takes no page actions; a text file is edited on disk with your own file tools and read back here')

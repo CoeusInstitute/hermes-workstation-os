@@ -145,7 +145,8 @@ Compare `vendor/hermes-shared/UPSTREAM.json`, preflight `checkoutSha`, the check
 | Observed | Action | Required evidence |
 |---|---|---|
 | Same source revision | Keep the shipped snapshot. | Contract tests against vendor and local source. |
-| Different revision | Review changes in `apps/shared`, `apps/desktop`, `gateway`, `tui_gateway` and `hermes_cli`. Verify the checkout is clean and belongs to this Hermes, then sync in a disposable copy. | Both `SYNC OK` and `HELP OK`, expected SHA, reviewed diff, full verification and live attach. |
+| **This Hermes is older than the shipped client** (preflight `olderThanClient: true`; the official 1.1.2 is) | Keep the shipped client and do not run `-Sync`. The app falls back where this Hermes lacks a feature (`NEWER_THAN_RELEASE` in `src/shared/used-contract.ts`). | Contract test passes; the doctor says so as `P3`. |
+| Newer revision | Review changes in `apps/shared`, `apps/desktop`, `gateway`, `tui_gateway` and `hermes_cli`. Verify the checkout is clean and belongs to this Hermes, then sync in a disposable copy. | Both `SYNC OK` and `HELP OK`, expected SHA, reviewed diff, full verification and live attach. |
 | Binary only, missing Git metadata, Desktop sources or Hermes Python | Keep the bundled client. Do not fabricate a checkout or delete vendor. | Record unavailable comparisons and skipped tests. Exercise every required feature live; never claim source parity. |
 | Required method, event or setting has changed | Follow the patch loop in section 7. | Before and after reproducer, contract and live feature results. |
 
@@ -157,7 +158,7 @@ git diff --stat -- vendor
 npx vitest run tests/contract.test.ts
 ```
 
-Both generators have to finish. If only one succeeds, return **both** vendor directories to the checkpoint in the disposable copy. Never hand-edit vendor, silently regenerate the lock or treat a skipped live schema as a pass. `-All` stops on known SHA drift. On a custom installation use individual stages instead of rerunning `-All` blindly.
+Both generators have to finish. If only one succeeds, return **both** vendor directories to the checkpoint in the disposable copy. Never hand-edit vendor, silently regenerate the lock or treat a skipped live schema as a pass. `-All` stops when this Hermes is newer than the shipped client, and carries on when it is older. On a custom installation use individual stages instead of rerunning `-All` blindly.
 
 ## 4. Choose local defaults before the first launch
 
@@ -304,7 +305,7 @@ npm ls --depth=0
 | No NVIDIA GPU, no microphone, no speech keys | Voice is optional. Leave it off. Do not install speech packages to fill a panel. |
 | Another `canvas` command, another Electron shell, or an older copy of this app | Do not take over the name. Use `node cli\canvas.mjs` explicitly and compare executable paths, not process names. |
 | A managed work machine: proxy, blocked scripts, redirected Documents or AppData, no winget | Clone outside synced folders. Expect blocked postinstall binaries (section 2). Ask before any download. Stop at a policy block and do not work around it. |
-| Hermes older or newer than the vendored revision | Section 3. Older: a method the app calls may not exist, so test and report. Newer: review the diff, sync in a disposable copy and run the contract test. |
+| Hermes older or newer than the vendored revision | Section 3. Older, such as an official release: keep the shipped client, never sync it back, and report what the doctor lists as fallback. Newer: review the diff, sync in a disposable copy and run the contract test. |
 | More than one gateway, or a remote backend | The app attaches to one local gateway. Confirm which profile it serves. A remote-only backend is unsupported. |
 | The user's own Hermes rules conflict with a step here | Theirs win. Stop, quote the conflict and ask. |
 

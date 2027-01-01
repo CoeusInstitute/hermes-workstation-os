@@ -1,6 +1,6 @@
 import {
   Archive, Bell, Box, Brain, ChevronRight, CloudUpload, Download, Globe, Info, Keyboard, KeyRound,
-  Lock, MessageSquare, Mic, Monitor, Palette, Puzzle, RefreshCw, RotateCw, Search, Shield, Upload, Wrench, X, Zap,
+  Lock, MessageSquare, Mic, Monitor, Palette, Puzzle, RefreshCw, RotateCw, Search, Shield, Upload, Webhook, Wrench, X, Zap,
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -9,16 +9,21 @@ import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { ipcMessage } from '../ui/ipcMessage'
 import {
   AboutSubpage, AppearanceSettingsSubpage, FileTypesCard, BackupSubpage, CheckpointsCard, type EnvVarMeta, GatewaySettingsSubpage, KeybindsSubpage,
-  MemoryCuratorCard, MemoryProviderConfigCard, NotificationsSubpage, PluginsSettingsSubpage, ProfilesSubpage, ProvidersSubpage,
+  MemoryCuratorCard, MemoryProviderConfigCard, NotificationsSubpage, PluginsSettingsSubpage, ProvidersSubpage,
   SessionsSettingsSubpage, ToolsKeysSubpage, VaultSubpage
 } from './DesktopExtraPages'
 import {
   ModelAuxiliarySubpage, ModelDelegationSubpage, ModelFallbacksSubpage, ModelMainSubpage, ModelMoaSubpage
 } from './DesktopModelPages'
+import { MessagingSubpage } from './MessagingSubpage'
+import { ProfilesSubpage } from './ProfilesSubpage'
+import { WebhooksSubpage } from './WebhooksSubpage'
 import { useTwoClick } from '../ui/twoClick'
+import { MemoryPendingCard } from './MemoryPendingCard'
 import { SettingRow } from './SettingRow'
 import { GatewayVoiceSection, SttSubpage, TtsSubpage, VoiceSetupCards } from './VoiceSettings'
 import { VoiceVisualizerSettings } from './VoiceVisualizerSettings'
+import { SessionImportSubpage } from './SessionImportSubpage'
 import { useSettings } from './useSettings'
 
 const ICON = { size: 14, strokeWidth: 1.5 }
@@ -104,18 +109,26 @@ const NAV_ITEMS: NavItem[] = [
     blurb: 'Running Hermes gateway connection, health status, restart and maintenance operations.'
   },
   {
+    id: 'messaging', label: 'Messaging', icon: MessageSquare,
+    blurb: 'Messaging platforms, their credentials, pairing approvals and platforms available to install.'
+  },
+  {
+    id: 'webhooks', label: 'Webhooks', icon: Webhook,
+    blurb: 'Webhook routes Hermes accepts, their delivery targets and signing secrets.'
+  },
+  {
     id: 'keybinds', label: 'Keybinds', icon: Keyboard,
     blurb: 'Keyboard shortcuts across the Workstation shell, canvas tabs and terminal.'
   },
   {
     id: 'keys', label: 'Tools & Keys', icon: KeyRound,
     blurb: 'API keys for Hermes tools, web search, voice services and server/gateway environment settings.',
-    subpages: [{ id: 'tools', label: 'Tool Keys' }, { id: 'settings', label: 'Server & Gateway' }]
+    subpages: [{ id: 'tools', label: 'Tool Keys' }, { id: 'settings', label: 'Server & Gateway' }, { id: 'custom', label: 'Custom' }]
   },
   {
     id: 'sessions', label: 'Sessions', icon: Archive,
-    blurb: 'Usage & cost analytics, archived sessions recovery and default project directory.',
-    subpages: [{ id: 'usage', label: 'Usage & Cost' }, { id: 'archived', label: 'Archived' }, { id: 'default-directory', label: 'Default Directory' }]
+    blurb: 'Usage & cost analytics, archived sessions recovery, import from Claude Code or Codex and default project directory.',
+    subpages: [{ id: 'usage', label: 'Usage & Cost' }, { id: 'archived', label: 'Archived' }, { id: 'import', label: 'Import' }, { id: 'default-directory', label: 'Default Directory' }]
   },
   {
     id: 'backup', label: 'Backup', icon: CloudUpload,
@@ -402,9 +415,11 @@ export function SettingsTab() {
       case 'notifications': return <NotificationsSubpage />
       case 'providers': return <ProvidersSubpage subpage={activeSubpage} />
       case 'gateway': return <GatewaySettingsSubpage />
+      case 'messaging': return <MessagingSubpage />
+      case 'webhooks': return <WebhooksSubpage />
       case 'keybinds': return <KeybindsSubpage />
       case 'keys': return <ToolsKeysSubpage subpage={activeSubpage} />
-      case 'sessions': return <SessionsSettingsSubpage subpage={activeSubpage} fields={fields} />
+      case 'sessions': return activeSubpage === 'import' ? <SessionImportSubpage /> : <SessionsSettingsSubpage subpage={activeSubpage} fields={fields} />
       case 'backup': return <BackupSubpage onExport={() => void exportConfig()} onImport={() => void importConfig()} />
       case 'plugins': return <PluginsSettingsSubpage />
       case 'about': return <AboutSubpage />
@@ -413,6 +428,7 @@ export function SettingsTab() {
         const activeMemProvider = String(fields.find(f => f.key === 'memory.provider')?.value ?? '')
         return (
           <div className="space-y-5">
+            <MemoryPendingCard />
             <MemoryCuratorCard />
             <CuratedCard title="Persistent Memory" selection={selectCurated(fields, 'memory:persistent', changedOnly)} />
             {activeMemProvider ? <MemoryProviderConfigCard provider={activeMemProvider} /> : null}

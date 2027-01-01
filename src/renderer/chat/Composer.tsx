@@ -1,6 +1,6 @@
 import { ArrowUp, AtSign, AudioLines, AudioWaveform, Check, ChevronDown, ChevronRight, Circle, CircleDot, File, Folder, FolderOpen, Layers, ListStart, Mic, MicVocal, MicOff, Navigation, Paperclip, Pencil, Play, Plus, SlidersHorizontal, Sparkles, SpellCheck, Square, Terminal, Volume2, VolumeX, X, Zap } from 'lucide-react'
 import { acceptsPromptSuggestion, offeredPromptSuggestion } from '@hermes/shared/prompt-suggestion'
-import { type ClipboardEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ClipboardEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { mediaUrl } from '../../shared/canvasFiles'
 import { pickRecordableTab } from '../../shared/workflowRecord'
 import { useComposerAutopredict } from '../ui/appearance'
@@ -17,7 +17,8 @@ import { useRapidAsk } from './useRapidAsk'
 import { composeInto, DEFAULT_SLASH_META, isRunnableSlash } from '../palette/paletteLogic'
 import { pilotTabs } from '../viewport/bridgeHost'
 import { knownSites } from '../viewport/sites'
-import { openFile, openSettings, useTabs } from '../viewport/useTabs'
+import { openSettings, useTabs } from '../viewport/useTabs'
+import { openChatFile, useElsewhere } from './remoteFile'
 import { useWorkflowRecord } from '../viewport/useWorkflowRecord'
 import { queueHeading, steerBlock, steerNotice, busyAction } from './busySend'
 import { atToken, insertReference, atWhere } from './mentions'
@@ -38,7 +39,8 @@ import { audioConstraints, useVoicePrefs } from './voicePrefs'
 import { useVoiceControl } from './voiceControlEngine'
 import { dialogOpen } from '../ui/host'
 import { fileItems, useRowMenu } from '../ui/rowMenu'
-import { referenceFor } from '../viewport/projectLogic'
+import { diffLines, referenceFor } from '../viewport/projectLogic'
+import { ToolLine } from './Transcript'
 
 const RECOMMENDED_SUFFIX_RE = /\s*\(recommended\)\s*$/i
 
@@ -346,6 +348,31 @@ function ApprovalDisclosures({ prompt }: { prompt: Prompt }) {
   )
 }
 
+/** Desktop's words for the answers of a schedule or file card; a command card keeps the gateway's own choice text. */
+const PLAIN_CHOICE: Record<string, string> = { once: 'Allow', session: 'Allow for this chat', always: 'Always allow new jobs…', deny: 'Deny' }
+/** A command's own: the four words Hermes names its choices by say little to someone who meets the card for the first time. */
+const COMMAND_CHOICE: Record<string, string> = { ...PLAIN_CHOICE, once: 'Allow once', always: 'Always allow' }
+const CHOICE_TIP: Record<string, string> = { once: 'Run this command now. The next one like it asks again.', session: 'Do not ask again about this kind of command in this conversation.', always: 'Never ask about this again. Takes a second click.', deny: 'Do not run it. Hermes is told that you refused.' }
+const ALWAYS_JOBS = 'Jobs Hermes suggests that only message you will save without asking first. Jobs that post anywhere else, and every change to a job, still ask. To be asked again, remove cron_create from command_allowlist in config.yaml.'
+/** Jobs unticked on a schedule card, by prompt: a card drawn again (another conversation and back) shows the same ticks. */
+const untickedJobs = new Map<string, number[]>()
+
+/** A guarded file write: the change itself (`file_diff`), in place of the command text. */
+function ApprovalFileChange({ change }: { change: NonNullable<Prompt['fileDiff']> }) {
+  const { lines, more } = diffLines(change.diff)
+  return (
+    <div className="mt-2" data-approval-diff>
+      <ToolLine text={change.path} name="patch" diff={change.diff} wrap />
+      {/* Lines wrap: what is being approved must not sit off to the right. */}
+      <div className="proj-diff !mx-0 !mb-0 mt-1 !max-h-[24vh] [&>div]:!w-auto [&>div]:!whitespace-pre-wrap [&>div]:[overflow-wrap:anywhere]">
+        {lines.map((line, i) => <div key={i} data-k={line.kind}>{line.text || ' '}</div>)}
+        {more ? <div data-k="hunk">{more} more lines are not shown</div> : null}
+      </div>
+      {change.partial ? <p className="mt-1 text-xs text-tx2">This change is too long to show in full: its middle is left out.</p> : null}
+    </div>
+  )
+}
+
 function SinglePromptCard({ prompt }: { prompt: Prompt }) {
   const useChat = useChatStore()
   const answer = useChat(s => s.answer)
@@ -353,10 +380,21 @@ function SinglePromptCard({ prompt }: { prompt: Prompt }) {
   const [free, setFree] = useState('')
   const [failed, setFailed] = useState<string | null>(null)
   const [picked, setPicked] = useState<number[]>([])
+  const { jobs, fileDiff } = prompt
+  const schedule = prompt.approvalKind?.startsWith('schedule') ?? false
+  const spend = prompt.approvalKind === 'spend'
+  const [unticked, setUnticked] = useState<number[]>(() => untickedJobs.get(prompt.promptId) ?? [])
+  const include = jobs?.filter(job => !unticked.includes(job.index)).map(job => job.index)
+  const toggleJob = (index: number) => {
+    const next = unticked.includes(index) ? unticked.filter(i => i !== index) : [...unticked, index]
+    untickedJobs.set(prompt.promptId, next)
+    setUnticked(next)
+  }
+  const twoClick = useTwoClick()
   const send = (value: string, shown = value) => {
     setSent(shown)
     setFailed(null)
-    answer(prompt, value).catch(error => { setSent(null); setFailed(String(error.message)) })
+    answer(prompt, value, include).then(() => { untickedJobs.delete(prompt.promptId) }, error => { setSent(null); setFailed(String(error.message)) })
   }
   const isApproval = prompt.kind === 'approval'
   const choices = prompt.choices ?? []
@@ -367,13 +405,40 @@ function SinglePromptCard({ prompt }: { prompt: Prompt }) {
   return (
     <div className="alert-ring mx-3 mb-2" data-prompt={prompt.kind}>
     <div className="card max-h-[50vh] overflow-y-auto p-3" role="group" aria-label={isApproval ? 'Approval needed' : 'Question from Hermes'}>
-      <p className="whitespace-pre-wrap break-words text-sm text-tx">{isApproval ? prompt.description ?? 'Hermes asks to run a command.' : prompt.question}</p>
-      {isApproval && prompt.command ? <pre className="num mt-2 overflow-x-auto rounded bg-sunk px-3 py-2 text-xs text-tx2">{prompt.command}</pre> : null}
+      {/* The command of a schedule or a paid job is a placeholder: its description says what runs, when or for how much. */}
+      <p className="whitespace-pre-wrap break-words text-sm text-tx">{!isApproval ? prompt.question : spend ? 'Start this paid video?' : schedule
+        ? prompt.approvalKind === 'schedule_edit' ? 'Change this job?' : jobs ? 'Schedule these jobs?' : 'Schedule this job?'
+        : prompt.description ?? 'Hermes asks to run a command.'}</p>
+      {(schedule || spend) && prompt.description ? <p className="mt-1 whitespace-pre-wrap break-words text-xs text-tx2">{prompt.description}</p> : null}
+      {jobs ? (
+        <div className="mt-2 flex flex-col gap-1 text-xs text-tx" data-approval-jobs>
+          {jobs.map(job => (
+            <label key={job.index} className="flex min-w-0 cursor-pointer items-start gap-2">
+              <input type="checkbox" className="mt-0.5 shrink-0" checked={!unticked.includes(job.index)} disabled={Boolean(sent)} onChange={() => toggleJob(job.index)} />
+              <span className="min-w-0 break-words">{job.index}. {job.name || job.summary}</span>
+            </label>
+          ))}
+          <p className="text-tx3">{include?.length ? `${include.length} of ${jobs.length} selected` : 'Select at least one job to allow'}</p>
+        </div>
+      ) : null}
+      {isApproval && fileDiff ? <ApprovalFileChange change={fileDiff} />
+        : isApproval && !schedule && !spend && prompt.command ? <pre className="num mt-2 overflow-x-auto rounded bg-sunk px-3 py-2 text-xs text-tx2">{prompt.command}</pre> : null}
       {isApproval ? <ApprovalDisclosures prompt={prompt} /> : null}
       {sent ? <p className="num mt-2 break-words text-xs text-tx3">Answered: {sent}</p> : isApproval ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {/* Each button carries the gateway's own choice text, so the label is the value that gets sent. */}
-          {choices.map(choice => <button key={choice} type="button" className="btn" onClick={() => send(choice)}>{choice}</button>)}
+          {/* A choice this window has no words for keeps the gateway's. "always" is permanent, so it takes two clicks. */}
+          {choices.map(choice => {
+            const label = (schedule || spend || fileDiff ? PLAIN_CHOICE : COMMAND_CHOICE)[choice] ?? choice
+            const armed = choice === 'always' && twoClick.armed === choice
+            return (
+              <button key={choice} type="button" className={`btn ${choice === 'once' ? 'btn-primary' : ''} ${armed ? '!text-rk' : ''}`} disabled={choice !== 'deny' && include?.length === 0}
+                title={schedule || spend || fileDiff ? (choice === 'always' ? CHOICE_TIP.always : undefined) : CHOICE_TIP[choice]}
+                onClick={() => { if (choice !== 'always' || twoClick.confirm(choice)) send(choice, label) }}>
+                {armed ? `Click again: ${schedule ? 'never ask about new jobs' : 'always allow'}` : label}
+              </button>
+            )
+          })}
+          {schedule && twoClick.armed === 'always' ? <p className="w-full text-xs text-tx2">{ALWAYS_JOBS}</p> : null}
         </div>
       ) : (
         <div className="mt-2">
@@ -423,7 +488,7 @@ export type DictationMode = 'draft' | 'send'
 export const PTT_HOLD_DELAY_MS = 160 // wait before opening mic/interrupting TTS so Alt+Tab & Alt+<key> shortcuts never glitch
 
 export function useDictation(onText: (text: string, mode: DictationMode, at: number) => void, onError: (text: string) => void) {
-  const [state, setState] = useState<'idle' | 'recording' | 'reading'>('idle')
+  const [state, setState] = useState<'idle' | 'recording' | 'reading' | 'failed'>('idle')
   const [mode, setMode] = useState<DictationMode>('draft')
   const [hasMic, setHasMic] = useState<boolean | null>(null)
   const [since, setSince] = useState(0)
@@ -434,16 +499,19 @@ export function useDictation(onText: (text: string, mode: DictationMode, at: num
   const starting = useRef(false) // set before the microphone is asked for: a second click meanwhile must not open a second stream
   const cancelPending = useRef(false) // set if cancel/early release happened while getUserMedia was still resolving
   const gone = useRef(false)
+  const lastPartial = useRef('') // the words heard so far, kept if the recording cannot be read
+  const retryTake = useRef<{ blob: Blob; mode: DictationMode; at: number } | null>(null)
   const onTextRef = useRef(onText)
   const onErrorRef = useRef(onError)
   onTextRef.current = onText
   onErrorRef.current = onError
   // Do not call navigator.mediaDevices.enumerateDevices() at launch: Chromium spawns VideoCaptureService + AudioService for device probes even when no camera or mic is used.
   useEffect(() => { if (state !== 'recording') return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t) }, [state])
+  const resetFailed = () => { retryTake.current = null; lastPartial.current = ''; setPartial(''); setState('idle') }
   const cancel = () => {
     if (starting.current) cancelPending.current = true
     const r = live.current
-    if (!r) return
+    if (!r) { if (state === 'failed') resetFailed(); return }
     live.current = null
     clearTimeout(r.timer)
     r.recorder.ondataavailable = null
@@ -451,6 +519,8 @@ export function useDictation(onText: (text: string, mode: DictationMode, at: num
     if (r.recorder.state !== 'inactive') r.recorder.stop()
     r.stream.getTracks().forEach(track => track.stop())
     r.ear.close(); r.ear.words?.cancel()
+    retryTake.current = null
+    lastPartial.current = ''
     setPartial('')
     setState('idle')
   }
@@ -486,10 +556,40 @@ export function useDictation(onText: (text: string, mode: DictationMode, at: num
     }
   }, [])
   /** `at`: the caller's mark of the conversation the recording began in, handed back with the words. */
+  const readTake = (blob: Blob, nextMode: DictationMode, at: number, ear?: ReturnType<typeof listenTo>) => {
+    setState('reading')
+    // A live wire's final transcript is the text; otherwise (a preview, no wire, a failure) the recording is read as before.
+    void (ear?.words ? ear.words.finish(LIVE_FINAL_MS.dictation) : Promise.resolve(null))
+      .then(heard => heard !== null ? { text: heard } : blob.arrayBuffer().then(audio => window.voice.transcribe(audio, blob.type)))
+      .then(({ text }) => {
+        if (gone.current) return
+        if (String(text ?? '').trim()) {
+          retryTake.current = null
+          lastPartial.current = ''
+          setPartial('')
+          setState('idle')
+          onTextRef.current(text, nextMode, at)
+          return
+        }
+        retryTake.current = { blob, mode: nextMode, at }
+        setState('failed')
+        onErrorRef.current('Nothing was heard in that recording. The words so far are kept: press Retry to read it again, or dictate again.')
+      })
+      .catch(error => {
+        // Its tab closed while the recording was read: there is no field to put the words in, and no place to say it failed.
+        if (gone.current) return
+        retryTake.current = { blob, mode: nextMode, at }
+        setState('failed')
+        onErrorRef.current(`The recording was not read: ${ipcMessage(error)}. The words so far are kept: press Retry to read it again.`)
+      })
+  }
   const start = async (nextMode: DictationMode = 'draft', at = 0) => {
     if (live.current || starting.current || state === 'reading') return
     starting.current = true
     cancelPending.current = false
+    retryTake.current = null
+    lastPartial.current = ''
+    setPartial('')
     setMode(nextMode)
     void window.voice.warm().catch(() => {}) // the ticket service starts while the user speaks
     let stream: MediaStream
@@ -517,21 +617,27 @@ export function useDictation(onText: (text: string, mode: DictationMode, at: num
     let ear: ReturnType<typeof listenTo> | null = null
     try {
       // The bars and the live words come from a tap beside the recorder; the recording itself is untouched.
-      ear = listenTo(stream, 'dictation', level => meter(bars.current, level), text => { if (!gone.current) setPartial(text) })
+      ear = listenTo(stream, 'dictation', level => meter(bars.current, level), text => { if (!gone.current) { lastPartial.current = text; setPartial(text) } })
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
       recorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop()) // the microphone is let go as soon as the recording ends
         ear?.close()
         const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
-        if (!blob.size) { ear?.words?.cancel(); setPartial(''); setState('idle'); return }
-        setState('reading')
-        // A live wire's final transcript is the text; otherwise (a preview, no wire, a failure) the recording is read as before.
-        void (ear?.words ? ear.words.finish(LIVE_FINAL_MS.dictation) : Promise.resolve(null))
-          .then(heard => heard !== null ? { text: heard } : blob.arrayBuffer().then(audio => window.voice.transcribe(audio, blob.type)))
-          // Its tab closed while the recording was read: there is no field to put the words in, and no place to say it failed.
-          .then(({ text }) => { if (gone.current) return; if (text) onTextRef.current(text, nextMode, at); else onErrorRef.current('Nothing was heard in that recording.') })
-          .catch(error => { if (!gone.current) onErrorRef.current(`The recording was not read: ${ipcMessage(error)}`) })
-          .finally(() => { if (!gone.current) { setPartial(''); setState('idle') } })
+        if (!blob.size) {
+          ear?.words?.cancel()
+          const kept = lastPartial.current.trim()
+          if (kept) {
+            lastPartial.current = ''
+            setPartial('')
+            setState('idle')
+            onTextRef.current(kept, nextMode, at)
+          } else {
+            resetFailed()
+            onErrorRef.current('Nothing was heard in that recording.')
+          }
+          return
+        }
+        readTake(blob, nextMode, at, ear ?? undefined)
       }
       recorder.start(1000)
     } catch (error) {
@@ -546,8 +652,14 @@ export function useDictation(onText: (text: string, mode: DictationMode, at: num
     setSince(Date.now())
     setState('recording')
   }
+  const retry = () => {
+    const take = retryTake.current
+    if (!take || state === 'recording' || state === 'reading') return
+    retryTake.current = null
+    readTake(take.blob, take.mode, take.at)
+  }
   const seconds = state === 'recording' ? Math.floor((Date.now() - since) / 1000) : 0
-  return { state, mode, hasMic, seconds, partial, bars, start, stop, cancel, toggle: () => (live.current ? stop() : void start('draft')) }
+  return { state, mode, hasMic, seconds, partial, bars, start, stop, cancel, retry, toggle: () => (live.current ? stop() : void start('draft')) }
 }
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -676,9 +788,11 @@ function DictateButton({ dictation, pushToTalk }: { dictation: Dictation; pushTo
       ? `Recording ${clock(seconds)}: click to stop and read it`
       : state === 'reading'
         ? 'Reading the recording'
-        : hasMic === false
-          ? 'No microphone is connected'
-          : 'Dictate a message'
+        : state === 'failed'
+          ? 'Dictation failed: click to dictate again'
+          : hasMic === false
+            ? 'No microphone is connected'
+            : 'Dictate a message'
   return (
     <button type="button" className={`icon-btn shrink-0 ${state === 'recording' ? '!w-auto px-2 !text-rk' : ''}`} aria-label={label}
       data-ptt-recording={pttLive ? 'true' : undefined}
@@ -688,11 +802,13 @@ function DictateButton({ dictation, pushToTalk }: { dictation: Dictation; pushTo
           ? `Stop recording (${clock(seconds)}) and write what you said into the message field`
           : state === 'reading'
             ? 'Turning your recording into text'
-            : hasMic === false
-              ? 'No microphone is connected. Connect one to dictate a message'
-              : pushToTalk
-                ? 'Dictate into the box without sending, or hold Left Alt while typing to speak & send'
-                : 'Dictate into the message field. Nothing is sent until you send it'}
+            : state === 'failed'
+              ? 'The last recording was not read. Click to start a new recording, or use Retry in the message below'
+              : hasMic === false
+                ? 'No microphone is connected. Connect one to dictate a message'
+                : pushToTalk
+                  ? 'Dictate into the box without sending, or hold Left Alt while typing to speak & send'
+                  : 'Dictate into the message field. Nothing is sent until you send it'}
       aria-pressed={state === 'recording'}
       disabled={state === 'reading' || (hasMic === false && state === 'idle')} onClick={toggle}>
       {state === 'reading' ? <TerminalSpinner size={15} loop="wave" />
@@ -715,7 +831,7 @@ function ListeningMenu({ dictation, talk, speech, voiceError, pane }: { onError?
     conversation: live,
     muted: talk.muted,
     loopPhase: talk.loop.phase,
-    dictationState: dictation.state,
+    dictationState: dictation.state === 'failed' ? 'idle' : dictation.state,
     speechState: speech.state,
     error: voiceError,
     wakeListening
@@ -940,7 +1056,8 @@ function QueueStrip() {
       ) : null}
       {failures.held ? <p role="alert" className="px-2 pb-1 text-xs text-rk">{failures.held}</p> : null}
       {shown.map(entry => {
-        const shownText = cleanUserPrompt(entry.text)
+        // A skill command of this window is named, not spelled out: `text` is what Hermes runs for it.
+        const shownText = entry.label ? cleanUserPrompt(entry.label) : cleanUserPrompt(entry.text)
         const editingThis = editing?.id === entry.id
         const removeId = `remove:${entry.id}`
         return (
@@ -960,14 +1077,14 @@ function QueueStrip() {
                   {entry.status === 'held' ? (
                     <button type="button" className={icon} aria-label="Send this held message" title={resuming ? 'The held messages are being sent' : 'Send this held message to Hermes now'} disabled={resuming} onClick={() => resume(entry.id, entry.id)}><Play size={13} strokeWidth={1.5} /></button>
                   ) : null}
-                  {busy && entry.admissionId && entry.status === 'queued' ? (
-                    <button type="button" className={icon} aria-label="Send next" title={entry.id === first ? 'Stop the running reply and run this message now' : 'Stop the running reply and run this message now, before the ones ahead of it'} onClick={() => run(entry.id, useChat.getState().nextQueued(entry.id))}><ListStart size={13} strokeWidth={1.5} /></button>
+                  {(busy || entry.canSendNext) && entry.admissionId && entry.status === 'queued' ? (
+                    <button type="button" className={icon} aria-label="Send next" title={`${busy ? 'Stop the running reply and run' : 'Run'} this message now${entry.id === first ? '' : ', before the ones ahead of it'}`} onClick={() => run(entry.id, useChat.getState().nextQueued(entry.id))}><ListStart size={13} strokeWidth={1.5} /></button>
                   ) : null}
                   {busy && entry.admissionId && entry.status === 'queued' ? (
                     <button type="button" className={icon} aria-label="Steer now" title="Send this message into the running reply at its next step" onClick={() => run(entry.id, useChat.getState().steerQueued(entry.id))}><Navigation size={13} strokeWidth={1.5} /></button>
                   ) : null}
                   {(entry.admissionId && entry.status === 'queued') || entry.status === 'held' ? (
-                    <button type="button" className={icon} aria-label="Edit waiting message" title={entry.status === 'held' ? 'Edit this held message' : 'Edit this waiting message. It moves to the back of the queue.'} onClick={() => setEditing({ id: entry.id, text: shownText })}><Pencil size={13} strokeWidth={1.5} /></button>
+                    <button type="button" className={icon} aria-label="Edit waiting message" disabled={Boolean(entry.label)} title={entry.label ? 'A skill command cannot be edited here. Remove it and type it again.' : entry.status === 'held' ? 'Edit this held message' : 'Edit this waiting message. It moves to the back of the queue.'} onClick={() => setEditing({ id: entry.id, text: shownText })}><Pencil size={13} strokeWidth={1.5} /></button>
                   ) : null}
                   <button type="button" className={`${icon} ${twoClick.armed === removeId ? '!w-auto px-1.5 !text-rk' : ''}`} disabled={entry.status === 'sending'} aria-label={twoClick.armed === removeId ? 'Click again to remove' : 'Remove waiting message'}
                     title={entry.status === 'sending' ? 'Hermes has not confirmed this message yet, so it cannot be removed. Try again in a moment.' : twoClick.armed === removeId ? 'Click again to remove it. It will not be sent' : 'Remove this message from the queue. Takes a second click.'}
@@ -994,11 +1111,13 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   const warm = useChat(s => s.warm)
   const turnBusy = useChat(s => s.turn.busy)
   const turnPrompt = useChat(s => s.turn.prompt)
+  const waiting = useChat(s => s.turn.waiting?.length ?? 0)
   const turnNotice = useChat(s => s.turn.notice)
   const turnNoticeOp = useChat(s => s.turn.noticeOp)
   const turnConnection = useChat(s => s.turn.connection)
   const policy = useChat(s => s.busyMode)
   const attachments = useChat(s => s.attachments)
+  const elsewhere = useElsewhere(s => s.name) // the machine the chats run on, '' for this one
   const suggestion = useChat(s => s.suggestion)
   const autopredict = useComposerAutopredict()
   const { send, stop, steer, redirect, attach, attachBlob, detach, dismissSuggestion } = useChat.getState()
@@ -1028,6 +1147,9 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   const caretTo = useRef<number | null>(null)
   const askNow = useRef(false)
   const [active, setActive] = useState(0)
+  const picked = useRef<string | undefined>(undefined) // the highlighted entry
+  picked.current = slash[active]?.text
+  const listedFor = useRef('') // the word the command list was last built for
   const [dropping, setDropping] = useState(false)
   const [spellBusy, setSpellBusy] = useState(false)
   const rapidOpen = useRapidAsk(s => s.open)
@@ -1186,8 +1308,12 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     if (slashCatalog) {
       atOpenRef.current = false
       setAtOpen(false)
-      setSlash(buildSlashItems(slashCatalog, slashRaw, OWN_SLASH_NAMES))
-      setActive(0)
+      const items = buildSlashItems(slashCatalog, slashRaw, OWN_SLASH_NAMES)
+      // Only the catalog changed (the session's took the global one's place): the highlight stays on its command, so Enter takes that one.
+      const kept = listedFor.current === slashRaw ? items.findIndex(i => i.text === picked.current) : -1
+      listedFor.current = slashRaw
+      setSlash(items)
+      setActive(Math.max(0, kept))
       // Respect the 1-hour TTL and warm per-session project-local skills quietly in the background (no-op while fresh).
       void useSlashCatalog.getState().ensure(sid)
       return
@@ -1250,8 +1376,11 @@ export function Composer({ pane = false }: { pane?: boolean }) {
       return true
     }, error => {
       lastSubmitError.current = String(error.message)
-      if (spoken === undefined) setText(typed, originKey)
-      if (draftKeyRef.current === originKey) setFailed(String(error.message))
+      // A new conversation's draft key moved to its session while the first message was on its way (`send` names it).
+      const key = error.sessionId && useChat.getState().sessionId === error.sessionId ? String(error.sessionId) : originKey
+      // Ahead of whatever was typed meanwhile, never over it.
+      if (spoken === undefined) setText(current => (current.trim() && current.trim() !== typed ? `${typed}\n${current}` : typed), key)
+      if (draftKeyRef.current === key || draftKeyRef.current === originKey) setFailed(String(error.message))
       return false
     }) // a failed send gives the text back to the conversation it started in
   }
@@ -1269,7 +1398,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
     setText(next.draft); setCaret(next.caret); setSlash([])
     box.current?.focus()
   }
-  const stopTurn = () => { if (!pane) useVoicePrefs.getState().clearPttSpeech(); void stop().catch(e => setFailed(`Stop failed: ${e.message}`)) }
+  const stopTurn = () => { if (!pane) useVoicePrefs.getState().clearPttSpeech(); if (dictation.state === 'recording' && dictation.mode === 'draft') dictation.stop(); void stop().catch(e => setFailed(`Stop failed: ${e.message}`)) }
   const blocked = steerBlock(text, attachments.length, Boolean(turn.prompt || turn.connection))
   // What Enter does while a reply runs: Hermes's busy input policy for text that can reach the reply, else queue.
   const enterDoes = busyAction(policy, blocked)
@@ -1375,7 +1504,9 @@ export function Composer({ pane = false }: { pane?: boolean }) {
         return
       }
     }
-    // The first Esc silences what is being read (the right column's voice: a pane's field leaves it alone), the next stops the reply.
+    // The first Esc ends a dictation; the next silences what is being read (the right column's voice: a pane's field leaves it alone), then stops the reply.
+    // Hold to talk sends what it hears, so there Esc throws the recording away.
+    if (event.key === 'Escape' && dictation.state === 'recording' && !(!pane && talk.prefs.conversation)) { event.preventDefault(); if (dictation.mode === 'send') dictation.cancel(); else dictation.stop(); return }
     if (event.key === 'Escape' && turn.busy && !text) { event.preventDefault(); if (!pane && isSpeaking()) stopSpeech(); else stopTurn(); return }
     // The keys of native Desktop: while a reply runs Enter follows Hermes's busy input policy (interrupt, steer or queue)
     // and Ctrl+Enter queues; with no reply running both send.
@@ -1490,6 +1621,14 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   }), [useChat])
   useEffect(() => { notifyStreamDeck() }, [dictation.state, talk.prefs.conversation, talk.loop.phase, talk.muted])
 
+  const attachBox = useRef<HTMLDivElement>(null)
+  const attachCount = useRef(attachments.length)
+  useLayoutEffect(() => {
+    const el = attachBox.current
+    if (el && attachments.length > attachCount.current) el.scrollTop = el.scrollHeight
+    attachCount.current = attachments.length
+  }, [attachments.length])
+
   const runSpellCheckAll = async () => {
     const snapshot = textRef.current
     const startMoved = moved.current
@@ -1536,6 +1675,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
   return (
     <div className="relative shrink-0">
       {turn.prompt ? <PromptCard key={turn.prompt.promptId} prompt={turn.prompt} /> : null}
+      {waiting ? <p role="status" className="mb-2 px-1 text-xs text-tx3">{waiting === 1 ? '1 more request waits' : `${waiting} more requests wait`} behind this one.</p> : null}
       {turn.connection && sessionId && !turn.prompt ? (
         <ConnectionCard
           key={turn.connection.opId}
@@ -1567,7 +1707,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
       {slash.length > 0 ? (
         <div ref={slashBox} className="menu-panel absolute bottom-full left-3 right-3 z-40 mb-1 max-h-[300px] overflow-y-auto" role="listbox" aria-label={atOpen ? 'Files and folders' : 'Commands'}>
           {slash.map((item, i) => (
-            <button key={`${item.kind ?? 'cmd'}:${item.text}`} type="button" role="option" aria-selected={i === active} data-active={i === active} className="menu-item" onMouseDown={e => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => complete(item)}>
+            <button key={`${item.kind ?? 'cmd'}:${item.text}`} type="button" role="option" aria-selected={i === active} data-active={i === active} className="menu-item" onMouseDown={e => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => complete(item)}>
               {atOpen
                 ? (item.kind === 'folder' ? <Folder size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /> : item.kind === 'file' ? <File size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /> : <AtSign size={14} strokeWidth={1.5} className="shrink-0 text-tx3" />)
                 : (item.kind === 'skill' ? <Sparkles size={13} strokeWidth={1.5} className="shrink-0 text-ac" /> : <Terminal size={13} strokeWidth={1.5} className="shrink-0 text-tx3" />)}
@@ -1594,25 +1734,26 @@ export function Composer({ pane = false }: { pane?: boolean }) {
         <QueueStrip />
         {actions.menu}
         {attachments.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-2">
+          <div ref={attachBox} className="mb-2 flex max-h-[40dvh] flex-wrap gap-2 overflow-y-auto overscroll-contain">
             {attachments.map((a, i) => {
-              const previewSrc = a.thumb || (a.image && a.path ? mediaUrl(a.path) : undefined)
+              // On another machine the path is a file over there: nothing here reads, opens or reveals it.
+              const previewSrc = a.thumb || (a.image && a.path && !elsewhere ? mediaUrl(a.path) : undefined)
               return (
                 <HoverPreview
                   key={a.path || `${a.name}:${a.size}:${i}`}
                   image={previewSrc}
-                  filePath={!previewSrc ? a.path : undefined}
+                  filePath={!previewSrc && !elsewhere ? a.path : undefined}
                   title={a.name}
-                  detail={[a.mime, a.size ? kb(a.size) : 'size unknown', a.path ? 'Click to open in canvas' : ''].filter(Boolean).join(' · ')}
+                  detail={[a.mime, a.size ? kb(a.size) : 'size unknown', a.path ? (elsewhere ? `On ${elsewhere}` : 'Click to open in canvas') : ''].filter(Boolean).join(' · ')}
                   className="num flex max-w-[230px] items-center gap-1.5 rounded-sm bg-sf2 py-1 pl-1 pr-1 text-xs text-tx2"
                 >
                   <button
                     type="button"
                     disabled={!a.path}
-                    onContextMenu={e => { if (a.path) actions.open(e, a.name, referenceFor(a.path, false), [...fileItems(a.path), 'line', { icon: X, label: 'Remove from the message', on: () => detach(i) }]) }}
+                    onContextMenu={e => { if (a.path) actions.open(e, a.name, referenceFor(a.path, false), [...(elsewhere ? [] : [...fileItems(a.path), 'line' as const]), { icon: X, label: 'Remove from the message', on: () => detach(i) }]) }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors enabled:hover:text-tx"
                     title={a.path ? `Open ${a.name} in a canvas tab` : a.name}
-                    onClick={() => { if (a.path) openFile(a.path) }}
+                    onClick={() => { if (a.path) openChatFile(a.path) }}
                   >
                     {previewSrc ? <img src={previewSrc} alt="" className="h-7 w-7 shrink-0 rounded-sm object-cover" />
                       : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-sunk text-xs uppercase tracking-wide text-tx3">{badge(a.name)}</span>}
@@ -1742,7 +1883,7 @@ export function Composer({ pane = false }: { pane?: boolean }) {
             </div>
           </div>
         </div>
-        {failed ? <p role="alert" className="flex items-center gap-2 pt-1 text-xs text-rk"><span className="min-w-0 flex-1">{failed}</span><button type="button" className="icon-btn !h-5 !w-5" aria-label="Dismiss" title="Hide this message" onClick={() => { setFailed(null); setDictationError(null); talk.clearError() }}><X size={12} strokeWidth={1.5} /></button></p> : null}
+        {failed ? <p role="alert" className="flex items-center gap-2 pt-1 text-xs text-rk"><span className="min-w-0 flex-1">{failed}</span>{dictation.state === 'failed' ? <button type="button" className="btn btn-quiet !h-5 shrink-0 !px-1.5 text-xs" title="Read the recording again" onClick={() => { setFailed(null); setDictationError(null); dictation.retry() }}>Retry</button> : null}<button type="button" className="icon-btn !h-5 !w-5" aria-label="Dismiss" title="Hide this message" onClick={() => { setFailed(null); setDictationError(null); talk.clearError(); if (dictation.state === 'failed') dictation.cancel() }}><X size={12} strokeWidth={1.5} /></button></p> : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5"><ModelControls onError={setFailed} /></div>
           <div className="ml-auto flex shrink-0 items-center gap-1">

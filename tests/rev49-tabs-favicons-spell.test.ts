@@ -12,7 +12,8 @@ describe('rev 49: browser tab favicons, far-right tab closing, and guest webview
 
   it('validates and selects safe favicon URLs (rejects file:, javascript:, remote http, huge data URLs)', () => {
     expect(isAllowedFaviconUrl('https://github.githubassets.com/favicons/favicon.svg')).toBe(true)
-    expect(isAllowedFaviconUrl('http://127.0.0.1:8080/favicon.ico')).toBe(true)
+    expect(isAllowedFaviconUrl('http://127.0.0.1:8080/favicon.ico')).toBe(false)
+    expect(isAllowedFaviconUrl('http://127.0.0.1:8080/favicon.ico', 'http://127.0.0.1:8080/page')).toBe(true)
     expect(isAllowedFaviconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true)
     expect(isAllowedFaviconUrl('http://insecure.example.com/favicon.ico')).toBe(false)
     expect(isAllowedFaviconUrl('file:///C:/Windows/win.ini')).toBe(false)

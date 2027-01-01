@@ -78,6 +78,17 @@ let openCardTouched = false
 
 const tabIsOpen = () => useTabs.getState().tabs.some(t => t.kind === 'kanban')
 
+// One read of a thing in flight and at most one owed after it (Desktop 5727bce3a9): an older answer never lands last, and
+// a stream of events neither restarts a slow read nor starves it.
+const flights = new Map<string, { now?: Promise<void>; next?: Promise<void> }>()
+function oneRead(key: string, read: () => Promise<void>): Promise<void> {
+  const running = flights.get(key)
+  if (running) return (running.next ??= running.now!.then(() => oneRead(key, read)))
+  const flight: { now?: Promise<void>; next?: Promise<void> } = {}
+  flights.set(key, flight)
+  return (flight.now = read().finally(() => { flights.delete(key) }))
+}
+
 export interface KanbanStoreState {
   boardSlug: string
   pinnedBoards: string[]
@@ -237,41 +248,45 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
     if (!api) return
     const slug = get().boardSlug || DEFAULT_BOARD
     const includeArchived = get().filters.archived
-    if (!silent && !get().board) set({ loading: true, error: null })
-    else set({ refreshing: true })
-    try {
-      const raw = await api.board(slug, includeArchived)
-      const data = normalizeBoard(raw) ?? { columns: [], tenants: [], assignees: [] }
-      // Drop stale response if user switched boards mid-flight
-      if ((get().boardSlug || DEFAULT_BOARD) !== slug) return
-      const prevCursor = seenEventByBoard.get(slug) ?? 0
-      if (typeof data.latest_event_id === 'number' && data.latest_event_id > prevCursor) {
-        seenEventByBoard.set(slug, data.latest_event_id)
+    // The answer for a board or an archive filter no longer on screen is dropped, a failure included.
+    const stale = () => (get().boardSlug || DEFAULT_BOARD) !== slug || get().filters.archived !== includeArchived
+    await oneRead(`board ${slug} ${includeArchived}`, async () => {
+      if (stale()) return
+      if (!silent && !get().board) set({ loading: true, error: null })
+      else set({ refreshing: true })
+      try {
+        const raw = await api.board(slug, includeArchived)
+        const data = normalizeBoard(raw) ?? { columns: [], tenants: [], assignees: [] }
+        if (stale()) return
+        const prevCursor = seenEventByBoard.get(slug) ?? 0
+        if (typeof data.latest_event_id === 'number' && data.latest_event_id > prevCursor) {
+          seenEventByBoard.set(slug, data.latest_event_id)
+        }
+        // A selected card that left the board is let go, so the count never names cards an action would miss.
+        const alive = new Set(data.columns.flatMap(c => c.tasks.map(t => t.id)))
+        const kept = get().selected.filter(id => alive.has(id))
+        set({
+          board: data,
+          ...(kept.length === get().selected.length ? {} : { selected: kept }),
+          counts: computeBoardCounts(data),
+          loading: false,
+          refreshing: false,
+          error: null,
+          lastUpdatedAt: Date.now(),
+        })
+      } catch (err) {
+        if (stale()) return
+        // If saved board slug was deleted/archived elsewhere, recover gracefully to default board
+        const msg = errorDetail(err)
+        if (slug !== DEFAULT_BOARD && /404|not found|unknown board/i.test(msg)) {
+          try { localStorage.setItem(BOARD_KEY, DEFAULT_BOARD) } catch { /* ignore */ }
+          set({ boardSlug: DEFAULT_BOARD, loading: false, refreshing: false })
+          void get().refreshBoard(false)
+          return
+        }
+        set({ loading: false, refreshing: false, error: msg })
       }
-      // A selected card that left the board is let go, so the count never names cards an action would miss.
-      const alive = new Set(data.columns.flatMap(c => c.tasks.map(t => t.id)))
-      const kept = get().selected.filter(id => alive.has(id))
-      set({
-        board: data,
-        ...(kept.length === get().selected.length ? {} : { selected: kept }),
-        counts: computeBoardCounts(data),
-        loading: false,
-        refreshing: false,
-        error: null,
-        lastUpdatedAt: Date.now(),
-      })
-    } catch (err) {
-      // If saved board slug was deleted/archived elsewhere, recover gracefully to default board
-      const msg = errorDetail(err)
-      if (slug !== DEFAULT_BOARD && /404|not found|unknown board/i.test(msg)) {
-        try { localStorage.setItem(BOARD_KEY, DEFAULT_BOARD) } catch { /* ignore */ }
-        set({ boardSlug: DEFAULT_BOARD, loading: false, refreshing: false })
-        void get().refreshBoard(false)
-        return
-      }
-      if ((get().boardSlug || DEFAULT_BOARD) !== slug) return
-      set({ loading: false, refreshing: false, error: msg })
-    }
+    })
   },
 
   async refreshMeta() {
@@ -294,22 +309,26 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   },
 
   async refreshBoards() {
-    try { set({ boards: (await window.kanban?.boards())?.boards ?? get().boards }) } catch { /* the switcher keeps its last list */ }
+    await oneRead('boards', async () => {
+      try { set({ boards: (await window.kanban?.boards())?.boards ?? get().boards }) } catch { /* the switcher keeps its last list */ }
+    })
   },
 
   async refreshTelemetry() {
     const api = window.kanban
     if (!api) return
     const slug = get().boardSlug || DEFAULT_BOARD
-    const [diagsRes, workersRes] = await Promise.allSettled([
-      api.diagnostics(slug),
-      api.activeWorkers(slug),
-    ])
-    const patch: Partial<KanbanStoreState> = {}
-    if ((get().boardSlug || DEFAULT_BOARD) !== slug) return
-    if (diagsRes.status === 'fulfilled') patch.diagnostics = diagsRes.value
-    if (workersRes.status === 'fulfilled') patch.workers = workersRes.value.workers ?? []
-    set(patch)
+    await oneRead(`telemetry ${slug}`, async () => {
+      const [diagsRes, workersRes] = await Promise.allSettled([
+        api.diagnostics(slug),
+        api.activeWorkers(slug),
+      ])
+      const patch: Partial<KanbanStoreState> = {}
+      if ((get().boardSlug || DEFAULT_BOARD) !== slug) return
+      if (diagsRes.status === 'fulfilled') patch.diagnostics = diagsRes.value
+      if (workersRes.status === 'fulfilled') patch.workers = workersRes.value.workers ?? []
+      set(patch)
+    })
   },
 
   async refreshAll() {
@@ -397,8 +416,8 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
         }
       }
       if (get().openTaskId === ev.task_id) openCardTouched = true
-      if (refreshDebounce) clearTimeout(refreshDebounce)
-      refreshDebounce = setTimeout(() => {
+      // Not restarted by later events: agents writing steadily would push the read back for ever.
+      refreshDebounce ??= setTimeout(() => {
         refreshDebounce = null
         void get().refreshBoard(true)
         if (tabIsOpen()) { void get().refreshTelemetry(); void get().refreshBoards() }
@@ -413,19 +432,8 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   },
 
   async primeCounts() {
-    const api = window.kanban
-    if (!api) return
-    try {
-      const slug = get().boardSlug || DEFAULT_BOARD
-      const raw = await api.board(slug, false)
-      const data = normalizeBoard(raw)
-      if (!data) return
-      if (typeof data.latest_event_id === 'number') {
-        seenEventByBoard.set(slug, Math.max(seenEventByBoard.get(slug) ?? 0, data.latest_event_id))
-      }
-      set({ board: data, counts: computeBoardCounts(data), lastUpdatedAt: Date.now() })
-      get().startStream()
-    } catch { /* gateway may still be starting */ }
+    await get().refreshBoard(true)
+    if (get().board) get().startStream() // not before a read succeeded: the gateway may still be starting
   },
 }))
 

@@ -98,7 +98,7 @@ describe('buildSlashItems', () => {
     expect(names).toContain('status')
     expect(names).toContain('compact')
     expect(names).toContain('ponytail')
-    expect(names).not.toContain('model') // slash_exec: false and not in OWN_SLASH_NAMES
+    expect(names).toContain('model') // handled natively now: listed in /
     expect(names).not.toContain('bundled-unused') // pruned while browsing bare /
     // Skills appear sorted by usage descending: obsidian (12) before arxiv (4)
     expect(names.indexOf('obsidian')).toBeLessThan(names.indexOf('arxiv'))
@@ -112,8 +112,8 @@ describe('buildSlashItems', () => {
 
     const res = buildSlashItems(SAMPLE_CATALOG, '/res', OWN_SLASH_NAMES)
     expect(res.map(i => i.text)).toContain('reset')
-    // Non-runnable alias (/model-alias -> /model, slash_exec: false) must stay filtered out.
-    expect(buildSlashItems(SAMPLE_CATALOG, '/model-al', OWN_SLASH_NAMES)).toEqual([])
+    // An alias of a command handled natively is searchable too.
+    expect(buildSlashItems(SAMPLE_CATALOG, '/model-al', OWN_SLASH_NAMES).map(i => i.text)).toEqual(['model-alias'])
 
     const unused = buildSlashItems(SAMPLE_CATALOG, '/bundled', OWN_SLASH_NAMES)
     expect(unused.map(i => i.text)).toEqual(['bundled-unused'])
@@ -298,7 +298,7 @@ describe('Composer slash menu reliability', () => {
       if (method === 'complete.slash') {
         return Promise.resolve({
           items: [
-            { text: '/model', display: '/model', meta: 'Blocked CLI command', kind: 'command' },
+            { text: '/exit', display: '/exit', meta: 'Blocked CLI command', kind: 'command' },
             { text: '/logs', display: '/logs', meta: 'Show logs', kind: 'command' }
           ]
         })

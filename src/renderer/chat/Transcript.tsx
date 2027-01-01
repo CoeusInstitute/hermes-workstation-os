@@ -1,33 +1,40 @@
-import { ArrowDown, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, Pin, PinOff, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, TextCursor, Undo2, Volume2, X } from 'lucide-react'
+import { withoutLineReference } from '@hermes/shared/file-url'
+import { ArrowDown, CalendarClock, Check, ChevronRight, Clock, Copy, CornerDownRight, ExternalLink, GitBranch, Hammer, Hourglass, Image as ImageIcon, ListTree, Loader, MessageCircleQuestion, Pencil, PenLine, Pin, PinOff, RefreshCw, RotateCcw, Sparkles, Square, Target, Terminal, TextCursor, Undo2, Volume2, X } from 'lucide-react'
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { create } from 'zustand'
 import { asWindowsPath, deliveredFiles, isFilePath, mediaUrl, viewerFor, withoutDeliveries } from '../../shared/canvasFiles'
 import { extractUserAttachments, resolveSessionFiles, type UserAttachmentItem } from '../../shared/sessionFiles'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { HoverPreview } from '../ui/HoverPreview'
 import { LinkContextMenu, type LinkMenuTarget, resolveLinkTarget, safeMarkdownUrl } from '../ui/LinkContextMenu'
 import { Menu } from '../ui/Menu'
+import { remarkWindowsPaths } from '../ui/windowsPaths'
 import { useTwoClick } from '../ui/twoClick'
+import { ipcMessage } from '../ui/ipcMessage'
+import { useInstances } from '../sessions/useInstances'
 import { useSessions } from '../sessions/useSessions'
 import { FileIcon, fileTypeMeta } from '../viewport/fileIcon'
-import { openFile, openWeb } from '../viewport/useTabs'
+import { openWeb } from '../viewport/useTabs'
 import { useFolds } from './folds'
-import { branchable, rewindable } from './history'
+import { branchable, failedQuestion, rewindable } from './history'
 import { actionBlock, heldShown } from './messageActions'
 import { type Now, nowOf } from './nowLine'
 import { waitsAtHermes } from './queue'
 import type { HeldStatus, ToolRow, TurnState } from './reduceTurn'
+import { openChatFile, otherMachine, useElsewhere } from './remoteFile'
 import { diagramSource, MdQuote, RichDiagram, StreamingContext } from './richMarkdown'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { splitLeadingSlash, useSlashCatalog } from './slashCatalog'
+import { ModelPicker, useModelCatalog } from './ModelMenus'
 import { formatDuration, formatStamp } from './stamp'
 import { StepIcon } from './stepIcon'
 import { speak, stop as stopSpeech, useSpeech } from './speech'
-import { diffStat, toolText } from './toolLines'
-import { buildFlow, changedFiles, cleanUserPrompt, isGoalStep, latestThought, liveSeq, processLines, reviewParts, storedSeq, stripAttachedContext, stripWorkstationTag, thoughtNow, thoughtParts, thoughtTitle } from './transcriptLogic'
+import { diffStat, type SavedJob, toolText } from './toolLines'
+import { buildFlow, changedFiles, cleanUserPrompt, DELIVERED_KINDS, deliveredText, isGoalStep, latestThought, liveSeq, processLines, reviewParts, storedSeq, stripAttachedContext, stripWorkstationTag, thoughtNow, thoughtParts, thoughtTitle } from './transcriptLogic'
 import { excerptForPin, pinKeyForRow, useTurnPins } from './turnPins'
-import { OWN_SLASH_NAMES, type Row } from './useChat'
+import { OWN_SLASH_NAMES, type Row, sentHere } from './useChat'
 import { focusCompose, useChatStore } from './ChatContext'
 import { useOpenTabs } from '../sessions/openTabs'
 import { hostOf, useHost } from '../ui/host'
@@ -57,17 +64,20 @@ function Copyable({ children, label }: { children: React.ReactNode; label: strin
 }
 
 const LinkMenuContext = createContext<((target: LinkMenuTarget, event: React.MouseEvent) => void) | null>(null)
+// The conversation's working folder: what a relative file link is relative to.
+const FolderContext = createContext<string | undefined>(undefined)
 
 function MdLink(props: any) {
   const openMenu = useContext(LinkMenuContext)
-  const target = resolveLinkTarget(typeof props.href === 'string' ? props.href : null)
+  const folder = useContext(FolderContext)
+  const target = resolveLinkTarget(typeof props.href === 'string' ? props.href : null, folder)
   return (
     <a
       {...props}
       target="_blank"
       rel="noreferrer"
       onClick={(e: React.MouseEvent<HTMLAnchorElement>) => {
-        if (target?.kind === 'file') { e.preventDefault(); openFile(target.path) }
+        if (target?.kind === 'file') { e.preventDefault(); openChatFile(target.path) }
       }}
       onContextMenu={(e: React.MouseEvent<HTMLAnchorElement>) => {
         if (!target || !openMenu) return
@@ -80,12 +90,13 @@ function MdLink(props: any) {
 
 function MdCode({ node: _node, className, children, ...rest }: any) {
   const openMenu = useContext(LinkMenuContext)
-  const path = !className && typeof children === 'string' && isFilePath(children) ? asWindowsPath(children) : null
+  const bare = !className && typeof children === 'string' ? withoutLineReference(children) ?? children : '' // `main.py:42` opens main.py
+  const path = isFilePath(bare) ? asWindowsPath(bare) : null
   return path ? (
     <code {...rest} role="link" tabIndex={0} title="Open this file in the canvas (Enter). Right-click for file actions." className="cursor-pointer hover:underline"
-      onClick={() => openFile(path)}
+      onClick={() => openChatFile(path)}
       onContextMenu={(e: React.MouseEvent) => { if (!openMenu) return; e.preventDefault(); openMenu({ kind: 'file', path }, e) }}
-      onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter') openFile(path) }}>
+      onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter') openChatFile(path) }}>
       {children}
     </code>
   ) : <code className={className} {...rest}>{children}</code>
@@ -149,13 +160,15 @@ function FileChip({ path }: { path: string }) {
   const name = path.split(/[\\/]/).pop() ?? path
   const folder = parentFolderLabel(path)
   const onMenu = (e: React.MouseEvent) => { if (!openMenu) return; e.preventDefault(); openMenu({ kind: 'file', path }, e) }
+  // Another machine's file: nothing is read from this computer under its path, so no picture, player or preview.
+  const remote = useElsewhere(s => s.name)
 
-  if (meta.viewer === 'image' && !imgBroken) {
+  if (meta.viewer === 'image' && !imgBroken && !remote) {
     const src = mediaUrl(path)
     return (
       <HoverPreview className="inline-flex max-w-full" image={src} title={path} detail="Opens full size in canvas · Right-click for file actions">
         <button type="button" data-file-chip data-file-kind="image" className="file-thumb-card w-full max-w-[300px] text-left"
-          onClick={() => openFile(path)} onContextMenu={onMenu}>
+          onClick={() => openChatFile(path)} onContextMenu={onMenu}>
           <div className="flex max-h-[200px] min-h-[72px] w-full items-center justify-center overflow-hidden bg-sunk/60">
             <img src={src} alt={name} loading="lazy" className="max-h-[200px] w-full object-contain" onError={() => setImgBroken(true)} />
           </div>
@@ -169,7 +182,7 @@ function FileChip({ path }: { path: string }) {
     )
   }
 
-  if (meta.viewer === 'media') {
+  if (meta.viewer === 'media' && !remote) {
     const src = mediaUrl(path)
     return (
       <div data-file-chip data-file-kind={meta.isAudio ? 'audio' : 'video'} className="file-thumb-card w-full max-w-[320px]" onContextMenu={onMenu}>
@@ -183,7 +196,7 @@ function FileChip({ path }: { path: string }) {
           </div>
         )}
         <button type="button" className="flex items-center gap-2 px-2.5 py-1.5 text-left text-xs text-tx2 transition-colors hover:text-tx"
-          onClick={() => openFile(path)} title={`${path} — Open in canvas`}>
+          onClick={() => openChatFile(path)} title={`${path} — Open in canvas`}>
           <FileIcon path={path} size={13} className="shrink-0 text-nu" />
           <span className="min-w-0 flex-1 truncate text-tx">{name}</span>
           <span className="shrink-0 text-tx3">Open in canvas</span>
@@ -193,17 +206,17 @@ function FileChip({ path }: { path: string }) {
   }
 
   return (
-    <HoverPreview className="inline-flex max-w-full" image={meta.viewer === 'image' && !imgBroken ? mediaUrl(path) : undefined} filePath={meta.viewer !== 'image' || imgBroken ? path : undefined} title={path} detail="Opens in canvas · Right-click for file actions">
+    <HoverPreview className="inline-flex max-w-full" image={!remote && meta.viewer === 'image' && !imgBroken ? mediaUrl(path) : undefined} filePath={!remote && (meta.viewer !== 'image' || imgBroken) ? path : undefined} title={path} detail={remote ? `On ${remote}` : 'Opens in canvas · Right-click for file actions'}>
       <button type="button" data-file-chip data-file-kind="file" data-file-ext={meta.ext || 'file'}
         className="file-thumb-card flex-row items-center gap-2.5 px-2 py-2 text-left max-w-full min-w-[190px]"
-        onClick={() => openFile(path)} onContextMenu={onMenu}>
+        onClick={() => openChatFile(path)} onContextMenu={onMenu}>
         <span className="file-badge" data-tone={meta.tone} aria-hidden="true">
           <FileIcon path={path} size={14} className="mb-0.5 shrink-0" />
           <span>{meta.label}</span>
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm text-tx">{name}</span>
-          <span className="block truncate text-xs text-tx3">{folder ? `${folder} · Open in canvas` : 'Open in canvas'}</span>
+          <span className="block truncate text-xs text-tx3">{remote ? `On ${remote}` : folder ? `${folder} · Open in canvas` : 'Open in canvas'}</span>
         </span>
       </button>
     </HoverPreview>
@@ -214,20 +227,62 @@ const Prose = memo(({ text, streaming = false }: { text: string; streaming?: boo
   const files = deliveredFiles(text)
   return (
     <>
-      <div className={`prose-hw ${streaming ? '[&>*:last-child]:stream-caret' : ''}`}><StreamingContext.Provider value={streaming}><Markdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl} components={MD_COMPONENTS}>{files.length ? withoutDeliveries(text) : text}</Markdown></StreamingContext.Provider></div>
+      <div className={`prose-hw ${streaming ? '[&>*:last-child]:stream-caret' : ''}`}><StreamingContext.Provider value={streaming}><Markdown remarkPlugins={[remarkGfm, remarkWindowsPaths]} urlTransform={safeMarkdownUrl} components={MD_COMPONENTS}>{files.length ? withoutDeliveries(text) : text}</Markdown></StreamingContext.Provider></div>
       {files.length ? <div className="mt-2 flex flex-wrap gap-2">{files.map(path => <FileChip key={path} path={path} />)}</div> : null}
     </>
   )
 })
 
-export function ToolLine({ text, name, diff, state, wrap = false }: { text: string; name?: string; diff?: string | null; state?: ToolRow['status']; /** Show the whole line on as many lines as it needs, instead of cutting it at the edge. */ wrap?: boolean }) {
+export function ToolLine({ text, name, diff, state, wrap = false, unsure = false, progress }: { text: string; name?: string; diff?: string | null; state?: ToolRow['status']; /** Show the whole line on as many lines as it needs, instead of cutting it at the edge. */ wrap?: boolean; /** An app call that may have run although it failed. */ unsure?: boolean; /** An MCP tool's own progress while it runs. */ progress?: ToolRow['progress'] }) {
   const stat = diffStat(diff)
+  const how = state === 'running' && progress ? progress.message || (progress.percent !== undefined ? `${progress.percent}%` : '') : ''
   // The icon says what kind of work the call is; its colour says how it stands: accent and pulsing while it runs, red when it failed.
   return (
     <div className={`proc tool-line ml-[5px] flex gap-2 border-l pl-2 ${wrap ? 'items-start' : 'items-center'} ${state === 'running' ? 'border-ac text-tx' : state === 'failed' ? 'border-rk/50 text-rk' : 'border-ln text-tx3'}`} data-step={state === 'running' ? 'now' : undefined} title={state === 'failed' ? 'This step failed' : state === 'running' ? 'This action is running now' : undefined}>
       <StepIcon name={name} className={`${wrap ? 'mt-[2px]' : ''} ${state === 'running' ? 'animate-pulse text-ac' : ''}`} />
       <span className={`min-w-0 ${wrap ? 'whitespace-pre-wrap break-words' : 'truncate'}`}>{text}</span>
+      {how ? <span className="num max-w-[45%] shrink-0 truncate text-tx2" data-tool-progress title={how}>{how}</span> : null}
       {stat ? <span className="shrink-0"><span className="text-ps">+{stat.added}</span> <span className="text-rk">-{stat.removed}</span></span> : null}
+      {unsure ? <span className="shrink-0 text-ng" title="No answer came back, so this may already have happened in the app. If it changes something there, check before trying again.">May have run: check before retrying</span> : null}
+    </div>
+  )
+}
+
+/** Schedules taken back in this window, by job id: the same job is drawn again by the rows kept after its turn. */
+export const useUndone = create<Record<string, 'removing' | 'removed' | { error: string }>>(() => ({}))
+/** Drops the undo marks of jobs no row holds any more (a row that left the conversation cannot show its Undo again). */
+export function pruneUndone(alive: Iterable<string>): void {
+  const keep = new Set(alive)
+  useUndone.setState(state => Object.fromEntries(Object.entries(state).filter(([id]) => keep.has(id))), true)
+}
+
+/** A job Hermes saved without a card, with the way to take it back. Below the tree, so a folded stretch of work never hides it. */
+function SavedJobLine({ job }: { job: SavedJob }) {
+  const useChat = useChatStore()
+  const sessionId = useChat(s => s.sessionId)
+  // The delete goes to this computer's Hermes: a job another machine saved is not offered here.
+  const local = useInstances(s => s.activeId === 'local')
+  const state = useUndone(s => s[job.jobId])
+  const two = useTwoClick()
+  const armed = two.armed === job.jobId
+  const undo = () => {
+    if (!two.confirm(job.jobId) || !sessionId) return
+    useUndone.setState({ [job.jobId]: 'removing' })
+    window.ops.cronUndo(job.jobId, sessionId).then(
+      () => useUndone.setState({ [job.jobId]: 'removed' }),
+      error => useUndone.setState({ [job.jobId]: { error: ipcMessage(error) } }))
+  }
+  return (
+    <div className="proc flex min-w-0 flex-wrap items-center gap-2 text-xs text-tx3" data-saved-job={job.jobId}>
+      <CalendarClock size={12} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">Saved a schedule{job.name ? `: ${job.name}` : ''}</span>
+      {state === 'removed' ? <span className="text-tx2">Removed</span> : local && sessionId ? (
+        <button type="button" className={`btn btn-quiet !h-6 !px-1.5 text-xs ${armed ? '!text-rk' : ''}`} disabled={state === 'removing'}
+          title={state === 'removing' ? 'Hermes is removing it' : armed ? 'Click again to remove this schedule' : 'Remove the schedule Hermes saved without asking. Takes a second click.'} onClick={undo}>
+          {armed ? 'Remove this schedule?' : 'Undo'}
+        </button>
+      ) : null}
+      {typeof state === 'object' ? <span role="alert" className="text-rk">Not removed: {state.error}</span> : null}
     </div>
   )
 }
@@ -263,7 +318,7 @@ function Thought({ text, live = false }: { text: string; live?: boolean }) {
   )
 }
 
-interface TreeTool { key: string | number; text: string; name?: string; diff?: string | null; state?: ToolRow['status'] }
+interface TreeTool { key: string | number; text: string; name?: string; diff?: string | null; state?: ToolRow['status']; progress?: ToolRow['progress']; saved?: SavedJob; unsure?: boolean }
 interface TreeBranch { key: string | number; thought: string | null; tools: TreeTool[]; /** Its thought is the step still streaming. */ live?: boolean }
 const counted = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '')
 
@@ -272,6 +327,7 @@ const counted = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? '' : 
 function ProcessTree({ branches, folded, onToggle, now }: { branches: TreeBranch[]; folded: boolean; onToggle(): void; now?: string | null }) {
   const tools = branches.flatMap(b => b.tools)
   const failed = tools.filter(t => t.state === 'failed').length
+  const unsure = tools.filter(t => t.unsure).length
   const counts = [counted(branches.filter(b => b.thought !== null).length, 'thought'), counted(tools.length, 'action')].filter(Boolean).join(' · ')
   return (
     <div className="proc rounded-md bg-sf/40 px-2 py-1" data-process={folded ? 'folded' : 'open'}>
@@ -280,6 +336,7 @@ function ProcessTree({ branches, folded, onToggle, now }: { branches: TreeBranch
         <ListTree size={12} strokeWidth={1.5} className={`shrink-0 ${now ? 'animate-pulse text-ac' : ''}`} />
         <span className="num shrink-0">{counts}</span>
         {failed ? <span className="num shrink-0 text-rk">· {failed} failed</span> : null}
+        {unsure ? <span className="num shrink-0 text-ng">· {unsure} may have run</span> : null}
         {now && folded ? <span className="num min-w-0 truncate text-tx" data-step="now">· {now}</span> : null}
         <ChevronRight size={12} strokeWidth={1.5} className={`shrink-0 transition-transform ${folded ? '' : 'rotate-90'}`} />
       </button>
@@ -288,7 +345,7 @@ function ProcessTree({ branches, folded, onToggle, now }: { branches: TreeBranch
           {branches.map(branch => (
             <div key={branch.key} className="flow-tight">
               {branch.thought !== null ? <Thought text={branch.thought} live={branch.live} /> : null}
-              {branch.tools.map(t => <ToolLine key={t.key} text={t.text} name={t.name} diff={t.diff} state={t.state} />)}
+              {branch.tools.map(t => <ToolLine key={t.key} text={t.text} name={t.name} diff={t.diff} state={t.state} progress={t.progress} unsure={t.unsure} />)}
             </div>
           ))}
         </div>
@@ -299,9 +356,10 @@ function ProcessTree({ branches, folded, onToggle, now }: { branches: TreeBranch
 
 /** A block that would take one or two lines inline stays inline; anything longer is one tree line. */
 function Process({ branches, folded, onToggle, now }: { branches: TreeBranch[]; folded: boolean; onToggle(): void; now?: string | null }) {
-  if (processLines(branches) >= 3) return <ProcessTree branches={branches} folded={folded} onToggle={onToggle} now={now} />
+  const saved = branches.flatMap(b => b.tools).map(t => (t.saved ? <SavedJobLine key={`s${t.key}`} job={t.saved} /> : null))
+  if (processLines(branches) >= 3) return <><ProcessTree branches={branches} folded={folded} onToggle={onToggle} now={now} />{saved}</>
   // Inline, a thought still streaming is not drawn: the strip right under the conversation holds it, and one line more here would only repeat it.
-  return <>{branches.flatMap(b => [...(b.thought !== null && !b.live ? [<Thought key={`t${b.key}`} text={b.thought} />] : []), ...b.tools.map(t => <ToolLine key={t.key} text={t.text} name={t.name} diff={t.diff} state={t.state} />)])}</>
+  return <>{branches.flatMap(b => [...(b.thought !== null && !b.live ? [<Thought key={`t${b.key}`} text={b.thought} />] : []), ...b.tools.map(t => <ToolLine key={t.key} text={t.text} name={t.name} diff={t.diff} state={t.state} progress={t.progress} unsure={t.unsure} />)])}{saved}</>
 }
 
 /** A stored block, folded until opened. */
@@ -323,6 +381,24 @@ function CopyButton({ text, label = 'Copy this response' }: { text: string; labe
 const Marker = ({ text }: { text: string }) => (
   <div className="flex items-center gap-3 py-1"><div className="divider flex-1" /><span className="text-xs text-tx3">{text}</span><div className="divider flex-1" /></div>
 )
+
+/** A delivered result (background process, Kanban card, sub-agent): the marker opens to what came in, folded until then. */
+function DeliveredRow({ label, text }: { label: string; text: string }) {
+  return (
+    <details className="group" data-delivered>
+      <summary className="flex cursor-pointer select-none list-none items-center gap-3 py-1" title="Show or hide what was delivered">
+        <div className="divider min-w-6 flex-1" />
+        <span className="flex min-w-0 items-center gap-1 text-xs text-tx3"><span className="line-clamp-2 text-center">{label}</span><ChevronRight size={12} strokeWidth={1.5} className="shrink-0 transition-transform group-open:rotate-90" /></span>
+        <div className="divider min-w-6 flex-1" />
+      </summary>
+      <pre className="num max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded bg-sunk px-3 py-2 text-xs text-tx2">{text}</pre>
+    </details>
+  )
+}
+
+/** Why a stored turn failed, as Hermes kept it on the row that closes it (Desktop's `failedTurnError`). Empty for a turn that was only stopped. */
+export const storedFailure = (row: Row | undefined): string =>
+  row?.display_kind === 'failed_turn' ? (row.display_metadata?.error?.trim() || row.display_metadata?.error_surface?.code || '') : ''
 
 const MARKERS: Record<string, string> = { failed_turn: 'This turn was stopped before it finished', async_delegation_complete: 'A sub-agent finished', process_complete: 'A background process finished' }
 
@@ -384,7 +460,7 @@ function ChangedFiles({ rows }: { rows: Row[] }) {
         {files.map(file => (
           <button key={file.path} type="button" disabled={!local(file.path)} title={local(file.path) ? `Open this file in the canvas: ${file.path}. Right-click for file actions.` : `Cannot open ${file.path} in the canvas: only files with a full Windows path can be opened`}
             className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs text-tx2 transition-colors enabled:hover:bg-sf3 enabled:hover:text-tx"
-            onClick={() => openFile(file.path)}
+            onClick={() => openChatFile(file.path)}
             onContextMenu={e => { if (!local(file.path) || !openMenu) return; e.preventDefault(); openMenu({ kind: 'file', path: file.path }, e) }}>
             <FileIcon path={file.path} size={13} />
             <span className="min-w-0 flex-1 truncate">{file.name}</span>
@@ -522,17 +598,18 @@ function SettledClarifyCard({ items }: { items: SettledClarifyItem[] }) {
 }
 
 function UserFileThumb({ item, openMenu }: { item: UserAttachmentItem; openMenu: ((target: LinkMenuTarget, event: React.MouseEvent) => void) | null }) {
+  const remote = useElsewhere(s => s.name)
   const meta = fileTypeMeta(item.path)
   const folder = parentFolderLabel(item.path)
   return (
-    <HoverPreview className="inline-flex max-w-full" filePath={item.local ? item.path : undefined} title={item.path} detail={item.local ? 'Open in canvas · Right-click for file actions' : 'Attached file reference'}>
+    <HoverPreview className="inline-flex max-w-full" filePath={item.local && !remote ? item.path : undefined} title={item.path} detail={item.local ? 'Open in canvas · Right-click for file actions' : 'Attached file reference'}>
       <button
         type="button"
         data-user-file
         data-file-ext={meta.ext || 'file'}
         disabled={!item.local}
         className="file-thumb-card flex-row items-center gap-2 px-1.5 py-1.5 text-left max-w-[230px]"
-        onClick={() => { if (item.local) openFile(item.path) }}
+        onClick={() => { if (item.local) openChatFile(item.path) }}
         onContextMenu={e => { if (!item.local || !openMenu) return; e.preventDefault(); openMenu({ kind: 'file', path: item.path }, e) }}
         title={item.name}
       >
@@ -551,7 +628,8 @@ function UserFileThumb({ item, openMenu }: { item: UserAttachmentItem; openMenu:
 
 function UserImageThumb({ item, openMenu }: { item: UserAttachmentItem; openMenu: ((target: LinkMenuTarget, event: React.MouseEvent) => void) | null }) {
   const [imgState, setImgState] = useState<'media' | 'thumb' | 'broken'>('media')
-  const mediaSrc = item.local ? mediaUrl(item.path) : undefined
+  const remote = useElsewhere(s => s.name)
+  const mediaSrc = item.local && !remote ? mediaUrl(item.path) : undefined
   const src = imgState === 'media' ? (mediaSrc ?? item.thumb) : imgState === 'thumb' ? item.thumb : undefined
   if (!src || imgState === 'broken') return <UserFileThumb item={item} openMenu={openMenu} />
   return (
@@ -561,7 +639,7 @@ function UserImageThumb({ item, openMenu }: { item: UserAttachmentItem; openMenu
         data-user-image
         disabled={!item.local}
         className="overflow-hidden rounded border border-ln/80 bg-sunk/60 transition-opacity hover:opacity-90"
-        onClick={() => { if (item.local) openFile(item.path) }}
+        onClick={() => { if (item.local) openChatFile(item.path) }}
         onContextMenu={e => { if (!item.local || !openMenu) return; e.preventDefault(); openMenu({ kind: 'file', path: item.path }, e) }}
         title={item.name}
       >
@@ -634,6 +712,8 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
   }, [cleanText, row.display_kind, slashCatalog])
   const stamp = formatStamp(row.timestamp)
   const stored = rewindable(row)
+  // A turn Hermes kept for show only (stopped before it started, or refused): greyed, with the reason it gave.
+  const refused = row.display_kind === 'content_refused' ? (row.display_metadata as { content_refused?: { notice?: string } } | undefined)?.content_refused?.notice || 'Hermes did not process this message.' : ''
   const block = actionBlock(busy, waiting)
   const run = (task: () => Promise<unknown>) => {
     setError('')
@@ -690,7 +770,7 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
         </div>
       ) : (
         <div className="relative max-w-[85%]">
-          <div className={`whitespace-pre-wrap rounded-lg bg-sf2 px-3 py-2 text-sm text-tx [overflow-wrap:anywhere] ${isPinned ? 'ring-1 ring-ac/50' : ''}`}>
+          <div className={`whitespace-pre-wrap rounded-lg bg-sf2 px-3 py-2 text-sm text-tx [overflow-wrap:anywhere] ${isPinned ? 'ring-1 ring-ac/50' : ''} ${refused ? 'opacity-60' : ''}`}>
             {isPinned ? <Pin size={10} strokeWidth={1.8} className="float-right ml-1.5 mt-0.5 text-ac" aria-label="Pinned message" /> : null}
             <UserAttachmentsStrip images={allImages} files={allFiles} hasText={Boolean(cleanText)} openMenu={openMenu} />
             {leadingSlash ? (
@@ -720,19 +800,31 @@ function UserMessage({ row, index }: { row: Row; index: number }) {
           </div>
         </div>
       )}
+      {refused ? <p className="mt-2 max-w-[85%] text-xs text-tx3" data-refused>{refused}</p> : null}
       {error ? <p role="alert" className="max-w-[85%] text-xs text-rk">{error}</p> : null}
     </div>
   )
 }
 
+/** Rows with a kind that are still words a person wrote, so they read as a message (Desktop draws them as the user's): a skill turn,
+ *  a steer, a turn kept for show only, and a peer's message its producer declared as the user's. */
+const isSaid = (row: Row): boolean => row.role === 'user' && (['skill_invocation', 'steer', 'content_refused'].includes(row.display_kind ?? '')
+  || (row.display_kind === 'internal_notification' && (row.display_metadata as { presentation?: string } | undefined)?.presentation === 'user'))
+
 const StoredRow = memo(function StoredRow({ row, index }: { row: Row; index: number }) {
   if (row.row_kind === 'compaction') return <Marker text="Earlier conversation compacted" />
   if (row.role === 'review') return <ReviewNote row={row} />
-  // A stored `/skill ...` user turn carries `display_kind: 'skill_invocation'`: render it as the user's message with its skill chip, never a generic marker.
-  if (row.role === 'user' && row.display_kind === 'skill_invocation') return <UserMessage row={row} index={index} />
+  if (isSaid(row)) return <UserMessage row={row} index={index} />
   // A turn the gateway started itself (a finished sub-agent, a background process): a marker, never a user bubble.
   if (row.display_kind === 'plugin_card') { const text = row.display_metadata?.display_text ?? row.text ?? ''; return text.trim() ? <div className="card px-3 py-2" data-plugin-card><Prose text={text} /></div> : null }
-  if (row.display_kind) return row.display_kind === 'hidden' ? null : <Marker text={row.display_metadata?.display_text ?? MARKERS[row.display_kind] ?? row.display_kind.replace(/_/g, ' ')} />
+  if (row.display_kind) {
+    if (row.display_kind === 'hidden') return null
+    const failure = storedFailure(row)
+    if (failure) return <p className="text-sm text-rk [overflow-wrap:anywhere]" data-failed-turn>This turn failed: {failure}</p>
+    const label = row.display_metadata?.display_text ?? MARKERS[row.display_kind] ?? row.display_kind.replace(/_/g, ' ')
+    const result = DELIVERED_KINDS.has(row.display_kind) ? deliveredText(row.text ?? '') : ''
+    return result ? <DeliveredRow label={label} text={result} /> : <Marker text={label} />
+  }
   if (row.role === 'tool') {
     if (row.name === 'clarify') {
       const settled = parseSettledClarify(row.content)
@@ -928,7 +1020,7 @@ function LiveTurn({ turn, now }: { turn: TurnState; now: Now | null }) {
   const flow = buildFlow(liveSeq(turn.steps))
   const queue = useChat(s => s.queue)
   const last = turn.steps[turn.steps.length - 1]
-  const tool = (id: string, at: number): TreeTool | null => { const t = tools.get(id); return t ? { key: at, text: toolText(t), name: t.name, diff: t.diff, state: t.status } : null }
+  const tool = (id: string, at: number): TreeTool | null => { const t = tools.get(id); return t ? { key: at, text: toolText(t), name: t.name, diff: t.diff, state: t.status, progress: t.progress, saved: t.saved, unsure: t.unsure } : null }
   return (
     <div className="flow-tight">
       {flow.map((item, i) => {
@@ -1034,8 +1126,16 @@ export function Transcript() {
   const useChat = useChatStore()
   const { sessionId, rows, turn, loading, error, olderCursor, loadingOlder, storedFiles } = useChat()
   const loadOlder = useChat(s => s.loadOlder)
+  // Live, or as Hermes stored it when the conversation is opened again.
+  const failure = turn.failed || storedFailure(rows.at(-1))
+  const asked = turn.byItself ? undefined : failedQuestion(rows)
   const sessionCwd = useSessions(s => (sessionId ? s.rows.find(r => r.session_id === sessionId)?.cwd : undefined))
   const peerAudit = useSessions(s => (sessionId ? s.peerAudit?.[sessionId] : undefined))
+  const savedJobs = useMemo(
+    () => [...rows.flatMap(r => (r.saved ? [r.saved.jobId] : [])), ...turn.tools.flatMap(t => (t.saved ? [t.saved.jobId] : []))],
+    [rows, turn.tools]
+  )
+  useEffect(() => { pruneUndone(savedJobs) }, [savedJobs])
   useEffect(() => {
     if (sessionId) void useSessions.getState().refreshPeerAudit?.()
   }, [sessionId])
@@ -1057,6 +1157,8 @@ export function Transcript() {
   const restoredFor = useRef<string | null | undefined>(undefined)
   const [scrolledUp, setScrolledUp] = useState(false)
   const [linkMenu, setLinkMenu] = useState<{ target: LinkMenuTarget; x: number; y: number } | null>(null)
+  // How far up the reader scrolled by their own motion: output that grows under them afterwards does not count.
+  const readerGap = useRef(0)
   const openLinkMenu = useMemo(() => (target: LinkMenuTarget, e: React.MouseEvent) => setLinkMenu({ target, x: e.clientX, y: e.clientY }), [])
 
   // Stay at the bottom while new content arrives, unless the reader scrolled up (C4).
@@ -1071,6 +1173,16 @@ export function Transcript() {
       if (gap > 220) setScrolledUp(true)
     }
   }, [rows, turn.steps, turn.tools, turn.reviewing])
+  // Sending from within about a screen of the end brings the view back to it.
+  useEffect(() => {
+    let fresh = false
+    for (const key of [...rows.map(r => r.submission_id), ...turn.steps.map(s => (s.kind === 'user' ? s.key : undefined))]) if (key && sentHere.delete(key)) fresh = true
+    const el = box.current
+    if (!fresh || !el || pinned.current || readerGap.current > el.clientHeight) return
+    pinned.current = true
+    setScrolledUp(false)
+    el.scrollTop = el.scrollHeight
+  }, [rows, turn.steps])
   // Restore scroll position once loading finishes so a cache-miss open does not clamp saved.top against an empty 0-height container.
   useLayoutEffect(() => {
     anchor.current = null
@@ -1141,19 +1253,21 @@ export function Transcript() {
 
   // A streamed token changes the store but not the stored rows: the same elements are handed back, so React skips them (a row's Markdown is not parsed again).
   const stored = useMemo(() => buildFlow(storedSeq(rows.slice(0, cut))).map(item => item.kind === 'process' ? (
-    <StoredProcess key={`p${rows[item.at]?.row_id ?? item.at}`} branches={item.branches.map(b => ({ key: b.at, thought: b.thought, tools: b.tools.map(({ tool, at }) => ({ key: tool.row_id ?? at, text: toolText(tool), name: tool.name, diff: tool.inline_diff, ...(tool.failed ? { state: 'failed' as const } : {}) })) }))} />
+    <StoredProcess key={`p${rows[item.at]?.row_id ?? item.at}`} branches={item.branches.map(b => ({ key: b.at, thought: b.thought, tools: b.tools.map(({ tool, at }) => ({ key: tool.row_id ?? at, text: toolText(tool), name: tool.name, diff: tool.inline_diff, saved: tool.saved, unsure: tool.unsure, ...(tool.failed ? { state: 'failed' as const } : {}) })) }))} />
   ) : (
     <StoredRow key={item.item.row_id ?? `i${item.at}`} row={item.item} index={item.at} />
   )), [rows, cut])
 
   return (
     <LinkMenuContext.Provider value={openLinkMenu}>
+    <FolderContext.Provider value={sessionCwd}>
     <div className="flex min-h-0 flex-1 flex-col">
     <div className="relative min-h-0 flex-1">
       <div ref={box} className="fade-top h-full overflow-y-auto py-3 pl-4 pr-7"
         onScroll={e => {
           const el = e.currentTarget
           const gap = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight)
+          readerGap.current = gap
           if (jumping.current) {
             if (gap < 80) jumping.current = false
             return
@@ -1178,7 +1292,25 @@ export function Transcript() {
             <p data-peer-audit className="num text-xs text-tx3" title={peerAudit.ts ? `Recorded at ${peerAudit.ts}` : undefined}>{peerAudit.label}</p>
           ) : null}
           {error ? <p role="alert" className="pt-2 text-sm text-rk">{error}</p> : null}
-          {turn.error ? <p role="alert" className="pt-2 text-sm text-rk">{turn.error}</p> : null}
+          {turn.error || (failure && !turn.busy) ? (
+            <div className="pt-2" data-error-actions>
+              {turn.error ? <p role="alert" className="text-sm text-rk">{turn.error}</p> : null}
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {asked ? <button type="button" className="btn btn-quiet !h-7 shrink-0 text-xs" title="Ask Hermes your last message again"
+                  onClick={() => {
+                    const st = useChat.getState()
+                    const run = rewindable(asked) ? st.retry(asked) : st.send(cleanUserPrompt(asked.text ?? ''))
+                    void run.catch(err => useChat.setState({ error: `Retry failed: ${(err as Error).message}` }))
+                  }}>Retry</button> : null}
+                <button type="button" className="btn btn-quiet !h-7 shrink-0 text-xs" title="Copy this error to the clipboard"
+                  onClick={() => { void window.shell.copy(turn.error ?? failure) }}>Copy details</button>
+                <ModelPicker up align="left" width={440} value={turn.model} providerSlug={turn.provider} trigger="btn btn-quiet !h-7 shrink-0 text-xs"
+                  label={<span>Switch model</span>} title="Switch model"
+                  onError={text => { if (text) useChat.setState({ error: text }) }}
+                  onSelect={id => { const st = useChat.getState(); const provider = st.turn.provider ?? useModelCatalog.getState().options?.provider ?? ''; void st.setModel(id, provider).catch(err => useChat.setState({ error: `Model not changed: ${(err as Error).message}` })) }} />
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
       <ErrorBoundary name="Session files" resetKey={sessionId} quiet>
@@ -1196,7 +1328,8 @@ export function Transcript() {
     {/* A question or approval has its own card over the message field, in the alert ring: the strip would say the same thing right above it. */}
     {now && now.kind !== 'prompt' ? <NowStrip now={now} scope={`${sessionId ?? ''}:${turn.startedAt ?? 0}`} thought={turn.busy ? latestThought(turn.steps) : null} onJump={jumpBottom} /> : null}
     </div>
-    {linkMenu ? <LinkContextMenu target={linkMenu.target} x={linkMenu.x} y={linkMenu.y} onClose={() => setLinkMenu(null)} /> : null}
+    </FolderContext.Provider>
+    {linkMenu ? <LinkContextMenu target={linkMenu.target} x={linkMenu.x} y={linkMenu.y} elsewhere={otherMachine()} onClose={() => setLinkMenu(null)} /> : null}
     </LinkMenuContext.Provider>
   )
 }

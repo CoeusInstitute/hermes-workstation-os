@@ -197,6 +197,18 @@ function Get-NativeText([scriptblock]$Call) {
   return $null
 }
 
+# True when this Hermes comes before the client shipped in vendor\, as an official release often does. The client is then kept: syncing would take it back.
+function Test-OlderHermes([string]$Checkout) {
+  $ErrorActionPreference = 'Continue'
+  if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Test-Path (Join-Path $Checkout '.git'))) { return $false }
+  try { $shipped = Get-Content (Join-Path $RepoRoot 'vendor\hermes-shared\UPSTREAM.json') -Raw | ConvertFrom-Json } catch { return $false }
+  $headTime = Get-NativeText { git -C $Checkout log -1 --format=%ct HEAD }
+  if (-not $headTime -or -not $shipped.sha -or -not $shipped.syncedAt) { return $false }
+  & git -C $Checkout merge-base --is-ancestor $shipped.sha HEAD 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) { return $false }
+  return ([DateTimeOffset]::FromUnixTimeSeconds([long]$headTime) -lt [DateTimeOffset]([datetime]$shipped.syncedAt))
+}
+
 function Get-Preflight {
   $os = Get-CimInstance Win32_OperatingSystem
   $buildNum = 0
@@ -228,6 +240,7 @@ function Get-Preflight {
   if (Test-Path $upFile) {
     try { $vendoredSha = [string](Get-Content $upFile -Raw | ConvertFrom-Json).sha } catch {}
   }
+  $olderHermes = Test-OlderHermes $checkout
   $sameSha = ($checkoutSha -and $vendoredSha -and ($checkoutSha.StartsWith($vendoredSha) -or $vendoredSha.StartsWith($checkoutSha)))
 
   $gatewayReachable = $false
@@ -283,7 +296,8 @@ function Get-Preflight {
       checkoutExists   = (Test-Path (Join-Path $checkout 'apps\shared\src'))
       checkoutSha      = if ($checkoutSha) { $checkoutSha.Substring(0, [Math]::Min(10, $checkoutSha.Length)) } else { $null }
       vendoredSha      = if ($vendoredSha) { $vendoredSha.Substring(0, [Math]::Min(10, $vendoredSha.Length)) } else { $null }
-      needsSync        = [bool]($checkoutSha -and $vendoredSha -and (-not $sameSha))
+      olderThanClient  = $olderHermes
+      needsSync        = [bool]($checkoutSha -and $vendoredSha -and (-not $sameSha) -and (-not $olderHermes))
       python           = $pyInfo
       gatewayRunning      = $gatewayReachable
       authFilePresent     = $nousAuth
@@ -375,6 +389,10 @@ function Invoke-Sync {
   }
   if (-not (Test-Path (Join-Path $checkout '.git')) -or -not (Test-Path (Join-Path $checkout 'apps\desktop\src')) -or -not (Find-HermesPython $hermesHome)) {
     Write-Warning 'Incomplete source install. Retaining vendored client and help; live compatibility is unverified.'
+    return
+  }
+  if (Test-OlderHermes $checkout) {
+    Write-Warning 'This Hermes is older than the shipped client, so there is nothing to sync. Keeping the shipped client; the app falls back where this Hermes lacks a feature.'
     return
   }
   Push-Location $RepoRoot

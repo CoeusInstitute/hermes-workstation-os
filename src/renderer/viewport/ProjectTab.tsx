@@ -1,7 +1,9 @@
 import { ArrowDown, ArrowUp, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderSearch, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, History, Loader, MessageSquarePlus, Minus, Pencil, Plus, RotateCw, Search, Sparkles, SquareTerminal, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { create } from 'zustand'
 import type { ProjectChanges, ProjectScope } from '../../shared/types'
 import { liveStores } from '../chat/panes'
+import { useElsewhere } from '../chat/remoteFile'
 import { useChat } from '../chat/useChat'
 import { useSessions } from '../sessions/useSessions'
 import { Menu } from '../ui/Menu'
@@ -35,7 +37,9 @@ const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast',
 type View = 'files' | 'changes'
 
 export function ProjectTab({ active }: { active: boolean }) {
-  const cwd = useSessions(s => s.rows.find(r => r.session_id === s.selected)?.cwd) ?? null
+  const folder = useSessions(s => s.rows.find(r => r.session_id === s.selected)?.cwd) ?? null
+  // A conversation on another machine names a folder over there, not the one at that path here.
+  const cwd = useElsewhere(s => s.name) ? null : folder
   const [picked, setPicked] = useState<string | null>(null)
   const [view, setView] = useState<View>(() => (store.get(VIEW_KEY) === 'changes' ? 'changes' : 'files'))
   const [recent, setRecent] = useState(() => readRoots(store.get(ROOTS_KEY)))
@@ -301,12 +305,17 @@ const SCOPES: Array<{ id: ProjectScope; label: string; hint: string }> = [
 ]
 const letterClass = (letter: string) => (letter === 'A' || letter === 'U' ? 'text-ps' : letter === 'D' || letter === '!' ? 'text-rk' : 'text-tx2')
 
+// Unsent commit messages by folder: the Changes view is remounted on every change of folder.
+const useDrafts = create<Record<string, string>>(() => ({}))
+
 function ChangesView({ root, live, tick }: { root: string; live: boolean; tick: number }) {
   const [scope, setScope] = useState<ProjectScope>(() => { const s = store.get(SCOPE_KEY); return s === 'lastTurn' || s === 'branch' ? s : 'uncommitted' })
   const [shown, setShown] = useState<{ scope: ProjectScope; result: ProjectChanges } | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [extra, setExtra] = useState<Record<string, { text: string; note: string }>>({})
-  const [message, setMessage] = useState('')
+  const message = useDrafts(s => s[root] ?? '')
+  const setMessage = (text: string) => useDrafts.setState({ [root]: text })
+  const typed = () => useDrafts.getState()[root] ?? '' // the box as it is now, also after a remount
   const [working, setWorking] = useState(false)
   const [writing, setWriting] = useState(false)
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
@@ -350,14 +359,14 @@ function ChangesView({ root, live, tick }: { root: string; live: boolean; tick: 
   const staged = groups.find(g => g.id === 'staged')?.rows.length ?? 0
   const editable = Boolean(repo && !repo.locked && shown?.scope === 'uncommitted')
   const reason = staged === 0 ? 'Nothing is staged yet: stage a file first.' : !message.trim() ? 'Write a commit message.' : ''
-  const commit = () => { if (!reason && !working) void run('Committed', () => window.project.commit(root, message), () => setMessage('')) }
+  const commit = () => { if (!reason && !working) void run('Committed', () => window.project.commit(root, message), () => { if (typed() === message) setMessage('') }) }
   // Hermes's model writes it from the staged diff (main builds the diff); the box is filled, never committed. Cancel stops waiting: the answer is dropped.
   const write = () => {
     if (message.trim() && !two.confirm('write-message')) return
     const token = (writeSeq.current += 1)
     setWriting(true); setNote(null)
     window.project.message(root, message, useChat.getState().sessionId ?? null).then(
-      text => { if (token === writeSeq.current) setMessage(text) },
+      text => { if (token === writeSeq.current && typed() === message) setMessage(text) },
       e => { if (token === writeSeq.current) setNote({ text: ipcMessage(e), bad: true }) }
     ).finally(() => { if (token === writeSeq.current) setWriting(false) })
   }

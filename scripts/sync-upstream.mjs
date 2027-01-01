@@ -11,6 +11,17 @@ const src = join(checkout, 'apps', 'shared', 'src')
 if (!existsSync(src)) { console.error(`SYNC FAIL: ${src} not found`); process.exit(1) }
 
 const dest = join(import.meta.dirname, '..', 'vendor', 'hermes-shared')
+// An official Hermes release is often older than the client shipped here. Copying it would take the client back, so nothing is touched.
+const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+const shipped = existsSync(join(dest, 'UPSTREAM.json')) ? JSON.parse(readFileSync(join(dest, 'UPSTREAM.json'), 'utf8')) : null
+if (shipped?.sha && !process.argv.includes('--allow-older')) {
+  let contains = true
+  try { git('merge-base', '--is-ancestor', shipped.sha, 'HEAD') } catch { contains = false }
+  if (!contains && Number(git('log', '-1', '--format=%ct', 'HEAD')) * 1000 < Date.parse(shipped.syncedAt)) {
+    console.error(`SYNC SKIPPED: this Hermes is older than the shipped client (${shipped.sha.slice(0, 10)}). The client was kept.`)
+    process.exit(1)
+  }
+}
 rmSync(dest, { recursive: true, force: true })
 cpSync(src, join(dest, 'src'), {
   recursive: true,

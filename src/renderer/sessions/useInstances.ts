@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import type { HermesInstance, InstancesSnapshot } from '../../shared/types'
 import { useModelCatalog } from '../chat/ModelMenus'
+import { useElsewhere } from '../chat/remoteFile'
 import { useSlashCatalog } from '../chat/slashCatalog'
 import { clearSessionTabCache, useChat } from '../chat/useChat'
+import { useTabs } from '../viewport/useTabs'
 import { useOpenTabs } from './openTabs'
 import { useSessions } from './useSessions'
 import { resetWatch } from './watch'
@@ -83,6 +85,8 @@ export const useInstances = create<InstancesState>((set, get) => ({
       const nextId = res.activeId || id
       const restored = savedViews.get(nextId) ?? { selected: null, openTabs: [] }
       resetWatch()
+      // Conversations beside belong to the machine being left: kept, their file chips would act on this one's disk.
+      for (const tab of useTabs.getState().tabs) if (tab.kind === 'chat') useTabs.getState().close(tab.id)
       clearSessionTabCache()
       useOpenTabs.getState().set(restored.openTabs, nextId === 'local')
       useSessions.setState({
@@ -129,6 +133,8 @@ export const useInstances = create<InstancesState>((set, get) => ({
     return api.quickSend(id, message)
   }
 }))
+
+useInstances.subscribe(({ activeId, instances }) => useElsewhere.setState({ name: activeId === 'local' ? '' : instances.find(i => i.id === activeId)?.name ?? 'another machine' }))
 
 export function watchInstances(): () => void {
   const api = window.instances

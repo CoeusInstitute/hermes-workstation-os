@@ -16,6 +16,13 @@ export function lastUser(rows: Row[]): Row | undefined {
   return undefined
 }
 
+/** The message a failed turn answered, when a person sent it. A turn Hermes started itself (a sub-agent's report, a finished process, a wake) has none:
+ *  running the message before it again would drop the finished reply in between (Desktop's `failedTurnRetryField`). */
+export function failedQuestion(rows: Row[]): Row | undefined {
+  const started = [...rows].reverse().find(row => row.role === 'user')
+  return started && !started.display_kind ? started : undefined
+}
+
 /** Gives the on-screen message a turn carried its stored id. `message.complete.persisted_turn` names it with the
  *  `submission_id` this window sent it under, so the match is exact; anything else binds nothing. */
 export function bindReceipt(rows: Row[], receipt: { user_row_id?: unknown; submission_id?: unknown } | null | undefined): Row[] {

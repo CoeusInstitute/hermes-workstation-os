@@ -1,4 +1,4 @@
-import { Activity, AppWindow, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CircleDollarSign, CirclePause, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderTree, KanbanSquare, Layers, List, ListOrdered, Mail, MessageSquare, MessageSquarePlus, Monitor, PanelTop, Plug, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, type LucideIcon, Unplug, X, Zap } from 'lucide-react'
+import { Activity, AppWindow, Archive, ArchiveRestore, ArrowDownUp, BellRing, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronRight, CircleDollarSign, CirclePause, Clock, Cloud, ExternalLink, Filter, FlaskConical, Folder, FolderPlus, FolderTree, KanbanSquare, Layers, List, ListOrdered, Mail, MessageSquare, MessageSquarePlus, Monitor, PanelTop, Pencil, Plug, Puzzle, RefreshCw, RotateCcw, Rows3, Search, Send, Server, Settings, SquarePen, Tag, Terminal, Trash2, type LucideIcon, Unplug, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { HermesInstance, SessionHit } from '../../shared/types'
 import { queuedSettlement, type TurnState } from '../chat/reduceTurn'
@@ -16,18 +16,23 @@ import { Menu, menuKeys } from '../ui/Menu'
 import { AskRow, ContextMenu, menuAt, MenuRow, type MenuAt } from '../ui/ContextMenu'
 import { useCronPanel } from '../cron/CronPanel'
 import { isFailedStatus, isPaused } from '../cron/cronLogic'
+import { InboxSection } from '../cron/InboxSection'
 import { DeleteDialog } from './DeleteDialog'
 import { exportSession } from './exportSession'
-import { age, capRows, edgeScroll, filterSummary, type FolderChoice, folderChoices, GROUP_CAP, groupSessions, hiddenByFilters, type ListGroup, type ListOrder, type ListPrefs, liveFolders, needsYou, peerJobRows, peerOriginSummary, prefsChanged, reorderSessions, rowLabel, seenNow, sessionDotState, type SessionDotState, type SessionGroup, type SessionRow, STATUS_NAMES, STATUSES, type StatusId, stepTarget, timeUntil, unreadOf } from './groupSessions'
+import { age, capRows, edgeScroll, filterSummary, type FolderChoice, folderChoices, GROUP_CAP, groupSessions, hiddenByFilters, type ListGroup, type ListOrder, type ListPrefs, liveFolders, needsYou, peerJobRows, peerOriginSummary, prefsChanged, readShared, reorderSessions, rowLabel, seenNow, sessionDotState, type SessionDotState, type SessionGroup, type SessionRow, STATUS_NAMES, STATUSES, type StatusId, stepTarget, timeUntil, toMarkRead, unreadOf } from './groupSessions'
 import { newSessionKey } from '../shell/signals'
 import { RowMenu } from './RowMenu'
 import { askSession, checkTitle, type MutateAction, type RowAction, terminalCommand } from './rowActions'
-import { mutateSession } from './sessionActions'
+import { mutateSession, shareRead } from './sessionActions'
 import { useListPrefs, useSessionOrder, useSessions, watchSessions } from './useSessions'
+import { useProjects, watchProjects } from './useProjects'
+import { ipcMessage } from '../ui/ipcMessage'
 import { useInstances } from './useInstances'
 import { syncWatch, useWatch } from './watch'
 import { tabFloat } from '../viewport/TabFloat'
 import { useRowMenu } from '../ui/rowMenu'
+import { initialWindowFocus, subscribeWindowFocus } from '../ui/windowFocus'
+import { usePanelControl } from '../shell/panelControl'
 
 const shortModel = (slug: string) => (slug ?? '').split('/').pop() ?? ''
 const SEEN_KEY = 'hermes-workstation:v1:seen'
@@ -53,6 +58,14 @@ function useRowOrb(id: string, open: boolean, running: boolean) {
 /** The mime type of a row being dragged to a new place: any other drag (files from Explorer, a file row of the Project tab) is not ours. */
 export const SESSION_DRAG = 'application/x-hw-session'
 
+/** A background process with no turn running: dashes march round a prompt sign. Square, so it is never read as the thinking orb. */
+const JobMark = () => (
+  <span className="job-mark" data-job-mark aria-hidden="true">
+    <svg width="28" height="28" viewBox="0 0 28 28"><rect x="2" y="2" width="24" height="24" rx="6" pathLength="48" /></svg>
+    <Terminal size={13} strokeWidth={1.75} />
+  </span>
+)
+
 const DOT_CLASS: Record<SessionDotState, string> = {
   alert: 'bg-rk session-dot-alert session-dot-pulse',
   error: 'bg-rk session-dot-alert session-dot-pulse',
@@ -68,11 +81,15 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
   const orb = useRowOrb(r.session_id, selected, r.running)
   // Sub-agents still working for this session. Its own turn may be over: it is waiting for them, and so still active.
   const subs = r.subs ?? 0
-  // Dot: red pulsing for alert/error, blue pulsing whenever active/working, green when done and not yet selected, otherwise quiet.
+  const jobs = r.background?.length ?? 0
+  const jobsLabel = jobs === 1 ? '1 background job' : `${jobs} background jobs`
+  // Its own mark only while nothing else says the session is at work.
+  const marching = jobs > 0 && !orb && !r.running && !subs
+  // Dot: red pulsing for alert/error, blue pulsing whenever a model or a background process is at work, green when done and not yet selected, otherwise quiet.
   const dotState = sessionDotState({
     alert: alert || Boolean(orb?.alert),
     errored,
-    working: Boolean(orb) || r.running || subs > 0,
+    working: Boolean(orb) || r.running || subs > 0 || jobs > 0,
     done: unread || done
   })
   const dot = dotState === 'idle' && selected ? 'bg-ln2' : DOT_CLASS[dotState]
@@ -81,7 +98,7 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
     : dotState === 'error'
       ? 'This session hit an error'
       : dotState === 'working'
-        ? (r.running || orb ? 'Hermes is working in this session' : `Waiting for ${subs === 1 ? 'its sub-agent' : `${subs} sub-agents`} to finish`)
+        ? (r.running || orb ? 'Hermes is working in this session' : subs ? `Waiting for ${subs === 1 ? 'its sub-agent' : `${subs} sub-agents`} to finish` : 'A background process is running in this session')
         : dotState === 'done'
           ? 'Done — new messages since you last opened this session'
           : undefined
@@ -94,27 +111,30 @@ function Row({ r, group, now, selected, unread, done, alert, errored, editing, c
       onKeyDown={e => { if (e.key === 'Enter') onRename(draft); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }} />
   ) : <span className={`min-w-0 flex-1 truncate text-sm ${selected ? 'text-tx' : 'text-tx2'}`} title={shown}>{shown}</span>
   const origin = r.source === 'api_server' && r.peerFrom ? r.peerFrom : ''
-  const metaText = `${orb ? `${orb.word} · ` : subs ? `${subs === 1 ? '1 sub-agent' : `${subs} sub-agents`} · ` : ''}${origin ? `${origin} · ` : ''}${shortModel(r.model)} · ${r.message_count} messages${cost !== undefined ? ` · $${cost.toFixed(2)}` : ''}`
+  const metaText = `${jobs ? `${jobsLabel} · ` : ''}${orb ? `${orb.word} · ` : subs ? `${subs === 1 ? '1 sub-agent' : `${subs} sub-agents`} · ` : ''}${origin ? `${origin} · ` : ''}${shortModel(r.model)} · ${r.message_count} messages${cost !== undefined ? ` · $${cost.toFixed(2)}` : ''}`
   return (
-    <div role="button" tabIndex={0} data-session={r.session_id} data-group={group} data-peer-from={origin || undefined} draggable={!editing} data-live={orb ? orb.word : undefined} data-subs={subs || undefined} className={`row relative !items-stretch flex-col !gap-0 !py-1.5 ${orb ? '!pr-11' : ''}`} aria-current={selected} aria-haspopup="menu"
+    <div role="listitem" className="contents">
+    <div role="button" tabIndex={0} data-session={r.session_id} data-group={group} data-peer-from={origin || undefined} draggable={!editing} data-live={orb ? orb.word : undefined} data-subs={subs || undefined} className={`row relative !items-stretch flex-col !gap-0 !py-1.5 ${orb || marching ? '!pr-11' : ''}`} aria-current={selected} aria-haspopup="menu"
       onClick={editing ? undefined : onSelect}
       onDragStart={e => { e.dataTransfer.setData(SESSION_DRAG, r.session_id); e.dataTransfer.effectAllowed = 'move'; onDragRow() }}
       onContextMenu={e => { e.preventDefault(); onMenu(e.clientX, e.clientY) }}
       onKeyDown={e => {
         if (editing || e.target !== e.currentTarget) return
         if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); onStep(e.key === 'ArrowUp' ? -1 : 1) } // moves the row one place; the focus stays on it
-        else if (e.key === 'Enter') onSelect()
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect() }
         else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') { e.preventDefault(); const box = e.currentTarget.getBoundingClientRect(); onMenu(box.left + 24, box.bottom) }
       }}>
       <span className="flex w-full items-center gap-2">
         <span data-dot={dotState} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} title={dotTitle} />
         {title}
-        {orb ? null : <span className="num shrink-0 sb-meta">{age(r.last_active_at ?? r.started_at, now)}</span>}
+        {orb || marching ? null : <span className="num shrink-0 sb-meta">{age(r.last_active_at ?? r.started_at, now)}</span>}
       </span>
-      <span className="num w-full truncate pl-3.5 sb-meta" title={metaText}>{orb ? <><span className={orb.alert ? 'text-rk' : 'text-tx2'}>{orb.word}</span> · </> : subs ? <><span className="text-tx2">{subs === 1 ? '1 sub-agent' : `${subs} sub-agents`}</span> · </> : null}{origin ? <><span className="text-tx2">{origin}</span> · </> : null}{shortModel(r.model)} · {r.message_count} messages{cost !== undefined ? <> · <span className="text-tx2">${cost.toFixed(2)}</span></> : null}</span>
+      <span className="num w-full truncate pl-3.5 sb-meta" title={metaText}>{jobs ? <><span className="text-tx2">{jobsLabel}</span> · </> : null}{orb ? <><span className={orb.alert ? 'text-rk' : 'text-tx2'}>{orb.word}</span> · </> : subs ? <><span className="text-tx2">{subs === 1 ? '1 sub-agent' : `${subs} sub-agents`}</span> · </> : null}{origin ? <><span className="text-tx2">{origin}</span> · </> : null}{shortModel(r.model)} · {r.message_count} messages{cost !== undefined ? <> · <span className="text-tx2">${cost.toFixed(2)}</span></> : null}</span>
       {/* In place of the age: a session at work is "now", and what it is doing is the more useful thing to show. */}
       {line ? <span aria-hidden data-drop-line={line} className={`pointer-events-none absolute inset-x-1 h-px bg-ac/40 ${line === 'before' ? '-top-px' : '-bottom-px'}`} /> : null}
       {orb ? <span className="absolute right-2 top-1/2 -translate-y-1/2" title={orb.alert ? `${orb.word}: Hermes is waiting for you in this session` : `${orb.word}: Hermes is working in this session`}><Orb loop={orb.loop} size={28} speed={orb.speed} tone={orb.alert ? 'alert' : 'normal'} /></span> : null}
+      {marching ? <span className="absolute right-2 top-1/2 -translate-y-1/2" title={`Running in the background: ${r.background!.join(' · ')}`}><JobMark /></span> : null}
+    </div>
     </div>
   )
 }
@@ -154,7 +174,7 @@ const Fold = ({ icon: Icon, label, value, tip, open, onToggle, children }: { ico
   </>
 )
 const STATUS_CHOICES: Array<[StatusId, string, LucideIcon, boolean]> = [
-  ['needs', 'Show sessions with a question or an approval waiting for you', BellRing, true], ['running', 'Show sessions working now or waiting for their sub-agents', Activity, false],
+  ['needs', 'Show sessions with a question or an approval waiting for you', BellRing, true], ['running', 'Show sessions working now, waiting for their sub-agents or running a background process', Activity, false],
   ['unread', 'Show sessions with messages you have not seen', Mail, false], ['idle', 'Show sessions with nothing going on', CirclePause, false]
 ]
 const ORDER_CHOICES: Array<[ListOrder, string, string, LucideIcon]> = [
@@ -162,24 +182,34 @@ const ORDER_CHOICES: Array<[ListOrder, string, string, LucideIcon]> = [
   ['cost', 'Cost', 'Put the most expensive sessions first', CircleDollarSign], ['manual', 'Manual', 'Use your own order, set by dragging a session. A focused session also moves with Alt+Up and Alt+Down.', ListOrdered]
 ]
 const GROUP_CHOICES: Array<[ListGroup, string, string, LucideIcon]> = [
-  ['date', 'Date', 'Group the sessions by day', CalendarDays], ['folder', 'Folder', 'Group the sessions by working folder', Folder], ['source', 'Source', 'Group the sessions by where they were started', Tag], ['none', 'None', 'Show one list with no groups', List]
+  ['date', 'Date', 'Group the sessions by day', CalendarDays], ['folder', 'Folder', 'Group the sessions by working folder', Folder], ['source', 'Source', 'Group the sessions by where they were started', Tag], ['project', 'Hermes project', 'Group the sessions by Hermes project', FolderTree], ['none', 'None', 'Show one list with no groups', List]
 ]
 
 /** The Filter menu: Order and Group, then Status and Project (several values each), Scheduled runs, Archived and Reset. */
-function FilterMenu({ prefs, setPrefs, folders, showArchived, setShowArchived, active, reset }: {
+function FilterMenu({ prefs, setPrefs, folders, showArchived, setShowArchived, active, reset, projectsAvailable, canCreateProject, onNewProject }: {
   prefs: ListPrefs; setPrefs(patch: Partial<ListPrefs>): void; folders: FolderChoice[]; showArchived: boolean; setShowArchived(on: boolean): void; active: boolean; reset(): void
+  projectsAvailable: boolean; canCreateProject: boolean; onNewProject(): void
 }) {
   const [open, setOpen] = useState<'order' | 'group' | 'status' | 'project' | null>(null)
   const fold = (id: NonNullable<typeof open>) => ({ open: open === id, onToggle: () => setOpen(open === id ? null : id) })
   const named = prefs.folders.map(key => folders.find(f => f.key === key)?.label ?? 'a folder')
+  const groupChoices = GROUP_CHOICES.filter(c => c[0] !== 'project' || projectsAvailable)
   return (
     <div>
       <MenuHead>View</MenuHead>
       <Fold icon={ArrowDownUp} label="Order" value={ORDER_CHOICES.find(c => c[0] === prefs.order)![1]} tip="Choose how the sessions are ordered" {...fold('order')}>
         {ORDER_CHOICES.map(([id, label, tip, icon]) => <Choice key={id} icon={icon} label={label} tip={tip} on={prefs.order === id} onPick={() => setPrefs({ order: id })} />)}
       </Fold>
-      <Fold icon={Rows3} label="Group" value={GROUP_CHOICES.find(c => c[0] === prefs.group)![1]} tip="Choose how the sessions are grouped" {...fold('group')}>
-        {GROUP_CHOICES.map(([id, label, tip, icon]) => <Choice key={id} icon={icon} label={label} tip={tip} on={prefs.group === id} onPick={() => setPrefs({ group: id })} />)}
+      <Fold icon={Rows3} label="Group" value={(groupChoices.find(c => c[0] === prefs.group) ?? GROUP_CHOICES[0])[1]} tip="Choose how the sessions are grouped" {...fold('group')}>
+        {groupChoices.map(([id, label, tip, icon]) => <Choice key={id} icon={icon} label={label} tip={tip} on={prefs.group === id} onPick={() => setPrefs({ group: id })} />)}
+        {prefs.group === 'project' && projectsAvailable && canCreateProject ? (
+          <>
+            <div className="divider my-1" />
+            <button type="button" role="menuitem" className="menu-item" title="Create a Hermes project from a folder" onClick={onNewProject}>
+              <FolderPlus size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">New project from folder…</span>
+            </button>
+          </>
+        ) : null}
       </Fold>
       <MenuHead>Show</MenuHead>
       <Fold icon={Activity} label="Status" value={prefs.status.map(id => STATUS_NAMES[id]).join(', ') || 'Any'} tip="Show only sessions in these states. Pick as many as you like." {...fold('status')}>
@@ -589,16 +619,28 @@ function InstancesSection() {
 }
 
 export function Sidebar() {
-  const { rows, selected, loading, error, select, truncated } = useSessions()
+  const { rows, selected, loading, error, select, truncated, olderDone, olderUnavailable, olderLoading, loadOlder } = useSessions()
   const openMessages = useChat(s => s.rows.length)
   const warm = useChat(s => s.warm) // made ahead of its first message: not a conversation to list yet
   const activeInstanceId = useInstances(s => s.activeId)
   const activeInstance = useInstances(s => s.instances.find(i => i.id === s.activeId) ?? null)
   const selectInstance = useInstances(s => s.select)
   const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const focus = () => { searchRef.current?.focus(); searchRef.current?.select() }
+    window.addEventListener('hw:session-search', focus)
+    return () => window.removeEventListener('hw:session-search', focus)
+  }, [])
   const { prefs, set: setPrefs, reset: resetPrefs } = useListPrefs()
+  const projectsAvailable = useProjects(s => s.available)
+  const projectList = useProjects(s => s.projects)
+  const effectiveGroup = prefs.group === 'project' && !projectsAvailable ? 'date' : prefs.group
   const includeCron = prefs.cron
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set()) // groups of more than 30 rows that were opened up
+  const [foldedProjects, setFoldedProjects] = useState<Set<string>>(new Set())
+  const [editingProject, setEditingProject] = useState<string | null>(null)
+  const [projectDraft, setProjectDraft] = useState('')
   const [pluginsOpen, setPluginsOpen] = useState(() => { try { return localStorage.getItem('hermes-workstation:v1:nav-plugins-open') !== '0' } catch { return true } })
   const togglePluginsNav = () => setPluginsOpen(v => { const next = !v; try { localStorage.setItem('hermes-workstation:v1:nav-plugins-open', next ? '1' : '0') } catch { /* ignore */ } return next })
   const [nativeError, setNativeError] = useState('')
@@ -610,6 +652,14 @@ export function Sidebar() {
   const [actionError, setActionError] = useState('')
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000))
   useEffect(() => watchSessions(), [])
+  // Hermes projects are read only while the list is grouped by project, and only on this device.
+  useEffect(() => {
+    if (effectiveGroup !== 'project' || activeInstanceId !== 'local') return
+    return watchProjects()
+  }, [effectiveGroup, activeInstanceId])
+  useEffect(() => {
+    if (!projectsAvailable && prefs.group === 'project') setPrefs({ group: 'date' })
+  }, [projectsAvailable, prefs.group, setPrefs])
   // Sessions the list shows as running are watched, so their rows can mirror their orbs. A scheduled run only while shown.
   useEffect(() => syncWatch(rows.filter(r => r.running && (includeCron || r.source !== 'cron')).map(r => r.session_id), selected), [rows, selected, includeCron])
   useEffect(() => {
@@ -623,15 +673,27 @@ export function Sidebar() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [select])
-  // What you have open counts as seen, in the right column or beside it: remember its message count.
-  const beside = useTabs(s => s.tabs.flatMap(t => (t.kind === 'chat' ? [t.sessionId] : [])).join('\n'))
-  const viewing = useMemo(() => new Set([selected, ...beside.split('\n')].filter((id): id is string => Boolean(id))), [selected, beside])
+  // What is on screen counts as seen: remember its message count. A folded right column and a conversation tab behind another tab are not on screen.
+  const beside = useTabs(s => s.tabs.flatMap(t => (t.kind === 'chat' && (s.active === t.id || s.out[t.id]) ? [t.sessionId] : [])).join('\n'))
+  const folded = usePanelControl(s => s.rightCollapsed)
+  const viewing = useMemo(() => new Set([folded ? null : selected, ...beside.split('\n')].filter((id): id is string => Boolean(id))), [selected, folded, beside])
   useEffect(() => {
     const next = seenNow(rows, seen, viewing, truncated)
     if (!next) return
     setSeen(next)
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)) } catch { /* ignore */ }
   }, [rows, viewing, openMessages, seen, truncated])
+  // Hermes keeps what was read for every device, so it hears of what is open here while this window is in front.
+  const [focused, setFocused] = useState(initialWindowFocus)
+  useEffect(() => subscribeWindowFocus(setFocused), [])
+  const reported = useRef<ReadonlySet<string>>(new Set())
+  const told = useRef(new Map<string, string>())
+  useEffect(() => {
+    if (!focused) return
+    const due = toMarkRead(rows, viewing, reported.current, told.current)
+    reported.current = viewing
+    for (const r of due) void shareRead(r, true, false).catch(() => {}) // the next message in it tries again
+  }, [rows, viewing, focused])
 
   const now = minute * 60
   const filtered = useMemo(() => rows.filter(r => r.session_id !== warm), [rows, warm])
@@ -719,7 +781,8 @@ export function Sidebar() {
     return () => { live = false; clearTimeout(timer) }
   }, [byCost, rows, activeInstanceId])
   const manualIds = useSessionOrder(s => s.ids)
-  const groups = useMemo(() => groupSessions(filtered, now, { query, includeCron, ...filters, order: prefs.order, group: prefs.group, costs, manual: manualIds }), [filtered, query, includeCron, filters, prefs.order, prefs.group, now, costs, manualIds])
+  const groupProjects = useMemo(() => (effectiveGroup === 'project' && activeInstanceId === 'local' ? projectList : []), [effectiveGroup, activeInstanceId, projectList])
+  const groups = useMemo(() => groupSessions(filtered, now, { query, includeCron, ...filters, order: prefs.order, group: effectiveGroup, costs, manual: manualIds, projects: groupProjects }), [filtered, query, includeCron, filters, prefs.order, effectiveGroup, now, costs, manualIds, groupProjects])
   const peerRows = useMemo(() => peerJobRows(filtered, { query, ...filters, order: prefs.order, costs, manual: manualIds }), [filtered, query, filters, prefs.order, costs, manualIds])
   const peerWaiting = useMemo(() => peerRows.filter(r => needs.has(r.session_id)), [peerRows, needs])
   const peerOrigins = useMemo(() => peerOriginSummary(peerRows), [peerRows])
@@ -785,7 +848,7 @@ export function Sidebar() {
     } finally { setBusy(false) }
   }
   const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
-  // Read and unread are this window's own marks (the count of messages seen), as the green dot is.
+  // This window's own mark (the count of messages seen), for rows whose read state Hermes does not keep.
   const markSeen = (r: SessionRow, count: number) => { const next = { ...seen, [r.session_id]: count }; setSeen(next); try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)) } catch { /* ignore */ } }
   const pick = (r: SessionRow, action: RowAction) => {
     setMenu(null); setActionError('')
@@ -795,8 +858,9 @@ export function Sidebar() {
       case 'delete': return setDeleting(r)
       case 'beside': return openBeside(r.session_id)
       case 'ask': return askInChat(askSession(r.session_id, r.title))
-      case 'unread': return markSeen(r, Math.max(0, r.message_count - 1))
-      case 'read': return markSeen(r, r.message_count)
+      case 'unread': case 'read':
+        markSeen(r, action === 'read' ? r.message_count : Math.max(0, r.message_count - 1))
+        return r.last_read_at === undefined ? undefined : void shareRead(r, action === 'read', true).catch(failed(`mark as ${action}`))
       case 'copy-id': return void window.shell.copy(r.session_id).then(ok => { if (ok) toast('Session ID copied') })
       case 'export': return void exportSession(r).then(path => { if (path) toast(`Exported to ${path}`) }).catch(failed('export'))
       case 'terminal': {
@@ -840,6 +904,35 @@ export function Sidebar() {
         for (let i = 0; i < 40; i += 1) { const t = useTabs.getState().tabs.find(find); const float = t && tabFloat(t.id); if (float) { if (!useTabs.getState().out[t.id]) float.moveOut(); return } await new Promise(done => setTimeout(done, 50)) }
       } },
       Boolean(tab) && { icon: X, label: 'Close its tab', on: () => useTabs.getState().close(tab!.id) }
+    ])
+  }
+  const toggleProjectFold = (id: string) => setFoldedProjects(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  const projectAct = async (what: string, run: () => Promise<void>): Promise<boolean> => {
+    setBusy(true); setActionError('')
+    try { await run(); return true }
+    catch (error) { setActionError(`Could not ${what}: ${(error as Error).message}`); return false }
+    finally { setBusy(false) }
+  }
+  const createProject = async () => {
+    setActionError('')
+    let dir: string | null = null
+    try { dir = await window.files.pickDirectory() }
+    catch (error) { setActionError(`Could not choose a folder: ${ipcMessage(error)}`); return }
+    if (!dir) return
+    const name = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Project'
+    await projectAct(`create a project for "${name}"`, () => useProjects.getState().create(name, dir!))
+  }
+  const renameProject = async (project: { id: string; label: string }, raw: string) => {
+    const name = raw.trim()
+    if (!name) { setActionError('A project name cannot be empty.'); return }
+    if (name === project.label) { setEditingProject(null); return }
+    if (await projectAct(`rename "${project.label}"`, () => useProjects.getState().rename(project.id, name))) setEditingProject(null)
+  }
+  const projectMenu = (e: React.MouseEvent, project: { id: string; label: string }) => {
+    actions.open(e, `${project.label} project`, askAbout(`the Hermes project "${project.label}"`), [
+      { icon: Pencil, label: 'Rename project', on: () => { setEditingProject(project.id); setProjectDraft(project.label) } },
+      { icon: Archive, label: 'Archive project', hint: 'Hides it from this list. Sessions stay.', on: () => void projectAct(`archive "${project.label}"`, () => useProjects.getState().archive(project.id)) },
+      { icon: Trash2, label: 'Delete project', hint: 'Removes only the project. Sessions and files stay.', sure: 'Click again: sessions and files stay', on: () => void projectAct(`delete "${project.label}"`, () => useProjects.getState().remove(project.id)) }
     ])
   }
 
@@ -894,7 +987,7 @@ export function Sidebar() {
         {nativeError ? <p role="alert" className="px-2 sb-meta !text-rk">Hermes Desktop did not open: {nativeError}</p> : null}
         <label className="row mt-1 w-full cursor-text">
           <Search size={16} strokeWidth={1.5} className="shrink-0" />
-          <input className="w-full bg-transparent text-sm text-tx outline-none placeholder:text-tx2" placeholder="Search sessions" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search sessions" />
+          <input ref={searchRef} className="w-full bg-transparent text-sm text-tx outline-none placeholder:text-tx2" placeholder="Search sessions" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search sessions" />
           {query ? (
             <button type="button" className="icon-btn !h-5 !w-5 shrink-0" aria-label="Clear session search" title="Clear the session search" onClick={e => { e.preventDefault(); setQuery('') }}>
               <X size={12} strokeWidth={1.5} />
@@ -921,7 +1014,7 @@ export function Sidebar() {
           ) : null}
           <Menu bare title={activeFilters ? `Order, group and filter sessions (changed${narrowed ? `: ${filterSummary({ status: prefs.status, folders: liveF })}` : ''})` : 'Order, group and filter sessions'} tip={activeFilters ? `Choose how the sessions are ordered, grouped and filtered. This view is changed${narrowed ? `: ${filterSummary({ status: prefs.status, folders: liveF })}` : ''}.` : 'Choose how the sessions are ordered, grouped and filtered'} width={224}
             icon={<span className="relative inline-flex"><Filter size={14} strokeWidth={1.5} className={activeFilters ? 'text-ac' : ''} />{activeFilters ? <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-ac" /> : null}</span>}>
-            {() => <FilterMenu prefs={prefs} setPrefs={setPrefs} folders={folders} showArchived={showArchived} setShowArchived={setShowArchived} active={activeFilters} reset={resetAll} />}
+            {close => <FilterMenu prefs={prefs} setPrefs={setPrefs} folders={folders} showArchived={showArchived} setShowArchived={setShowArchived} active={activeFilters} reset={resetAll} projectsAvailable={projectsAvailable} canCreateProject={activeInstanceId === 'local'} onNewProject={() => { close(); void createProject() }} />}
           </Menu>
         </SectionHead>
         {activeInstance?.kind === 'lan' && activeInstance.state === 'online' && activeInstance.peerControl === false ? (
@@ -930,7 +1023,7 @@ export function Sidebar() {
           </p>
         ) : null}
       </div>
-      <div className="fade-bottom min-h-0 flex-1 overflow-y-auto px-2 pb-10" data-scroll="sessions"
+      <div className="fade-bottom min-h-0 flex-1 overflow-y-auto px-2 pb-10" data-scroll="sessions" role="list" aria-label="Sessions"
         onDragOver={e => {
           if (!e.dataTransfer.types.includes(SESSION_DRAG)) return // files from Explorer and the Project tab's rows are not ours
           const box = e.currentTarget.getBoundingClientRect()
@@ -948,21 +1041,46 @@ export function Sidebar() {
           e.preventDefault(); setLine(null); dragged.current = null
           if (place && from) move(from.id, place.id, place.after)
         }}>
-        {groups.map((group, index) => (
-          <section key={group.key}>
-            {group.label !== 'TODAY' && !(group.label === 'ALL SESSIONS' && index === 0) ? <SectionHead label={group.label} hint={group.hint} /> : null}
-            {capRows(group.rows, unfolded.has(group.key)).map(r => (
-              <Row key={r.session_id} r={r} group={group.key} line={line?.id === r.session_id ? (line.after ? 'after' : 'before') : undefined} now={now} selected={selected === r.session_id} unread={isUnread(r)} done={doneUnviewed.has(r.session_id)} alert={needs.has(r.session_id)} errored={allErrored.has(r.session_id)} editing={editing === r.session_id} cost={byCost ? costs[r.session_id] ?? 0 : undefined}
+        <InboxSection collapsible />
+        {groups.map((group, index) => {
+          const project = effectiveGroup === 'project' ? projectList.find(p => p.id === group.key) : undefined
+          const projectFolded = project ? foldedProjects.has(project.id) : false
+          const activeRow = (r: SessionRow) => r.running || (r.subs ?? 0) > 0 || Boolean(r.background?.length) || needs.has(r.session_id)
+          const rowsShown = projectFolded ? group.rows.filter(activeRow) : capRows(group.rows, unfolded.has(group.key))
+          return (
+          <section key={group.key} data-project-group={project?.id}>
+            {project ? (
+              <div className="flex items-center gap-2 px-2 pb-1 pt-3" onContextMenu={e => projectMenu(e, project)}>
+                {editingProject === project.id ? (
+                  <input autoFocus aria-label="Project name" className="min-w-0 flex-1 rounded-sm bg-well px-1 text-sm text-tx outline-none" value={projectDraft} onChange={e => setProjectDraft(e.target.value)}
+                    onFocus={e => e.currentTarget.select()} onBlur={() => setEditingProject(null)}
+                    onKeyDown={e => { if (e.key === 'Enter') void renameProject(project, projectDraft); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditingProject(null) } }} />
+                ) : (
+                  <button type="button" className="flex min-w-0 items-center gap-1 text-left hover:text-tx" aria-expanded={!projectFolded} data-fold={`project:${project.id}`}
+                    title={projectFolded ? `Show the sessions of ${project.label}` : `Hide the sessions of ${project.label}`} onClick={() => toggleProjectFold(project.id)}>
+                    <ChevronRight size={12} strokeWidth={1.5} className={`shrink-0 text-tx3 transition-transform ${projectFolded ? '' : 'rotate-90'}`} />
+                    <span className="sb-label min-w-0 truncate" title={project.hint}>{project.label}</span>
+                  </button>
+                )}
+                <div className="divider flex-1" />
+                {projectFolded ? <span className="num shrink-0 sb-meta">{group.rows.length}</span> : null}
+              </div>
+            ) : group.label !== 'TODAY' && !(group.label === 'ALL SESSIONS' && index === 0) ? <SectionHead label={group.label} hint={group.hint} /> : null}
+            {rowsShown.map(r => (
+              <Row key={r.session_id} r={r} group={group.key} line={line?.id === r.session_id ? (line.after ? 'after' : 'before') : undefined} now={now} selected={selected === r.session_id} unread={isUnread(r)} done={doneUnviewed.has(r.session_id) && !(readShared(r) && !r.unread)} alert={needs.has(r.session_id)} errored={allErrored.has(r.session_id)} editing={editing === r.session_id} cost={byCost ? costs[r.session_id] ?? 0 : undefined}
                 onSelect={() => select(r.session_id)} onMenu={(x, y) => setMenu({ row: r, x, y })} onRename={raw => void rename(r, raw)} onCancel={() => { setEditing(null); setActionError('') }}
                 onDragRow={() => { dragged.current = { id: r.session_id, group: group.key } }} onStep={dir => step(group, r.session_id, dir)} />
             ))}
-            {group.rows.length > GROUP_CAP && !unfolded.has(group.key) ? (
+            {project && !projectFolded && group.rows.length === 0 && project.sessionIds.length === 0 ? <p className="px-2 sb-meta">No sessions yet.</p> : null}
+            {projectFolded && group.rows.length > 0 && rowsShown.length === 0 ? <p className="px-2 sb-meta">Folded. {group.rows.length} {group.rows.length === 1 ? 'session' : 'sessions'} hidden.</p> : null}
+            {!projectFolded && group.rows.length > GROUP_CAP && !unfolded.has(group.key) ? (
               <button type="button" className="row w-full sb-meta" title={`Show the other ${group.rows.length - GROUP_CAP} sessions of this group`} onClick={() => setUnfolded(new Set(unfolded).add(group.key))}>
                 Show {group.rows.length - GROUP_CAP} more
               </button>
             ) : null}
           </section>
-        ))}
+          )
+        })}
         {peerRows.length > 0 ? (
           <section data-peer-jobs>
             <div className="flex items-center gap-2 px-2 pb-1 pt-3">
@@ -986,7 +1104,7 @@ export function Sidebar() {
               <div className="divider w-4 shrink-0" />
             </div>
             {visiblePeerRows.map(r => (
-              <Row key={r.session_id} r={r} group="PEER_JOBS" line={line?.id === r.session_id ? (line.after ? 'after' : 'before') : undefined} now={now} selected={selected === r.session_id} unread={isUnread(r)} done={doneUnviewed.has(r.session_id)} alert={needs.has(r.session_id)} errored={allErrored.has(r.session_id)} editing={editing === r.session_id} cost={byCost ? costs[r.session_id] ?? 0 : undefined}
+              <Row key={r.session_id} r={r} group="PEER_JOBS" line={line?.id === r.session_id ? (line.after ? 'after' : 'before') : undefined} now={now} selected={selected === r.session_id} unread={isUnread(r)} done={doneUnviewed.has(r.session_id) && !(readShared(r) && !r.unread)} alert={needs.has(r.session_id)} errored={allErrored.has(r.session_id)} editing={editing === r.session_id} cost={byCost ? costs[r.session_id] ?? 0 : undefined}
                 onSelect={() => select(r.session_id)} onMenu={(x, y) => setMenu({ row: r, x, y })} onRename={raw => void rename(r, raw)} onCancel={() => { setEditing(null); setActionError('') }}
                 onDragRow={() => { dragged.current = { id: r.session_id, group: 'PEER_JOBS' } }} onStep={dir => step({ key: 'PEER_JOBS', label: 'Peer jobs', rows: visiblePeerRows }, r.session_id, dir)} />
             ))}
@@ -1019,6 +1137,12 @@ export function Sidebar() {
               )
             })}
           </section>
+        ) : null}
+        {truncated && !olderDone && !olderUnavailable ? (
+          <button type="button" data-load-older className="row w-full justify-center sb-meta" title="Read the next older sessions from Hermes" disabled={olderLoading}
+            onClick={() => void loadOlder()}>
+            {olderLoading ? 'Loading older sessions...' : 'Load older sessions'}
+          </button>
         ) : null}
         {hidden > 0 && (groups.length > 0 || more.length > 0) ? (
           <p className="flex items-center gap-2 px-2 pt-3 sb-meta" data-hidden-count>

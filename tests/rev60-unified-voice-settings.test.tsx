@@ -107,8 +107,10 @@ describe('rev 60 — unified TTS & STT configuration page and glass preset combo
     cleanup()
   })
 
-  it('includes gemini-3.1-flash-tts-preview and all 30 Gemini voices in presets', () => {
+  it('includes the Gemini 3.8 and older TTS models and all 30 Gemini voices in presets', () => {
     expect(VOICE_FIELD_PRESETS['tts.gemini.model']).toEqual([
+      'gemini-3.8-flash-tts',
+      'gemini-3.8-flash-lite-tts',
       'gemini-3.1-flash-tts-preview',
       'gemini-2.5-flash-preview-tts',
       'gemini-2.5-pro-preview-tts'
@@ -124,11 +126,13 @@ describe('rev 60 — unified TTS & STT configuration page and glass preset combo
   })
 
   it('PresetCombobox shows EVERY Gemini TTS model and EVERY Gemini voice even when a value is already filled in (no <datalist> filtering trap)', () => {
+    // On a Hermes whose schema offers Gemini 3.8 (its default) all five presets are listed.
+    useSettings.setState({ fields: voiceFields().map(f => (f.key === 'tts.gemini.model' ? { ...f, fallback: 'gemini-3.8-flash-tts' } : f)) })
     const modelField = field('tts.gemini.model', 'gemini-2.5-flash-preview-tts', 'string')
     const { rerender } = render(<SettingRow field={modelField} />)
     expect(document.querySelector('datalist')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /Browse .* presets \(3\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Browse .* presets \(5\)/i }))
     expect(screen.getByRole('menuitem', { name: /gemini-3\.1-flash-tts-preview/i })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: /gemini-2\.5-flash-preview-tts/i })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: /gemini-2\.5-pro-preview-tts/i })).toBeTruthy()
@@ -219,14 +223,15 @@ describe('rev 60 — unified TTS & STT configuration page and glass preset combo
     expect(onEnvUpdate).toHaveBeenCalled()
   })
 
-  it('warns when Gemini audio_tags is enabled with a Gemini 2.5 model and offers 1-click switch to Gemini 3.1 TTS', () => {
+  it('warns when Gemini audio_tags is enabled with a Gemini 2.5 model and offers 1-click switch to Gemini 3.8 TTS', () => {
     const fields = voiceFields({ 'tts.provider': 'gemini', 'tts.gemini.audio_tags': true, 'tts.gemini.model': 'gemini-2.5-flash-preview-tts' })
+      .map(f => (f.key === 'tts.gemini.model' ? { ...f, fallback: 'gemini-3.8-flash-tts' } : f))
     useSettings.setState({ fields })
     render(<VoiceProviderSection kind="tts" fields={fields} changedOnly={false} />)
 
     expect(screen.getByText(/Gemini audio tags only work with/i)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Switch to Gemini 3\.1 TTS/i }))
-    expect(setMock).toHaveBeenCalledWith('tts.gemini.model', 'gemini-3.1-flash-tts-preview')
+    fireEvent.click(screen.getByRole('button', { name: /Switch to Gemini 3\.8 TTS/i }))
+    expect(setMock).toHaveBeenCalledWith('tts.gemini.model', 'gemini-3.8-flash-tts')
   })
 
   it('reports honest Not installed warning for Piper when piper-tts is absent and exposes local keep_warm_seconds under Advanced', () => {

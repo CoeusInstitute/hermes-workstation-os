@@ -510,7 +510,10 @@ export interface CardNote {
 export function cardNote(task: KanbanTask, ctx: NoteContext): CardNote {
   const detail = isAdminSummary(task.latest_summary) ? undefined : task.latest_summary!.trim()
   switch (task.status) {
-    case 'triage': return { text: ctx.autoPlan ? 'Hermes plans and starts this next' : 'Waiting for a plan', quiet: true }
+    case 'triage':
+      // shortcut: a held card moved out of Triage and back by hand keeps its count and still reads as held; read its events if that matters.
+      if ((task.block_recurrences ?? 0) >= 2) return { text: 'Blocked again for the same reason, waiting for you', tone: 'rk', detail }
+      return { text: ctx.autoPlan ? 'Hermes plans and starts this next' : 'Waiting for a plan', quiet: true }
     case 'todo': {
       const n = task.link_counts?.parents ?? 0
       return { text: n ? `Waits for ${n} other ${n === 1 ? 'card' : 'cards'}` : 'Moves to Ready within a minute' }
@@ -643,18 +646,19 @@ export function eventProse(ev: KanbanEvent): string {
   const str = (k: string) => (typeof p[k] === 'string' ? (p[k] as string).trim() : '')
   const lane = (k: string) => (str(k) ? columnMeta(str(k)).label : '')
   const why = (k = 'reason') => (str(k) ? `: ${str(k).slice(0, 160)}` : '')
+  const missing = Array.isArray(p.missing_artifacts) && p.missing_artifacts.length ? ` (file not found: ${p.missing_artifacts.join(', ')})` : ''
   switch (ev.kind) {
     case 'created': return `Created${lane('status') ? ` in ${lane('status')}` : ''}${str('by') ? ` by ${str('by')}` : ''}`
     case 'status': return `Moved to ${lane('status') || 'another lane'}${str('reason') === 'parent_reopened' ? ' because a card it waits on was reopened' : why()}`
     case 'assigned': return str('assignee') ? `Assigned to ${str('assignee')}` : 'Agent removed'
     case 'claimed': return str('source_status') === 'review' ? 'A reviewer picked it up' : 'An agent picked it up'
     case 'spawned': return 'Agent started'
-    case 'completed': return `Finished${why('summary')}`
+    case 'completed': return `Finished${why('summary')}${missing}`
     case 'blocked': return str('reason') === 'initial_status' ? 'Created on hold, waiting for a go-ahead' : `Blocked${why()}`
     case 'unblocked': return `Unblocked${lane('status') ? `, back to ${lane('status')}` : ''}`
     case 'block_loop_detected': return `Blocked again for the same reason, so it went back to Triage${why()}`
     case 'dependency_wait': return 'Waits for another card'
-    case 'review_requested': return `Handed in for review${str('reviewer') ? ` by ${str('reviewer')}` : ''}`
+    case 'review_requested': return `Handed in for review${str('reviewer') ? ` by ${str('reviewer')}` : ''}${missing}`
     case 'changes_requested': return `Reviewer asked for changes${why()}`
     case 'review_reopened': return 'Sent back for changes'
     case 'crashed': return `Agent crashed${why('error')}`

@@ -55,12 +55,12 @@ const NOUS_NOTE = 'Sign in to Nous Portal under Providers → Accounts; the plan
 export const STT_PROVIDERS: readonly VoiceProviderSpec[] = [
   {
     id: 'local',
-    name: 'Local Whisper',
+    name: 'Local (on-device)',
     mode: 'local',
     tagline: 'Free on-device faster-whisper transcription (uses CUDA GPU when available)',
     envKeys: [],
     localPackage: 'faster_whisper',
-    installHint: 'Run "hermes tools" and select Local Whisper under Speech-to-Text.'
+    installHint: 'Run "hermes tools" and select Local (on-device) under Speech-to-Text.'
   },
   {
     id: 'nous',
@@ -136,18 +136,22 @@ export const STT_PROVIDERS: readonly VoiceProviderSpec[] = [
   }
 ]
 
+/** Gemini TTS models Hermes adds audio tags for (`speech/synthesis/providers.py`): `[tags]` on 3.1, `<events>` on 3.8.
+ *  An unset model is judged by Hermes's own schema default, never a constant newer than the connected gateway. */
+export const geminiTakesTags = (model: string, fallback = ''): boolean => /gemini-3\.1.*tts|gemini-3\.8-flash(-lite)?-tts$/i.test(model || fallback)
+
 export const TTS_PROVIDERS: readonly VoiceProviderSpec[] = [
   {
     id: 'gemini',
     name: 'Google Gemini',
     mode: 'cloud',
-    tagline: '30 prebuilt voices, persona direction & Gemini 3.1 expressive [audio tags]',
+    tagline: '30 prebuilt voices, persona direction & expressive audio tags on Gemini 3.8 and 3.1',
     envKeys: [
       { name: 'GEMINI_API_KEY', label: 'Gemini API key (Google AI Studio)' },
       { name: 'GOOGLE_API_KEY', label: 'Google API key (fallback)', optional: true }
     ],
     docsUrl: 'https://aistudio.google.com/app/apikey',
-    note: 'Use gemini-3.1-flash-tts-preview to enable [audio tags] via the Speech tags auxiliary model; 2.5 Flash/Pro ignore audio tags.'
+    note: 'With Audio tags on, the Speech tags model adds <laugh> style cues on Gemini 3.8 and [laughs] style cues on 3.1; 2.5 Flash/Pro ignore them.'
   },
   {
     id: 'edge',
@@ -162,7 +166,7 @@ export const TTS_PROVIDERS: readonly VoiceProviderSpec[] = [
     id: 'openai',
     name: 'OpenAI',
     mode: 'cloud',
-    tagline: 'GPT-4o Mini TTS (13 voices) & TTS-1 / HD, plus OpenAI-compatible servers',
+    tagline: 'GPT Realtime 2.1 Mini, plus OpenAI-compatible servers. GPT-4o Mini TTS and TTS-1 retire 2027-01-06',
     envKeys: [
       { name: 'VOICE_TOOLS_OPENAI_KEY', label: 'Voice OpenAI key (preferred)', optional: true },
       { name: 'OPENAI_API_KEY', label: 'Shared OpenAI API key' }
@@ -282,7 +286,7 @@ export function providerAvailability(
   if (row?.status === 'ready') return { kind: 'ready', label: readyLabel(spec, engines) }
   if (row?.status === 'needs_keys') return { kind: 'needs-key', label: 'Needs API key' }
   if (row?.status === 'needs_auth') return { kind: 'needs-auth', label: row.notEntitled ? 'Not in your plan' : spec.envKeys.length ? 'Needs sign-in or key' : 'Needs sign-in' }
-  if (row?.status === 'needs_setup') return { kind: 'not-installed', label: spec.localPackage ? 'Not installed' : 'Needs setup' }
+  if (row?.status === 'needs_setup') return { kind: 'not-installed', label: spec.localPackage || spec.mode === 'local' ? 'Not installed' : 'Needs setup' }
   if (spec.mode === 'managed') return { kind: 'unknown', label: 'Nous sign-in' }
   if (spec.mode === 'cloud' && spec.envKeys.length > 0) return { kind: 'needs-key', label: 'Needs API key' }
   if (spec.localPackage && engines?.checked) {

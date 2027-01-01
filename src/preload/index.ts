@@ -25,7 +25,8 @@ contextBridge.exposeInMainWorld('gw', {
     ipcRenderer.invoke('gw:server-respond', requestId, result),
   onEvent: subscribe('gw:event'),
   onStatus: subscribe('gw:status'),
-  status: () => ipcRenderer.invoke('gw:status')
+  status: () => ipcRenderer.invoke('gw:status'),
+  refreshProviderAuth: (provider: string, profile?: string | null) => ipcRenderer.invoke('gw:auth-refresh', provider, profile ?? null)
 })
 
 contextBridge.exposeInMainWorld('shell', {
@@ -84,13 +85,16 @@ contextBridge.exposeInMainWorld('shell', {
   spellReplace: (word: string, contentsId?: number | string) => ipcRenderer.invoke('spell:replace', word, contentsId),
   spellLearn: (word: string, contentsId?: number | string) => ipcRenderer.invoke('spell:learn', word, contentsId),
   spellCheckAll: (text: string, sessionId?: string | null) => ipcRenderer.invoke('spell:check-all', text, sessionId),
-  registerFavicon: (url: string) => ipcRenderer.invoke('favicon:register', url),
-  notify: (note: { title: string; body: string; sessionId?: string | null }) => ipcRenderer.invoke('notify:show', note),
+  registerFavicon: (url: string, pageUrl?: string) => ipcRenderer.invoke('favicon:register', url, pageUrl),
+  notify: (note: { title: string; body: string; sessionId?: string | null; silent?: boolean }) => ipcRenderer.invoke('notify:show', note),
   onNotifyOpen: subscribe('notify:open'),
   askInChat: (text: string) => ipcRenderer.invoke('chat:ask', text),
   onAskInChat: subscribe('chat:ask'),
   onDownload: subscribe('browser:download'),
   onBrowserOpenTab: subscribe('browser:open-tab'),
+  onLeaveQuestion: subscribe('browser:leave-question'),
+  allowLeave: (contentsId: number, again?: boolean) => ipcRenderer.invoke('browser:leave-allow', contentsId, again === true),
+  pageUnsaved: (contentsId: number) => ipcRenderer.invoke('browser:page-unsaved', contentsId),
   browserPrompts: {
     onDevicePrompt: subscribe('browser:device-prompt'),
     onDeviceUpdate: subscribe('browser:device-update'),
@@ -141,6 +145,7 @@ contextBridge.exposeInMainWorld('settings', {
   envDelete: (name: string) => ipcRenderer.invoke('settings:env-delete', name),
   voiceEngines: (force?: boolean) => ipcRenderer.invoke('settings:voice-engines', force === true),
   elevenlabsVoices: (force?: boolean) => ipcRenderer.invoke('settings:elevenlabs-voices', force === true),
+  realProfile: () => ipcRenderer.invoke('settings:real-profile'),
   providerValidate: (key: string, value: string, apiKey?: string) => ipcRenderer.invoke('settings:provider-validate', key, value, apiKey),
   modelSet: (body: Record<string, unknown>) => ipcRenderer.invoke('settings:model-set', body),
   moaGet: () => ipcRenderer.invoke('settings:moa-get'),
@@ -149,7 +154,7 @@ contextBridge.exposeInMainWorld('settings', {
   delegationBackend: (backend: string) => ipcRenderer.invoke('settings:delegation-backend', backend),
   delegationModelMap: (routes: Record<string, unknown>) => ipcRenderer.invoke('settings:delegation-model-map', routes),
   oauthList: () => ipcRenderer.invoke('settings:oauth-list'),
-  oauthStart: (providerId: string) => ipcRenderer.invoke('settings:oauth-start', providerId),
+  oauthStart: (providerId: string, account?: string) => ipcRenderer.invoke('settings:oauth-start', providerId, account),
   oauthPoll: (providerId: string, sessionId: string) => ipcRenderer.invoke('settings:oauth-poll', providerId, sessionId),
   oauthSubmit: (providerId: string, sessionId: string, code: string) => ipcRenderer.invoke('settings:oauth-submit', providerId, sessionId, code),
   oauthCancel: (providerId: string, sessionId: string) => ipcRenderer.invoke('settings:oauth-cancel', providerId, sessionId),
@@ -166,6 +171,13 @@ contextBridge.exposeInMainWorld('settings', {
   curatorPause: (paused: boolean) => ipcRenderer.invoke('settings:curator-pause', paused),
   curatorRun: () => ipcRenderer.invoke('settings:curator-run'),
   archivedSessions: () => ipcRenderer.invoke('settings:sessions-archived'),
+  sessionsEmptyCount: () => ipcRenderer.invoke('settings:sessions-empty-count'),
+  sessionsEmptyDelete: () => ipcRenderer.invoke('settings:sessions-empty-delete'),
+  memoryPending: () => ipcRenderer.invoke('settings:memory-pending'),
+  memoryPendingApprove: (id: string, ids?: string[]) => ipcRenderer.invoke('settings:memory-pending-approve', id, ids),
+  memoryPendingDiscard: (id: string, ids?: string[]) => ipcRenderer.invoke('settings:memory-pending-discard', id, ids),
+  oauthAccounts: (providerId: string) => ipcRenderer.invoke('settings:oauth-accounts', providerId),
+  oauthAccountRemove: (providerId: string, entryId: string) => ipcRenderer.invoke('settings:oauth-account-remove', providerId, entryId),
   about: () => ipcRenderer.invoke('about:info')
 })
 
@@ -175,7 +187,8 @@ contextBridge.exposeInMainWorld('artifacts', {
 })
 
 contextBridge.exposeInMainWorld('sessionSearch', {
-  find: (query: string) => ipcRenderer.invoke('sessions:search', query)
+  find: (query: string) => ipcRenderer.invoke('sessions:search', query),
+  older: (offset: number) => ipcRenderer.invoke('sessions:older', offset)
 })
 
 contextBridge.exposeInMainWorld('instances', {
@@ -220,6 +233,7 @@ contextBridge.exposeInMainWorld('capabilities', {
   mcpAdd: (body: Record<string, unknown>) => ipcRenderer.invoke('cap:mcp-add', body),
   mcpRemove: (name: string) => ipcRenderer.invoke('cap:mcp-remove', name),
   mcpAuth: (name: string) => ipcRenderer.invoke('cap:mcp-auth', name),
+  mcpSignOut: (name: string) => ipcRenderer.invoke('cap:mcp-sign-out', name),
   pluginsHub: () => ipcRenderer.invoke('cap:plugins-hub'),
   pluginToggle: (key: string, enabled: boolean) => ipcRenderer.invoke('cap:plugin-toggle', key, enabled),
   pluginsCatalog: () => ipcRenderer.invoke('cap:plugins-catalog'),
@@ -229,7 +243,10 @@ contextBridge.exposeInMainWorld('capabilities', {
   pluginsRemove: (name: string) => ipcRenderer.invoke('cap:plugins-remove', name),
   pluginsAutoUpdateGet: () => ipcRenderer.invoke('cap:plugins-auto-update-get'),
   pluginsAutoUpdateSet: (body: Record<string, unknown>) => ipcRenderer.invoke('cap:plugins-auto-update-set', body),
-  pluginsRescan: () => ipcRenderer.invoke('cap:plugins-rescan')
+  pluginsRescan: () => ipcRenderer.invoke('cap:plugins-rescan'),
+  mcpTools: (name: string, filter: Record<string, unknown>) => ipcRenderer.invoke('cap:mcp-tools', name, filter),
+  skillsUpdates: () => ipcRenderer.invoke('cap:skills-updates'),
+  skillsUpdateOne: (name: string) => ipcRenderer.invoke('cap:skills-update-one', name)
 })
 
 contextBridge.exposeInMainWorld('plugins', {
@@ -270,6 +287,8 @@ contextBridge.exposeInMainWorld('fx', {
   stopSearch: (id: string) => ipcRenderer.send('fx:stop-search', id),
   onFound: (listener: (id: string, found: unknown) => void) => { const on = (_e: unknown, id: string, found: unknown) => listener(id, found); ipcRenderer.on('fx:found', on); return () => { ipcRenderer.off('fx:found', on) } },
   size: (id: string, path: string) => ipcRenderer.invoke('fx:size', id, path),
+  peek: (path: string) => ipcRenderer.invoke('fx:peek', path),
+  mini: (path: string) => ipcRenderer.invoke('fx:mini', path),
   transfer: (id: string, kind: string, paths: string[], toDir: string, conflict: string) => ipcRenderer.invoke('fx:transfer', id, kind, paths, toDir, conflict),
   stopTransfer: (id: string) => ipcRenderer.send('fx:stop-transfer', id),
   onProgress: subscribe('fx:progress'),
@@ -358,7 +377,12 @@ contextBridge.exposeInMainWorld('ops', {
   status: (force?: boolean) => ipcRenderer.invoke('backend:status', force === true),
   pulse: () => ipcRenderer.invoke('ops:pulse'),
   reconnect: () => ipcRenderer.invoke('backend:reconnect'),
-  update: (options: { closeDesktop: boolean; target: string; rollback: boolean; runDoctor?: boolean }) => ipcRenderer.invoke('update:start', options),
+  update: (options: { closeDesktop: boolean; target: string; rollback: boolean; runDoctor?: boolean; stopWork?: boolean }) => ipcRenderer.invoke('update:start', options),
+  updateWork: () => ipcRenderer.invoke('update:work'),
+  updateGate: () => ipcRenderer.invoke('update:gate'),
+  updateCancel: () => ipcRenderer.invoke('update:cancel'),
+  onUpdateGate: subscribe('update:gate-changed'),
+  onUpdateEnded: subscribe('update:ended'),
   postUpdate: () => ipcRenderer.invoke('ops:post-update'),
   cronRun: (jobId: string) => ipcRenderer.invoke('cron:run', jobId),
   cronRunning: () => ipcRenderer.invoke('cron:running'),
@@ -368,6 +392,7 @@ contextBridge.exposeInMainWorld('ops', {
   cronUpdate: (jobId: string, updates: Record<string, unknown>) => ipcRenderer.invoke('cron:update', jobId, updates),
   cronCreate: (job: Record<string, unknown>) => ipcRenderer.invoke('cron:create', job),
   cronRuns: (jobId: string) => ipcRenderer.invoke('cron:runs', jobId),
+  cronUndo: (jobId: string, sessionId: string) => ipcRenderer.invoke('cron:undo', jobId, sessionId),
   cronTargets: () => ipcRenderer.invoke('cron:targets'),
   onCronDone: subscribe('cron:done'),
   updateCheck: (force?: boolean) => ipcRenderer.invoke('ops:update-check', force === true),
@@ -382,7 +407,25 @@ contextBridge.exposeInMainWorld('ops', {
   checkpointsList: () => ipcRenderer.invoke('ops:checkpoints-list'),
   checkpointsPrune: () => ipcRenderer.invoke('ops:checkpoints-prune'),
   snapshotBackup: () => ipcRenderer.invoke('ops:snapshot-backup'),
-  systemResources: () => ipcRenderer.invoke('sys:resources')
+  backupDownload: (archive: string) => ipcRenderer.invoke('ops:backup-download', archive),
+  systemResources: () => ipcRenderer.invoke('sys:resources'),
+  profilesCreate: (body: Record<string, unknown>) => ipcRenderer.invoke('ops:profile-create', body),
+  profilesRename: (name: string, newName: string) => ipcRenderer.invoke('ops:profile-rename', name, newName),
+  profilesDelete: (name: string) => ipcRenderer.invoke('ops:profile-delete', name),
+  messagingPlatforms: () => ipcRenderer.invoke('ops:messaging-platforms'),
+  messagingPlatformSave: (platformId: string, body: Record<string, unknown>) => ipcRenderer.invoke('ops:messaging-platform-save', platformId, body),
+  messagingPlatformTest: (platformId: string) => ipcRenderer.invoke('ops:messaging-platform-test', platformId),
+  messagingInstall: (name: string) => ipcRenderer.invoke('ops:messaging-install', name),
+  pairingList: () => ipcRenderer.invoke('ops:pairing-list'),
+  pairingApprove: (platform: string, requestId: string) => ipcRenderer.invoke('ops:pairing-approve', platform, requestId),
+  pairingRevoke: (platform: string, userId: string) => ipcRenderer.invoke('ops:pairing-revoke', platform, userId),
+  webhooksList: () => ipcRenderer.invoke('ops:webhooks-list'),
+  webhooksEnable: () => ipcRenderer.invoke('ops:webhooks-enable'),
+  webhooksCreate: (body: Record<string, unknown>) => ipcRenderer.invoke('ops:webhooks-create', body),
+  webhooksToggle: (name: string, enabled: boolean) => ipcRenderer.invoke('ops:webhooks-toggle', name, enabled),
+  webhooksDelete: (name: string) => ipcRenderer.invoke('ops:webhooks-delete', name),
+  cronBlueprints: () => ipcRenderer.invoke('cron:blueprints'),
+  cronBlueprintCreate: (input: { blueprint: string; values: Record<string, string> }) => ipcRenderer.invoke('cron:blueprint-create', input)
 })
 
 // Dictation, streaming PCM TTS and narration: main talks to Hermes's local audio routes (tickets stay in main).

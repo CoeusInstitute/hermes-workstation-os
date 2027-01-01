@@ -1,4 +1,5 @@
 import { extension, viewerFor, type Viewer } from './canvasFiles'
+import type { SlidePreview } from './fileObservation'
 
 /** What the file explorer's helper process, main, the window and the tests share. Nothing here touches a disk or the DOM. */
 
@@ -12,6 +13,23 @@ export interface FxFound extends FxPacked { scanned: number; denied: number; ski
 /** `disk`: what it is in words ("NVMe SSD"); `model`: the maker's name for it; `fs`: how it is formatted. Empty when Windows does not say. */
 export interface FxDrive { root: string; label: string; free: number; total: number; kind: 'fixed' | 'removable' | 'network' | 'other'; fs: string; disk: string; model: string }
 export interface FxPlaces { home: Array<{ name: string; path: string }>; drives: FxDrive[] }
+/** What a folder holds, as its tile tells it. Counts are of what lies in it directly; `show` may come from one folder further in. */
+export interface FxPeek { files: number; folders: number; bytes: number; git: boolean; kinds: Array<{ kind: string; count: number }>; newest: FxEntry[]; show: FxEntry[] }
+
+/** A file drawn small from its own contents, for the kinds Windows has no picture of. Lengths are points, colours six hex digits. */
+export interface MiniRun { text: string; size: number; bold?: boolean; italic?: boolean; color?: string }
+/** `pad`: top, right, bottom, left. */
+export interface MiniCell { width: number; fill?: string; pad: [number, number, number, number]; middle?: boolean; blocks: MiniBlock[] }
+export type MiniBlock =
+  | { kind: 'text'; runs: MiniRun[]; align?: 'center' | 'right'; fill?: string; before: number; after: number; indent: number; /** Line height: points when 4 or more, else a multiple. */ line: number; list?: boolean }
+  | { kind: 'picture'; entry: string; width: number; height: number; align?: 'center' | 'right' }
+  | { kind: 'table'; lines: boolean; align?: 'center' | 'right'; rows: Array<{ height: number; cells: MiniCell[] }> }
+export type FxMini =
+  | { kind: 'page'; width: number; height: number; pad: [number, number, number, number]; fill?: string; serif?: boolean; blocks: MiniBlock[] }
+  | { kind: 'slide'; width: number; height: number; slide: SlidePreview }
+  | { kind: 'grid'; rows: string[][] }
+  | { kind: 'code'; text: string }
+  | { kind: 'names'; names: string[]; total: number }
 export interface FxSize { files: number; folders: number; bytes: number; denied: number; done: boolean }
 export type FxConflict = 'ask' | 'replace' | 'both' | 'skip'
 export interface FxResult { done: Array<{ from: string; to: string }>; conflicts: string[]; failed: Array<{ path: string; why: string }>; stopped?: boolean }
@@ -37,6 +55,9 @@ export interface FxPort {
   stopSearch(id: string): void
   onFound(listener: (id: string, found: FxFound) => void): () => void
   size(id: string, path: string): Promise<FxSize>
+  peek(path: string): Promise<FxPeek | null>
+  /** Null: this file has nothing to draw, or it looks like it holds secrets. */
+  mini(path: string): Promise<FxMini | null>
   transfer(id: string, kind: 'copy' | 'move', paths: string[], toDir: string, conflict: FxConflict): Promise<FxResult>
   stopTransfer(id: string): void
   onProgress(listener: (progress: FxProgress) => void): () => void
@@ -117,6 +138,55 @@ const GROUPS: Record<string, readonly string[]> = {
 const GROUP_OF = new Map(Object.entries(GROUPS).flatMap(([group, list]) => list.map(ext => [ext, group] as const)))
 const LABEL: Record<string, string> = { image: 'image', video: 'video', audio: 'audio', doc: 'document', sheet: 'spreadsheet', slides: 'slides', code: 'source', archive: 'archive', '3d': '3D model', model: 'AI model', app: 'app' }
 export const typeLabel = (e: Pick<FxEntry, 'dir' | 'ext'>): string => (e.dir ? 'Folder' : e.ext ? `${e.ext.toUpperCase()} ${LABEL[GROUP_OF.get(e.ext) ?? ''] ?? 'file'}` : 'File')
+
+export const kindOf = (e: Pick<FxEntry, 'ext'>): string => GROUP_OF.get(e.ext) ?? 'other'
+export const KIND_NAME: Record<string, [one: string, many: string]> = {
+  image: ['picture', 'pictures'], video: ['video', 'videos'], audio: ['sound', 'sounds'], doc: ['document', 'documents'], sheet: ['sheet', 'sheets'], slides: ['deck', 'decks'],
+  code: ['code file', 'code files'], archive: ['archive', 'archives'], '3d': ['3D model', '3D models'], model: ['AI model', 'AI models'], app: ['app', 'apps'], other: ['other file', 'other files']
+}
+
+/** A name that says the file holds passwords or keys. Such a file is never pictured: a grid of thumbnails is seen by whoever looks at the screen. */
+export const holdsSecrets = (name: string): boolean =>
+  /^\.env|^id_(rsa|dsa|ecdsa|ed25519)|\.(env|pem|key|pfx|p12|ppk|kdbx?)$/i.test(name) && !/\.pub$/i.test(name)
+  || (kindOf({ ext: extension(name) }) !== 'image' && /passw(or)?d|passphrase|secrets?\b|credential|api[-_ ]?keys?|private[-_ ]?key|(recovery|backup|seed)[-_ ]?(phrase|codes?|keys?|words)/i.test(name))
+
+/** A file by its own name, or by that of the folder it lies in (`Recovery codes\\google.txt`). */
+export const isSecret = (path: string): boolean => path.split('\\').slice(-2).some(holdsSecrets)
+
+// ---- what a folder's tile shows ----
+
+const TELLS: Record<string, number> = { image: 3, video: 3, slides: 3, '3d': 2, doc: 2, sheet: 2, app: 1, note: 0.6, archive: 0.3, code: 0.25, text: 0.1, other: 0 }
+/** Say nothing about a folder, and are where keys lie. */
+const SETTINGS = new Set(['json', 'jsonl', 'yaml', 'yml', 'toml', 'xml', 'ini', 'cfg', 'conf', 'log'])
+/** Text and Markdown look alike small, so they tell less than a laid out document; loose notes come last of all. */
+const tellOf = (e: FxEntry): string => (['md', 'markdown'].includes(e.ext) ? 'note' : e.ext === 'txt' ? 'text' : SETTINGS.has(e.ext) ? 'other' : e.ext === 'obj' ? 'code' : kindOf(e)) // `.obj`: nearly always what a compiler leaves, not a model
+/** Something to look at, not only to read. */
+export const pictured = (e: FxEntry): boolean => TELLS[tellOf(e)] >= 2
+const DULL = /^(\.|~\$|licen[cs]e|package-lock|thumbs\.db|desktop\.ini)|\.(lock|tmp|part|hwdownload)$/i
+const stem = (e: FxEntry): string => e.name.slice(0, e.ext ? -e.ext.length - 1 : undefined).toLowerCase()
+/** The files that stand for a folder: each kind gets places by how many there are and how much a picture of it tells, the
+ *  newest of a kind first (a README before other documents). So photos with one note show photos, and a mix shows a mix. */
+export function pickShown(entries: FxEntry[], places: number): FxEntry[] {
+  const kinds = new Map<string, FxEntry[]>()
+  for (const e of entries) {
+    if (e.dir || !e.size || e.attr & (ATTR.hidden | ATTR.system | ATTR.cloud) || DULL.test(e.name) || isSecret(e.path)) continue
+    const kind = tellOf(e)
+    if (!TELLS[kind]) continue
+    const list = kinds.get(kind)
+    if (list) list.push(e); else kinds.set(kind, [e])
+  }
+  const first = (e: FxEntry) => (/^readme/i.test(e.name) ? 1 : 0)
+  const rows = [...kinds].map(([kind, list]) => ({ weight: TELLS[kind] * Math.min(4, list.length), taken: 0, list: list.sort((a, b) => first(b) - first(a) || b.mtime - a.mtime) }))
+  const out: FxEntry[] = []
+  while (out.length < places) {
+    // One picture saved in two forms, or in two folders, is shown once.
+    for (const r of rows) while (r.taken < r.list.length && out.some(e => stem(e) === stem(r.list[r.taken]))) r.list.splice(r.taken, 1)
+    const best = rows.filter(r => r.taken < r.list.length).sort((a, b) => b.weight / (b.taken + 1) - a.weight / (a.taken + 1))[0]
+    if (!best) break
+    out.push(best.list[best.taken++])
+  }
+  return out
+}
 
 export function sizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -202,5 +272,6 @@ export function previewWidth(viewer: Viewer, ratio: number | null, height: numbe
 export const viewerOf = (e: Pick<FxEntry, 'name'>): Viewer => viewerFor(e.name)
 
 /** A file's thumbnail as main serves it. The modified time is part of the address, so a changed file is drawn again. */
-export const thumbUrl = (e: Pick<FxEntry, 'path' | 'mtime'>, px: 96 | 256 | 512): string =>
-  `hw-file://thumb/${e.path.split('\\').map((part, i) => (i === 0 ? part : encodeURIComponent(part))).join('/')}?s=${px}&v=${Math.round(e.mtime)}`
+/** `app`: not a picture of the file but the icon of the program it belongs to. */
+export const thumbUrl = (e: Pick<FxEntry, 'path' | 'mtime'>, px: 96 | 256 | 512, app = false): string =>
+  `hw-file://thumb/${e.path.split('\\').map((part, i) => (i === 0 ? part : encodeURIComponent(part))).join('/')}?s=${px}&v=${Math.round(e.mtime)}${app ? '&app=1' : ''}`

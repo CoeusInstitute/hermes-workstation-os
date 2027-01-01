@@ -3,6 +3,7 @@
 Use this checklist during Phase 3 of `/hermes-workstation-doctor` alongside `scripts/doctor.mjs` to verify every core capability stays intact after Hermes Agent updates or shell changes. Every item is a Workstation capability that must never silently regress.
 
 ## 1. Gateway & Protocol Alignment
+- **Model and voice presets (`voicePrefs.ts`, `voiceProviders.ts`):** check every preset ID against its vendor's deprecation page, including ones this upstream range did not touch; mark retiring IDs with the date and put a supported one first.
 - [ ] `vendor/hermes-shared/UPSTREAM.json` SHA compared with `HEAD` of the selected source checkout (`hermes config path`, preflight `checkoutPath`). Follow `AGENT_INSTALL.md` sections 1 and 3. Record when absent.
 - [ ] `tests/contract.test.ts` passes against both vendored and live `gateway-contract.openrpc.json` (`USED_METHODS`, `MAIN_METHODS`, `USED_EVENTS`).
 - [ ] `vendor/hermes-help/help.json` regenerated together with the shared client using `scripts/setup.ps1 -Sync` only after reviewing a source difference. Skip on binary-only installs.
@@ -69,3 +70,8 @@ Use this checklist during Phase 3 of `/hermes-workstation-doctor` alongside `scr
 - [ ] The opt-in Stream Deck bridge (`src/main/streamdeck.ts`) stays aligned with its separate companion service when the user has one and the bridge is on. Skip when absent.
 - [ ] Dev debug ports `9333` and `9229` are confirmed closed after testing (`scripts/dev-restart.ps1 -Stop`).
 - [ ] Packaged app (`release/win-unpacked/Hermes Workstation.exe`) builds cleanly via `npm run release`, its `resources/app.asar` is not older than the latest source commit, and it starts with zero new errors or error storms in `userData/main.log`.
+  - `wrapUpdateHandoff` launches via System32 `cmd.exe` + `.\WindowsPowerShell\v1.0\powershell.exe -EncodedCommand` + `HERMES_UPDATE_HANDOFF` JSON (`detached: false`, `windowsHide: true`), preserving spaces in `RelaunchExe` and refusing live markers before anything is closed.
+  - `src/main/updateGate.ts` still gets its list from `/api/hermes/update/active-work`, waits while anything is listed, never reads a failed answer as idle, and polls only while an update waits. The window closes when the gateway stops answering, not on a timer or a dropped socket.
+  - Native Desktop is matched as `Hermes.exe` with case and ended by process number; `hermes.exe` is the command line and this app's own ticket service.
+  - An update that ends without a result, or fails, is said in the window with the reason from `logs/update.log`.
+- **Native Desktop parity & cohesion (`apps/desktop/src`):** all upstream fixes and high-value capabilities since last sync have been reviewed and adopted only where they fit an existing surface. Zero unintended `"Hermes Desktop"` punt strings in `src/renderer/`. Never enable Desktop's Portal redesign flag.

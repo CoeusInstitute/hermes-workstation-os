@@ -32,6 +32,7 @@ const stubWindow = () => {
     get: (_t, k) => {
       if (k === 'openUrl') return openUrl
       if (k === 'logins') return new Proxy({}, { get: () => (k2: unknown) => (typeof k2 === 'function' ? noop : Promise.resolve([])) })
+      if (String(k).startsWith('on')) return () => noop
       return async () => undefined
     }
   })

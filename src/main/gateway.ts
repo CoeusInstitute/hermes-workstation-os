@@ -70,7 +70,7 @@ export function startGateway(
       const described = await gw.request('runtime.describe', {}) as any
       const missing = missingCapabilities(described)
       if (missing.length) {
-        setLocalStatus({ state: 'incompatible', detail: `This Hermes version lacks: ${missing.join(', ')}. Use native Hermes Desktop, or run npm run sync (or /hermes-workstation-doctor) in your hermes-workstation-os folder.` })
+        setLocalStatus({ state: 'incompatible', detail: `This Hermes version lacks: ${missing.join(', ')}. Update Hermes, or use native Hermes Desktop.` })
         return
       }
       const instanceId = typeof described?.instance_id === 'string' && described.instance_id ? described.instance_id : null
@@ -185,6 +185,8 @@ export function startGateway(
   const rpcTimeout = (method: string, base: Record<string, unknown>): number | undefined => {
     if (method === 'session.mutate' && base.operation === 'compress') return 660_000
     if (method === 'slash.exec') return 600_000
+    // Hermes takes the answer for as long as it waits (`approvals.timeout`, 300 s), and a long stream can hold the socket for minutes.
+    if (method === 'approval.respond') return 330_000
     return undefined
   }
 
@@ -214,6 +216,16 @@ export function startGateway(
     }
   })
   ipcMain.handle('gw:status', event => { fromWindow(event); return remote ? remote.status() : localStatus })
+  // A change to credentials, so not in the window's method list: it names a provider and a profile, nothing else.
+  const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+  ipcMain.handle('gw:auth-refresh', async (event, provider: unknown, profile: unknown) => {
+    fromWindow(event)
+    if (typeof provider !== 'string' || !NAME.test(provider) || (profile != null && (typeof profile !== 'string' || !NAME.test(profile)))) throw new Error('unknown provider or profile')
+    const params = { provider, ...(profile ? { profile } : {}) }
+    if (remote) return remote.request('provider.auth.refresh', params)
+    if (localStatus.state === 'incompatible') throw new Error(localStatus.detail)
+    return gw.request('provider.auth.refresh', params)
+  })
 
   gw.start()
   gw.drain()

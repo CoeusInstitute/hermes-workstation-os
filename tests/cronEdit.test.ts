@@ -85,9 +85,10 @@ describe('the edit form sends only what changed', () => {
     expect('prompt' in formUpdates(orig, { ...orig, name: 'x' })).toBe(false)
   })
   it('the fields the form does not have (model, toolsets, monitor, enabled) can never be sent', () => {
-    for (const key of ['model', 'enabled_toolsets', 'monitor_script', 'enabled', 'no_agent', 'provider', 'base_url', 'last_status']) expect(() => cronFields({ [key]: 'x' }), key).toThrow('cannot be set from here')
-    expect(Object.keys(formUpdates(orig, { name: 'a', schedule: 'b', prompt: 'c', deliver: 'd', skills: 'e', script: 'f', workdir: 'g', timezone: 'h', catchUp: 'run' })).sort())
-      .toEqual(['catch_up', 'deliver', 'name', 'prompt', 'schedule', 'script', 'skills', 'timezone', 'workdir'])
+    for (const key of ['enabled_toolsets', 'monitor_script', 'enabled', 'no_agent', 'base_url', 'last_status']) expect(() => cronFields({ [key]: 'x' }), key).toThrow('cannot be set from here')
+    expect(Object.keys(formUpdates(orig, {
+      ...orig, name: 'a', schedule: 'b', prompt: 'c', deliver: 'd', skills: 'e', script: 'f', workdir: 'g', timezone: 'h', catchUp: 'run'
+    })).sort()).toEqual(['catch_up', 'deliver', 'name', 'prompt', 'schedule', 'script', 'skills', 'timezone', 'workdir'])
   })
   it('a new job delivers local unless a target is chosen, and sends only what was filled in', () => {
     expect(formNewJob({ ...NEW_JOB, name: ' A ', prompt: ' p ' })).toEqual({ name: 'A', schedule: '0 9 * * 1-5', prompt: 'p', deliver: 'local' })
@@ -150,14 +151,14 @@ describe('main: edit, create, read, run history, targets', () => {
     expect(opts.method).toBe('PUT')
     expect(opts.body).toEqual({ updates: { schedule: '15 8 * * *' } })
     expect(out.schedule).toBe('15 8 * * *')
-    expect(out).not.toHaveProperty('model') // the window gets the form's fields, not the whole record
+    expect(out).not.toHaveProperty('enabled_toolsets') // the window gets the form's fields, not the whole record
   })
 
   it('cron:update refuses a bad id, an empty edit, a field outside the form and a wrong type, before Hermes hears of it', async () => {
     await expect(call('cron:update', 'x; calc', { name: 'a' })).rejects.toThrow('not a job id')
     await expect(call('cron:update', ID, {})).rejects.toThrow('nothing to change')
     await expect(call('cron:update', ID, { enabled: false })).rejects.toThrow('cannot be set from here')
-    await expect(call('cron:update', ID, { model: 'x' })).rejects.toThrow('cannot be set from here')
+    await expect(call('cron:update', ID, { enabled_toolsets: ['web'] })).rejects.toThrow('cannot be set from here')
     await expect(call('cron:update', ID, { name: 7 })).rejects.toThrow('must be text')
     await expect(call('cron:update', ID, { name: null })).rejects.toThrow('must be text')
     await expect(call('cron:update', ID, { skills: 'a,b' })).rejects.toThrow('list of names')
@@ -185,13 +186,13 @@ describe('main: edit, create, read, run history, targets', () => {
     expect(opts.method).toBe('POST')
     expect(opts.body).toEqual({ deliver: 'local', name: 'n', schedule: '0 9 * * *', prompt: 'p', skills: ['obsidian'], catch_up: false })
     await expect(call('cron:create', { name: 'n', prompt: 'p' })).rejects.toThrow('needs a schedule')
-    await expect(call('cron:create', { name: 'n', schedule: '0 9 * * *', model: 'x' })).rejects.toThrow('cannot be set from here')
+    await expect(call('cron:create', { name: 'n', schedule: '0 9 * * *', monitor_script: 'x' })).rejects.toThrow('cannot be set from here')
     expect(fetched).toHaveBeenCalledTimes(1)
   })
 
-  it('cron:job projects the job for the form (schedule expression, skills, catch_up, no_agent)', async () => {
-    fetched.mockResolvedValueOnce({ ...stored, catch_up: false, no_agent: true })
-    expect(await call('cron:job', ID)).toEqual({ id: ID, name: 'Mail triage', prompt: 'Triage the inbox.\n', deliver: 'local', schedule: '0 9 * * *', skills: ['email-inbox-triage', 'obsidian'], script: 'mail/inventory.py', workdir: 'C:\\w', timezone: '', catch_up: false, no_agent: true })
+  it('cron:job projects the job for the form (schedule expression, skills, catch_up, no_agent, model, repeat, context_from)', async () => {
+    fetched.mockResolvedValueOnce({ ...stored, catch_up: false, no_agent: true, repeat: { times: 4, completed: 1 }, context_from: ['other', 'self'] })
+    expect(await call('cron:job', ID)).toEqual({ id: ID, name: 'Mail triage', prompt: 'Triage the inbox.\n', deliver: 'local', schedule: '0 9 * * *', skills: ['email-inbox-triage', 'obsidian'], script: 'mail/inventory.py', workdir: 'C:\\w', timezone: '', catch_up: false, no_agent: true, model: 'anthropic/claude-sonnet-5.5', provider: '', repeat: 4, context_from: ['other', 'self'] })
     expect(fetched.mock.calls[0][0]).toBe(`/api/cron/jobs/${ID}?profile=default`)
     await expect(call('cron:job', '../x')).rejects.toThrow('not a job id')
   })
@@ -368,8 +369,7 @@ describe('the panel', () => {
     await panel([])
     fireEvent.click(screen.getByRole('button', { name: /New job/ }))
     await flush()
-    expect((screen.getByLabelText('Deliver to') as HTMLSelectElement).value).toBe('local')
-    expect([...(screen.getByLabelText('Deliver to') as HTMLSelectElement).options].map(o => o.value)).toEqual(['local', 'bot-chat:default'])
+    expect((screen.getByRole('checkbox', { name: 'Bot Chat (default)' }) as HTMLInputElement).checked).toBe(false)
     type('Job name', 'Probe'); type('Prompt', 'do it'); type('Skills', 'obsidian'); type('Time zone', 'America/New_York')
     fireEvent.change(screen.getByLabelText('Missed runs'), { target: { value: 'skip' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create scheduled job' }))
@@ -381,7 +381,7 @@ describe('the panel', () => {
     await panel([job()], { cronJob: vi.fn(async () => cronEditable({ ...stored, deliver: 'origin' })) })
     fireEvent.click(screen.getByRole('button', { name: 'Edit Mail triage' }))
     await flush()
-    expect((screen.getByLabelText('Deliver to') as HTMLSelectElement).value).toBe('origin')
+    expect((screen.getByRole('checkbox', { name: 'origin' }) as HTMLInputElement).checked).toBe(true)
   })
 
   it('a stopped job is neutral in the list: no red, "cancelled" as its word', async () => {

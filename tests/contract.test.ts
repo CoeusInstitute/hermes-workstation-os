@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { execSync } from 'node:child_process'
 import { hermesCheckout } from '../src/main/attach'
-import { isAllowedMethod, MAIN_METHODS, USED_EVENTS, USED_METHODS } from '../src/shared/used-contract'
+import { isAllowedMethod, MAIN_METHODS, NEWER_THAN_RELEASE, USED_EVENTS, USED_METHODS } from '../src/shared/used-contract'
 
 const names = (list: unknown[]) => list.map(x => (typeof x === 'string' ? x : (x as { name: string }).name))
 
@@ -26,12 +26,15 @@ const hermesHome = (() => {
 })()
 const live = join(hermesCheckout(hermesHome), 'apps', 'shared', 'src', file)
 
+// The client shipped here may be newer than the user's Hermes: what has a fallback may be missing there, never in the shipped client.
+const needed = (path: string, name: string) => path === vendored || !(NEWER_THAN_RELEASE as readonly string[]).includes(name)
+
 describe.each([['vendored', vendored], ['live Hermes checkout', live]])('%s contract', (_label, path) => {
   it.skipIf(path === live && !existsSync(path))('still has every method the shell calls', () => {
-    expect([...USED_METHODS, ...MAIN_METHODS].filter(m => !load(path).methods.has(m))).toEqual([])
+    expect([...USED_METHODS, ...MAIN_METHODS].filter(m => needed(path, m) && !load(path).methods.has(m))).toEqual([])
   })
   it.skipIf(path === live && !existsSync(path))('still has every event the shell reads', () => {
-    expect(USED_EVENTS.filter(e => !load(path).events.has(e))).toEqual([])
+    expect(USED_EVENTS.filter(e => needed(path, e) && !load(path).events.has(e))).toEqual([])
   })
 })
 

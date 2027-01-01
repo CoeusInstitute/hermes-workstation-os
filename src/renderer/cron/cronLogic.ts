@@ -113,23 +113,45 @@ export function latestRunFor(job: CronJob, rows: SessionRow[]): SessionRow | und
 
 
 /** The job form's fields as typed. `skills` is a comma list; `catchUp` is Desktop's missed-run choice (`default` stores nothing). */
-export interface JobForm { name: string; schedule: string; prompt: string; deliver: string; skills: string; script: string; workdir: string; timezone: string; catchUp: 'default' | 'run' | 'skip' }
-export const NEW_JOB: JobForm = { name: '', schedule: '0 9 * * 1-5', prompt: '', deliver: 'local', skills: '', script: '', workdir: '', timezone: '', catchUp: 'default' }
+export interface JobForm {
+  name: string; schedule: string; prompt: string; deliver: string; skills: string; script: string; workdir: string; timezone: string
+  catchUp: 'default' | 'run' | 'skip'; model: string; provider: string; repeat: string; remember: boolean; contextFrom: string[]
+}
+export const NEW_JOB: JobForm = { name: '', schedule: '0 9 * * 1-5', prompt: '', deliver: 'local', skills: '', script: '', workdir: '', timezone: '', catchUp: 'default', model: '', provider: '', repeat: '', remember: false, contextFrom: [] }
 export const formOf = (job: CronEditable): JobForm => ({
   name: job.name, schedule: job.schedule, prompt: job.prompt, deliver: job.deliver || 'local', skills: job.skills.join(', '), script: job.script, workdir: job.workdir, timezone: job.timezone,
-  catchUp: job.catch_up === true ? 'run' : job.catch_up === false ? 'skip' : 'default'
+  catchUp: job.catch_up === true ? 'run' : job.catch_up === false ? 'skip' : 'default',
+  model: job.model ?? '', provider: job.provider ?? '', repeat: job.repeat ? String(job.repeat) : '',
+  remember: (job.context_from ?? []).some(ref => ref.trim().toLowerCase() === 'self'), contextFrom: job.context_from ?? []
 })
 const list = (text: string) => text.split(/[\n,]/).map(item => item.trim()).filter(Boolean)
 const CATCH_UP = { default: null, run: true, skip: false } as const
+/** Destinations checked in the form: `local` (save only) is the empty selection, never a checkbox. */
+export const deliveryTargets = (deliver: string): string[] => deliver.split(',').map(item => item.trim()).filter(item => item && item !== 'local')
+export const toggleDelivery = (deliver: string, target: string, checked: boolean): string => {
+  const current = deliveryTargets(deliver)
+  const next = checked ? [...new Set([...current, target])] : current.filter(item => item !== target)
+  return next.length ? next.join(',') : 'local'
+}
+const repeatOf = (text: string): number | null => { const n = Number.parseInt(text.trim(), 10); return Number.isFinite(n) && n > 0 ? n : null }
 
-/** What an edit sends: only the fields the person changed, so everything else on the job (model, toolsets, monitor, state ...) stays as
- *  Hermes holds it. A field emptied is cleared with null (script, workdir, timezone, the missed-run choice) or an empty list (skills). */
+/** What an edit sends: only the fields the person changed, so everything else on the job (toolsets, monitor, state ...) stays as
+ *  Hermes holds it. A field emptied is cleared with null (script, workdir, timezone, model, provider, repeat, the remembered run,
+ *  the missed-run choice) or an empty list (skills). Clearing the model also clears the provider pin, or Hermes keeps the pair. */
 export function formUpdates(orig: JobForm, now: JobForm): CronFields {
   const out: CronFields = {}
   for (const key of ['name', 'prompt', 'schedule', 'deliver'] as const) if (now[key] !== orig[key]) out[key] = now[key].trim()
   for (const key of ['script', 'workdir', 'timezone'] as const) if (now[key] !== orig[key]) out[key] = now[key].trim() || null
   if (JSON.stringify(list(now.skills)) !== JSON.stringify(list(orig.skills))) out.skills = list(now.skills)
   if (now.catchUp !== orig.catchUp) out.catch_up = CATCH_UP[now.catchUp]
+  if (now.model !== orig.model) { out.model = now.model.trim() || null; if (!now.model.trim()) out.provider = null }
+  if (now.provider !== orig.provider) out.provider = now.provider.trim() || null
+  if (now.repeat.trim() !== orig.repeat.trim()) out.repeat = repeatOf(now.repeat)
+  if (now.remember !== orig.remember) {
+    const others = orig.contextFrom.filter(ref => ref.trim().toLowerCase() !== 'self')
+    const next = now.remember ? [...others, 'self'] : others
+    out.context_from = next.length ? next : null
+  }
   return out
 }
 
@@ -139,5 +161,8 @@ export function formNewJob(now: JobForm): CronFields {
   if (list(now.skills).length) out.skills = list(now.skills)
   for (const key of ['script', 'workdir', 'timezone'] as const) if (now[key].trim()) out[key] = now[key].trim()
   if (now.catchUp !== 'default') out.catch_up = CATCH_UP[now.catchUp]
+  if (now.model.trim()) { out.model = now.model.trim(); if (now.provider.trim()) out.provider = now.provider.trim() }
+  if (now.repeat.trim()) out.repeat = repeatOf(now.repeat)
+  if (now.remember) out.context_from = ['self']
   return out
 }

@@ -40,7 +40,8 @@ export default function Diagram({ code, streaming }: { code: string; streaming: 
   const look = useAppearance()
   const box = useRef<HTMLDivElement>(null)
   const host = useHost()
-  const [svg, setSvg] = useState('')
+  // The drawing of the last visit stands until this one is checked, so a conversation does not reopen on the source and jump.
+  const [svg, setSvg] = useState(() => [...drawn].reverse().find(([key]) => key.startsWith(`${look.mode} ${look.tone} `) && key.endsWith(`\n${code}`))?.[1] ?? '')
   // The room a drawing has: the column's width in steps of 40 px, so dragging the column does not draw at every pixel. Unknown while the box
   // has no width (a folded column, a conversation behind another): laid out then, a chart would be drawn for no width and stay that way.
   const [room, setRoom] = useState<number>()

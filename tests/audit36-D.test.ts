@@ -68,7 +68,7 @@ describe('D1: a conversation open beside is not unread while it is read', () => 
   })
   it('the sidebar builds that set from the chat tabs of the canvas', () => {
     const sidebar = src('src/renderer/sessions/Sidebar.tsx')
-    expect(sidebar).toContain("t.kind === 'chat' ? [t.sessionId] : []")
+    expect(sidebar).toContain("t.kind === 'chat' && (s.active === t.id || s.out[t.id]) ? [t.sessionId] : []")
     expect(sidebar).toContain('seenNow(rows, seen, viewing, truncated)')
     expect(sidebar).toContain('unreadOf(rows, seen, viewing)')
   })

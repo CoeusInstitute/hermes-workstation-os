@@ -269,33 +269,44 @@ export const SILENCE_CHOICES: ReadonlyArray<{ ms: number; label: string }> = [
 
 export const SPEED_CHOICES = [0.85, 1, 1.15, 1.25, 1.4] as const
 
-/** Curated suggestions matching Hermes's runtime catalogs (`speech/synthesis/providers.py`, `speech/transcription/settings.py`, `constants.ts`). */
+export const GEMINI_VOICES: readonly string[] = [
+  'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe',
+  'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi',
+  'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
+  'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'
+]
+
+/** Curated suggestions matching Hermes's runtime catalogs (`speech/synthesis/providers.py`, `speech/transcription/settings.py`, Desktop `constants.ts`). */
 export const VOICE_FIELD_PRESETS: Record<string, readonly string[]> = {
   'voice.voice_chat_mode': ['auto', 'chained', 'gpt-live', 'grok-live', 'gemini-live', 'elevenlabs-live'],
   'voice.streaming_stt': ['auto', 'on', 'off'],
+  'voice.gpt_live.model': ['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1'],
   'voice.gpt_live.voice': [
     'marin', 'cedar', 'quartz', 'ripple', 'vesper', 'willow', 'stone',
     'gleam', 'meridian', 'bossa', 'tempo', 'beacon', 'delta', 'cinder'
   ],
+  'voice.grok_live.voice': ['eve', 'ara', 'rex', 'sal', 'leo'],
+  'voice.gemini_live.model': ['gemini-3.8-live', 'gemini-4-live', 'gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-latest'],
+  'voice.gemini_live.voice': GEMINI_VOICES,
+  'voice.elevenlabs_live.model': ['eleven_realtime_v1_mini', 'eleven_realtime_v1_max'],
   'stt.provider': ['local', 'groq', 'openai', 'nous', 'mistral', 'xai', 'elevenlabs', 'deepinfra', 'gemini'],
   'stt.local.model': ['base', 'tiny', 'small', 'medium', 'large-v3', 'turbo'],
-  'stt.openai.model': ['whisper-1', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'gpt-transcribe'],
+  'stt.openai.model': ['gpt-transcribe', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'],
   'stt.openai.streaming_model': ['gpt-live-transcribe', 'gpt-transcribe', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'],
   'stt.groq.model': ['whisper-large-v3-turbo', 'whisper-large-v3'],
   'stt.mistral.model': ['voxtral-mini-latest', 'voxtral-mini-2602'],
   'stt.xai.model': ['grok-voice-transcribe-2.0', 'grok-voice-transcribe-1.0'],
   'stt.elevenlabs.model_id': ['scribe_v2', 'scribe_v1'],
-  'tts.gemini.model': ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'],
-  'tts.gemini.voice': [
-    'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe',
-    'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi',
-    'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
-    'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'
+  'tts.gemini.model': [
+    'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview',
+    'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'
   ],
+  'tts.gemini.voice': GEMINI_VOICES,
   'tts.edge.voice': [
     'en-US-AriaNeural', 'en-US-JennyNeural', 'en-US-AndrewNeural', 'en-US-BrianNeural',
     'en-US-GuyNeural', 'en-GB-SoniaNeural', 'en-US-EmmaMultilingualNeural', 'en-US-AvaMultilingualNeural'
   ],
+  // gpt-realtime-2.1-mini is offered only on Hermes builds that can synthesize with it (not 1.1.2); a saved id stays visible in the box.
   'tts.openai.model': ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'],
   'tts.openai.voice': ['alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable', 'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse'],
   'tts.elevenlabs.model_id': [
@@ -329,9 +340,12 @@ export const VOICE_PRESET_NOTES: Record<string, string> = {
   'small': 'Fast',
   'base': 'Light default',
   'tiny': 'Fastest, rough',
-  'gemini-3.1-flash-tts-preview': 'Audio tags',
-  'gemini-2.5-flash-preview-tts': 'Fast default',
-  'gemini-2.5-pro-preview-tts': 'Higher fidelity',
+  'gpt-live-1.2': 'Nous credits',
+  'gemini-3.8-flash-tts': 'Default · audio tags',
+  'gemini-3.8-flash-lite-tts': 'Lite · audio tags',
+  'gemini-3.1-flash-tts-preview': 'Retires 2027-01-30',
+  'gemini-2.5-flash-preview-tts': 'Retires 2027-01-30',
+  'gemini-2.5-pro-preview-tts': 'Retires 2027-01-30',
   'eleven_v3': 'Most expressive',
   'eleven_ttv_v3': 'Text-to-voice v3',
   'eleven_flash_v2_5': 'Ultra-low latency',
@@ -339,9 +353,12 @@ export const VOICE_PRESET_NOTES: Record<string, string> = {
   'eleven_turbo_v2_5': 'Fast + quality',
   'eleven_turbo_v2': 'Fast legacy',
   'eleven_multilingual_v2': 'Default · 29 langs',
-  'gpt-4o-mini-tts': '13 voices',
-  'tts-1': 'Low latency',
-  'tts-1-hd': 'Higher quality',
+  'gpt-4o-mini-tts': 'Retires 2027-01-06',
+  'tts-1': 'Retires 2027-01-06',
+  'tts-1-hd': 'Retires 2027-01-06',
+  'whisper-1': 'Retires 2027-02-26',
+  'gpt-4o-transcribe': 'Retires 2027-02-26',
+  'gpt-4o-mini-transcribe': 'Retires 2027-02-26',
   'whisper-large-v3-turbo': 'Fastest',
   'whisper-large-v3': 'Max accuracy',
   'grok-voice-transcribe-2.0': 'Default',
@@ -357,3 +374,5 @@ export const VOICE_PRESET_NOTES: Record<string, string> = {
 
 /** Voices supported by OpenAI's legacy `tts-1` / `tts-1-hd` models (narrowed automatically from the 13 `gpt-4o-mini-tts` voices). */
 export const OPENAI_TTS1_VOICES = new Set(['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'])
+/** Voices the Realtime API (`gpt-realtime*`) refuses. */
+export const OPENAI_SPEECH_ONLY_VOICES = new Set(['fable', 'nova', 'onyx'])

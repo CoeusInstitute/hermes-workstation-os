@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionCostBreakdown, SessionCostModelRow } from '../../shared/types'
 import { shortModel } from '../chat/ModelMenus'
+import { type Proc, shortCommand } from '../chat/processes'
 import type { ActiveRoute, SubRow, TurnState } from '../chat/reduceTurn'
 import { useSpeech } from '../chat/speech'
 import { useChat } from '../chat/useChat'
@@ -15,10 +16,10 @@ import { useStatusPanel } from './statusPanel'
 import { Orb } from './Orb'
 import { ORB_WORD, orbFor, toolOrb } from './orbMap'
 import { useSubView } from './SubAgentWindow'
-import { useSubs } from './subs'
+import { subSummary, useSubs } from './subs'
 import { VoiceVisualizer } from './VoiceVisualizer'
 
-const compact = (n?: number) => (n === undefined ? '' : n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+const compact = (n?: number) => (n === undefined ? '' : n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 const fmtMoney = (n: number) => n > 0 && n < 0.0001 ? '<$0.0001' : `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
 
@@ -342,8 +343,12 @@ function SubAgents({ subs }: { subs: SubRow[] }) {
   const visible = shown.slice(0, MAX_SUB_ORBS)
   const extra = shown.slice(MAX_SUB_ORBS)
   const dense = visible.length > 3
+  // Counted over every child, also the finished ones whose orbs have gone.
+  const summary = subSummary(subs)
   return (
-    <div data-sub-strip={dense ? 'dense' : 'wide'} className={dense ? 'mt-3 grid items-start gap-x-1' : 'mt-3 flex flex-wrap items-center gap-x-5 gap-y-2'}
+    <>
+    {summary ? <p className="num mt-3 text-xs text-tx3" data-sub-summary>{summary}</p> : null}
+    <div data-sub-strip={dense ? 'dense' : 'wide'} className={`${summary ? 'mt-1.5' : 'mt-3'} ${dense ? 'grid items-start gap-x-1' : 'flex flex-wrap items-center gap-x-5 gap-y-2'}`}
       style={dense ? { gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))${extra.length ? ' auto' : ''}` } : undefined}>
       {visible.map(s => {
         const loop = toolOrb(s.tool)
@@ -364,16 +369,18 @@ function SubAgents({ subs }: { subs: SubRow[] }) {
       })}
       {extra.length > 0 ? <button type="button" className={`num rounded-sm bg-sf2 px-2 py-1 text-xs text-tx2 hover:text-tx ${dense ? 'mt-1 self-start' : ''}`} title={`Show ${extra.length === 1 ? 'one more sub-agent' : `${extra.length} more sub-agents`} in a window. Asked to: ${extra.map(s => s.goal).join(', ')}`} onClick={() => openSub(extra[0].id)}>+{extra.length}</button> : null}
     </div>
+    </>
   )
 }
 
 /** The line under the word: what exactly is happening right now, in the harness's own terms. */
-function detail(turn: TurnState, hasSession: boolean): string {
+function detail(turn: TurnState, hasSession: boolean, jobs: Proc[]): string {
   if (turn.prompt?.kind === 'approval') return 'Hermes needs your approval below'
   if (turn.prompt?.kind === 'clarify' || turn.prompt?.kind === 'clarify_batch' || turn.prompt?.kind === 'server_prompt') return 'Hermes is waiting for your answer below'
   const running = turn.tools.find(t => t.status === 'running')
   if (running) return `${running.name}${running.context ? `  ${running.context}` : ''}`
   if (turn.busy) return turn.phase === 'writing' ? 'Writing the answer' : turn.step ? `Step ${turn.step}` : 'Starting'
+  if (jobs.length) return jobs.length === 1 ? `Background: ${shortCommand(jobs[0].command)}` : `${jobs.length} background processes`
   if (turn.reviewing) return 'Self-improvement review active'
   return hasSession ? 'Waiting for your message' : 'Open a session or start a new one'
 }
@@ -397,12 +404,15 @@ export function StatusBlock() {
     const timer = setTimeout(() => setShowVoice(false), VOICE_FADE_HOLD_MS)
     return () => clearTimeout(timer)
   }, [voiceLive])
-  const plan = orbFor(turn)
+  const processes = useChat(s => s.processes)
+  const jobs = processes.filter(p => p.running)
+  const plan = orbFor(turn, jobs.length)
   const subs = useSubs()
-  const elapsed = useElapsed(turn.busy ? turn.startedAt : null)
+  // With no turn running, the clock is that of the longest-running background process.
+  const elapsed = useElapsed(turn.busy ? turn.startedAt : jobs.reduce<number | null>((first, p) => (p.startedAt !== null && (first === null || p.startedAt < first) ? p.startedAt : first), null))
   const u = turn.usage
   const percent = u?.context_max ? u.context_percent ?? Math.round(((u.context_used ?? 0) / u.context_max) * 100) : null
-  const tone = plan.alert ? 'text-rk' : turn.busy ? 'text-tx' : 'text-tx2'
+  const tone = plan.alert ? 'text-rk' : turn.busy || jobs.length ? 'text-tx' : 'text-tx2'
 
   if (collapsed) {
     // One 44 px line that uses the whole width: what Hermes is doing, active aux/sub-agent pills, then the four figures.
@@ -459,14 +469,14 @@ export function StatusBlock() {
             <div className={`truncate font-mono text-[24px] uppercase leading-7 tracking-[0.08em] ${tone}`}>{plan.word}</div>
             {/* The turn's clock ends the detail line, over the context figures, so the column keeps one right edge of numbers. */}
             {(() => {
-              const detailText = detail(turn, hasSession)
+              const detailText = detail(turn, hasSession, jobs)
               return (
             <div className="num mt-1 flex h-4 items-baseline gap-3 text-xs text-tx2">
-              <span title={detailText} className={`min-w-0 flex-1 truncate ${!turn.busy && !turn.prompt && turn.reviewing ? 'text-[color:var(--g-new)]' : ''}`}>
+              <span title={detailText} className={`min-w-0 flex-1 truncate ${!turn.busy && !turn.prompt && turn.reviewing && !jobs.length ? 'text-[color:var(--g-new)]' : ''}`}>
                 {turn.busy && turn.face && !turn.prompt ? <span className="mr-2 text-tx3" aria-hidden="true">{turn.face}</span> : null}
                 {detailText}
               </span>
-              {elapsed ? <span className="shrink-0 text-tx3" title="Time this turn has been running">{elapsed}</span> : null}
+              {elapsed ? <span className="shrink-0 text-tx3" title={turn.busy ? 'Time this turn has been running' : 'Time the background process has been running'}>{elapsed}</span> : null}
             </div>
               )
             })()}

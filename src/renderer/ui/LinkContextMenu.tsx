@@ -1,7 +1,10 @@
 import { AppWindow, Copy, Download, ExternalLink, Files, FileText, FolderOpen, Globe, Info, PackageOpen, PanelTop } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { asWindowsPath, extension, isFilePath, isRunnable } from '../../shared/canvasFiles'
+import { withoutLineReference } from '@hermes/shared/file-url'
+import { asWindowsPath, extension, hasKnownExtension, isFilePath, isRunnable } from '../../shared/canvasFiles'
+import { normalizeSessionFilePath } from '../../shared/sessionFiles'
+import { openChatFile } from '../chat/remoteFile'
 import { fileUrlPath, openFile, openWeb, useTabs } from '../viewport/useTabs'
 import { askLink } from '../../shared/askText'
 import { referenceFor } from '../viewport/projectLogic'
@@ -17,20 +20,27 @@ export type LinkMenuTarget = { kind: 'file'; path: string } | { kind: 'url'; url
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/
 const GIT_BASH_DRIVE = /^\/[A-Za-z]\//
 
-/** Resolves an anchor `href` or path string into a safe local file target or http(s) URL target, rejecting scripts/UNC/data URIs. */
-export function resolveLinkTarget(raw: string | null | undefined): LinkMenuTarget | null {
+// react-markdown hands a destination percent-encoded: a backslash arrives as %5C, a space as %20.
+const decoded = (text: string): string => { try { return decodeURIComponent(text) } catch { return text } }
+const withoutLine = (path: string): string => withoutLineReference(path) ?? path
+
+/** Resolves an anchor `href` or path string into a safe local file target or http(s) URL target, rejecting scripts/UNC/data URIs.
+ *  A relative file name is one under `folder`, the conversation's own; main still decides what may be opened. */
+export function resolveLinkTarget(raw: string | null | undefined, folder?: string | null): LinkMenuTarget | null {
   const trimmed = (raw ?? '').trim()
   if (!trimmed) return null
   if (/^https?:\/\//i.test(trimmed)) return { kind: 'url', url: trimmed }
   const fromFile = fileUrlPath(trimmed)
   if (fromFile) {
     if (/^[\\/]{2}/.test(fromFile)) return null // reject UNC shares
-    return { kind: 'file', path: asWindowsPath(fromFile) }
+    return { kind: 'file', path: asWindowsPath(withoutLine(fromFile)) }
   }
-  if (WINDOWS_DRIVE.test(trimmed) || (GIT_BASH_DRIVE.test(trimmed) && isFilePath(trimmed))) {
-    return { kind: 'file', path: asWindowsPath(trimmed) }
+  const path = withoutLine(decoded(trimmed))
+  if (WINDOWS_DRIVE.test(path) || (GIT_BASH_DRIVE.test(path) && isFilePath(path))) {
+    return { kind: 'file', path: asWindowsPath(path) }
   }
-  return null
+  const full = !path.startsWith('#') && hasKnownExtension(path) ? normalizeSessionFilePath(path, folder, true) : null
+  return full ? { kind: 'file', path: full } : null
 }
 
 /** Safe URL transform for react-markdown: preserves http(s), mailto, file:/// and local Windows drive paths while blocking dangerous schemes. */
@@ -39,7 +49,10 @@ export function safeMarkdownUrl(raw: string): string {
   if (!trimmed) return ''
   if (/^(?:https?|mailto|ircs?|xmpp):/i.test(trimmed)) return trimmed
   if (/^file:\/\/\//i.test(trimmed)) return trimmed
-  if (WINDOWS_DRIVE.test(trimmed)) return trimmed
+  if (WINDOWS_DRIVE.test(decoded(trimmed))) return trimmed
+  // `report.md:12` is a file and its line, not a scheme.
+  const bare = withoutLine(trimmed)
+  if (!bare.includes(':') && hasKnownExtension(bare)) return trimmed
   // Relative or hash links (no scheme colon before slash/query/hash)
   const colon = trimmed.indexOf(':')
   if (colon < 0) return trimmed
@@ -48,10 +61,30 @@ export function safeMarkdownUrl(raw: string): string {
   return ''
 }
 
+/** A link in a markdown view outside the transcript: it never navigates the app window. A local file link opens the file. */
+export function MdAnchor({ node: _node, href, children, className: _className, ...props }: any) {
+  const safe = safeMarkdownUrl(href)
+  const target = safe ? resolveLinkTarget(safe) : null
+  if (!safe) return <span className="text-tx2">{children}</span>
+  if (target?.kind === 'file') {
+    return (
+      <button
+        type="button"
+        className="inline cursor-pointer border-0 bg-transparent p-0 text-left text-ac underline underline-offset-2"
+        title={target.path}
+        onClick={e => { e.preventDefault(); openChatFile(target.path) }}
+      >
+        {children}
+      </button>
+    )
+  }
+  return <a {...props} href={safe} target="_blank" rel="noreferrer">{children}</a>
+}
+
 const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
 
 /** Glass right-click context menu for agent-created files and links: Reveal in File Explorer, Copy location, Open in canvas, Open externally. */
-export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTarget; x: number; y: number; onClose(): void }) {
+export function LinkContextMenu({ target, x, y, elsewhere = '', onClose }: { target: LinkMenuTarget; x: number; y: number; /** The other machine a chat's file is on: nothing then opens, reveals or copies that path here. */ elsewhere?: string; onClose(): void }) {
   const host = useHost()
   const box = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
@@ -74,11 +107,12 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
   }, [host])
 
   const isFile = target.kind === 'file'
+  const away = isFile ? elsewhere : ''
   const canOpenExternal = isFile && !isRunnable(target.path)
   const locationText = isFile ? target.path : target.url
   const selectedText = host.getSelection?.()?.toString() ?? ''
   const hasSelection = selectedText.trim().length > 0
-  const rowCount = (isFile ? (canOpenExternal ? 9 : 8) + (ARCHIVES.has(extension(target.path)) ? 1 : 0) : 5) + (hasSelection ? 1 : 0)
+  const rowCount = (away ? 3 : isFile ? (canOpenExternal ? 9 : 8) + (ARCHIVES.has(extension(target.path)) ? 1 : 0) : 5) + (hasSelection ? 1 : 0)
   const width = 216
   const height = rowCount * 32 + (hasSelection ? 26 : 17)
   const left = Math.max(8, Math.min(x, host.innerWidth - width - 8))
@@ -105,7 +139,14 @@ export function LinkContextMenu({ target, x, y, onClose }: { target: LinkMenuTar
         </>
       ) : null}
       <AskRow text={isFile ? referenceFor(target.path, false) : askLink('', target.url)} onClose={onClose} />
-      {isFile ? (
+      {away ? (
+        <>
+          <p className="max-w-full break-words px-2 py-1 text-xs text-tx3">This file is on {away}, not on this computer.</p>
+          <button type="button" role="menuitem" className="menu-item" title="Copy this file's full path to the clipboard" onClick={copyLocation}>
+            <Copy size={14} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="flex-1">Copy location</span>
+          </button>
+        </>
+      ) : isFile ? (
         <>
           <button type="button" role="menuitem" className="menu-item" title="Show this file in the Workstation's file explorer"
             onClick={() => { onClose(); void window.files.reveal(target.path).catch(err => toast(`Could not open in File Explorer: ${ipcMessage(err)}`)) }}>

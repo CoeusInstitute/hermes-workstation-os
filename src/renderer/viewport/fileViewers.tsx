@@ -59,6 +59,38 @@ async function readClipboardText(): Promise<string> {
   return ''
 }
 
+/** One write at a time per editor: a Save pressed while one runs is queued once and runs after it, so text typed
+ *  meanwhile is saved by the second press. `run` resolves true only when nothing on screen is left unsaved, because
+ *  Save and close, and `canvas save`, act on that answer. */
+export function useOneFlight(run: (force: boolean) => Promise<boolean>): (force?: boolean) => Promise<boolean> {
+  const flight = useRef<Promise<boolean> | null>(null)
+  const queued = useRef<{ force: boolean } | null>(null)
+  const runRef = useRef(run)
+  runRef.current = run
+  const start = useCallback(function step(force: boolean): Promise<boolean> {
+    const next = runRef.current(force).then(ok => {
+      const more = queued.current
+      if (!more) { flight.current = null; return ok }
+      queued.current = null
+      // The first write left something unsaved (text typed meanwhile): run the queued Save once more with the newest text.
+      if (!ok) return step(more.force)
+      flight.current = null
+      return ok
+    }, error => {
+      const more = queued.current
+      if (!more) { flight.current = null; throw error }
+      queued.current = null
+      return step(more.force)
+    })
+    flight.current = next
+    return next
+  }, [])
+  return useCallback((force = false) => {
+    if (flight.current) { queued.current = { force }; return flight.current }
+    return start(force)
+  }, [start])
+}
+
 function cloneSheets(sheets: SheetPreview[]): SheetPreview[] {
   return sheets.map(s => ({ ...s, rows: s.rows.map(r => [...r]) }))
 }
@@ -580,11 +612,13 @@ export function SheetView({
     })
   }, [])
 
-  const save = useCallback(async (force = false): Promise<boolean> => {
+  const write = useCallback(async (force: boolean): Promise<boolean> => {
     if (effectiveReadOnly || !sheetsRef.current.length) return false
     try {
+      let sent: SheetPreview[] // what this write carries; cells edited while it runs stay unsaved
       if (isXlsx) {
-        const updates: XlsxSheetUpdate[] = sheetsRef.current
+        sent = cloneSheets(sheetsRef.current)
+        const updates: XlsxSheetUpdate[] = sent
           .filter(s => dirtySheets.size === 0 || dirtySheets.has(s.name))
           .map(s => ({ name: s.name, rows: s.rows }))
         const res = await window.files.writeXlsx(path, baseMtimeMs, updates, force)
@@ -602,22 +636,25 @@ export function SheetView({
           base = r.mtimeMs
         }
         const sep = extension(path) === 'tsv' ? '\t' : ','
-        const serialized = serializeDelimited(sheetsRef.current[0].rows, sep)
+        sent = cloneSheets(sheetsRef.current)
+        const serialized = serializeDelimited(sent[0].rows, sep)
         const res = await window.files.write(path, serialized, force, base)
         setBaseMtimeMs(res.mtimeMs)
       }
       invalidatePreview(path)
-      savedSheetsRef.current = cloneSheets(sheetsRef.current)
-      setDirtySheets(new Set())
+      savedSheetsRef.current = sent
+      const left = diffDirtySheets(sheetsRef.current, sent)
+      setDirtySheets(left)
       setConflict(false)
       setNotice(null)
-      return true
+      return left.size === 0
     } catch (e) {
       if (rawMessage(e).includes('CHANGED_ON_DISK')) setConflict(true)
       else setNotice(cleanMessage(e))
       return false
     }
   }, [effectiveReadOnly, isXlsx, dirtySheets, path, baseMtimeMs])
+  const save = useOneFlight(write)
 
   useEffect(() => {
     if (quiet) return
@@ -1178,6 +1215,9 @@ export function DocumentView({
   const [conflict, setConflict] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const uidCounter = useRef(0)
+  // Read-only while a save runs: the re-read replaces the blocks, so anything typed meanwhile would be lost.
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
 
   const isDirty = useMemo(() => blocks.some(b => b.modified || b.deleted || b.isNew), [blocks])
   const dirtyRef = useRef(isDirty)
@@ -1243,6 +1283,7 @@ export function DocumentView({
   }, [id, data, error, mode, liveBlocks.length, wordCount, tableCount, isDirty])
 
   const mutateBlocks = useCallback((fn: (draft: EditableDocxBlock[]) => void) => {
+    if (savingRef.current) return
     if (readOnly) { setNotice('This file is inside Hermes home and is read-only.'); return }
     setBlocks(prev => {
       setUndoStack(u => [...u.slice(-(MAX_HISTORY - 1)), cloneDocBlocks(prev)])
@@ -1255,6 +1296,7 @@ export function DocumentView({
   }, [readOnly])
 
   const undo = useCallback(() => {
+    if (savingRef.current) return
     setUndoStack(u => {
       if (!u.length) return u
       const prev = u[u.length - 1]
@@ -1265,6 +1307,7 @@ export function DocumentView({
   }, [])
 
   const redo = useCallback(() => {
+    if (savingRef.current) return
     setRedoStack(r => {
       if (!r.length) return r
       const next = r[r.length - 1]
@@ -1274,7 +1317,7 @@ export function DocumentView({
     })
   }, [])
 
-  const save = useCallback(async (force = false): Promise<boolean> => {
+  const write = useCallback(async (force: boolean): Promise<boolean> => {
     if (readOnly) return false
     const ops: DocxEditOp[] = []
     for (const b of blocksRef.current) {
@@ -1288,6 +1331,8 @@ export function DocumentView({
       }
     }
     if (ops.length === 0) return true
+    savingRef.current = true
+    setSaving(true)
     try {
       const res = await window.files.writeDocx(path, baseMtimeMs, ops, force)
       setBaseMtimeMs(res.mtimeMs)
@@ -1312,8 +1357,12 @@ export function DocumentView({
       if (rawMessage(e).includes('CHANGED_ON_DISK')) setConflict(true)
       else setNotice(cleanMessage(e))
       return false
+    } finally {
+      savingRef.current = false
+      setSaving(false)
     }
   }, [readOnly, path, baseMtimeMs])
+  const save = useOneFlight(write)
 
   useEffect(() => {
     savers.set(id, () => save())
@@ -1367,13 +1416,13 @@ export function DocumentView({
                 </div>
                 {mode === 'edit' || isDirty ? (
                   <>
-                    <button type="button" className="btn shrink-0" disabled={!isDirty} title={isDirty ? 'Save edits back into this Word document (Ctrl+S)' : 'No unsaved changes'} onClick={() => void save()}>
+                    <button type="button" className="btn shrink-0" disabled={!isDirty || saving} title={isDirty ? 'Save edits back into this Word document (Ctrl+S)' : 'No unsaved changes'} onClick={() => void save()}>
                       <Save {...ICON} />Save
                     </button>
-                    <button type="button" className={ICON_BTN} disabled={undoStack.length === 0} aria-label="Undo document edit" title="Undo" onClick={undo}><Undo2 {...ICON} /></button>
-                    <button type="button" className={ICON_BTN} disabled={redoStack.length === 0} aria-label="Redo document edit" title="Redo" onClick={redo}><Redo2 {...ICON} /></button>
-                    <button type="button" className="btn btn-quiet shrink-0" title="Add heading at end of document" onClick={() => addBlock(2)}><Heading2 {...ICON} />+Heading</button>
-                    <button type="button" className="btn btn-quiet shrink-0" title="Add paragraph at end of document" onClick={() => addBlock(0)}><Plus {...ICON} />+Para</button>
+                    <button type="button" className={ICON_BTN} disabled={saving || undoStack.length === 0} aria-label="Undo document edit" title="Undo" onClick={undo}><Undo2 {...ICON} /></button>
+                    <button type="button" className={ICON_BTN} disabled={saving || redoStack.length === 0} aria-label="Redo document edit" title="Redo" onClick={redo}><Redo2 {...ICON} /></button>
+                    <button type="button" className="btn btn-quiet shrink-0" disabled={saving} title="Add heading at end of document" onClick={() => addBlock(2)}><Heading2 {...ICON} />+Heading</button>
+                    <button type="button" className="btn btn-quiet shrink-0" disabled={saving} title="Add paragraph at end of document" onClick={() => addBlock(0)}><Plus {...ICON} />+Para</button>
                   </>
                 ) : null}
               </>
@@ -1464,6 +1513,7 @@ export function DocumentView({
                                     rows={Math.max(1, Math.min(6, Math.ceil((cell.length + 1) / 36) + (cell.match(/\n/g)?.length ?? 0)))}
                                     className="w-full min-w-[60px] resize-y bg-transparent text-xs leading-4 text-tx outline-none focus:bg-bg2"
                                     value={cell}
+                                    readOnly={saving}
                                     onChange={e => {
                                       const v = e.target.value
                                       mutateBlocks(draft => {
@@ -1492,6 +1542,7 @@ export function DocumentView({
                       className={`w-full resize-y bg-transparent leading-6 outline-none ${headingClass}`}
                       placeholder={b.level > 0 ? 'Heading text…' : 'Paragraph text…'}
                       value={b.text}
+                      readOnly={saving}
                       onChange={e => {
                         const v = e.target.value
                         mutateBlocks(draft => {
@@ -1504,6 +1555,7 @@ export function DocumentView({
                       type="button"
                       className="icon-btn !h-6 !w-6 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                       aria-label="Remove block"
+                      disabled={saving}
                       title="Remove this block (Undo restores it)"
                       onClick={() => mutateBlocks(draft => {
                         const hit = draft.find(x => x.uid === b.uid)

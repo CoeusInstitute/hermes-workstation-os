@@ -16,7 +16,7 @@ const HEX6 = /^[0-9A-Fa-f]{6}$/
 const cssHex = (raw: string | undefined): string | undefined => (raw && HEX6.test(raw) ? `#${raw}` : undefined)
 
 /** Luminance check so uncoloured text on a dark slide background stays legible without hardcoded theme literals. */
-function isDarkHex(raw: string | undefined): boolean {
+export function isDarkHex(raw: string | undefined): boolean {
   if (!raw || !HEX6.test(raw)) return false
   const r = parseInt(raw.slice(0, 2), 16)
   const g = parseInt(raw.slice(2, 4), 16)

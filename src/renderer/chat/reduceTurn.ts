@@ -1,11 +1,12 @@
 import type { GwEvent } from '../../shared/types'
-import type { ApprovalBoundary, ApprovalEffect } from '../../../vendor/hermes-shared/src/gateway-contract.generated'
+import type { ApprovalBoundary, ApprovalEffect, PromptCacheMiss } from '../../../vendor/hermes-shared/src/gateway-contract.generated'
 import { usageFromTick } from '../../../vendor/hermes-shared/src/usage-tick'
 import type { ConnectionRequestState, ConnectionTargetRow } from './ConnectionCard'
+import { mayHaveRun, savedJob, type SavedJob } from './toolLines'
 
 // Phase names align with the local Stream Deck bridge contract so the orb mapping stays consistent.
 export type Phase = 'idle' | 'waiting' | 'thinking' | 'tool' | 'writing' | 'formatting' | 'retrying' | 'expanding'
-export interface ToolRow { id: string; name: string; context?: string; status: 'running' | 'done' | 'failed'; durationS?: number; diff?: string }
+export interface ToolRow { id: string; name: string; context?: string; status: 'running' | 'done' | 'failed'; durationS?: number; diff?: string; /** An MCP tool's own progress while it runs. */ progress?: { percent?: number; message?: string }; /** A schedule this call saved without a card. */ saved?: SavedJob; /** An app call that may have run although it failed. */ unsure?: boolean }
 /** One thing a sub-agent reported: a thought, or a tool call with what it was given. */
 export interface SubEntry { kind: 'thought' | 'tool'; text: string; tool?: string; at: number }
 export interface SubRow {
@@ -20,15 +21,20 @@ export interface SubRow {
 export const MAX_SUB_LOG = 300
 export interface BatchQuestion { qid: string; question: string; choices?: string[]; multiSelect?: boolean }
 export type ServerPromptMethod = 'secret' | 'sudo' | 'vault.code' | 'vault.save_login' | 'vault.unlock_prompt'
+/** One job of a batched schedule card; `index` is the 1-based number an answer's `include` names. */
+export interface ApprovalJob { index: number; name: string; summary: string }
 export interface Prompt {
   kind: 'clarify' | 'clarify_batch' | 'approval' | 'server_prompt'; promptId: string; generation: number
   question?: string; choices?: string[]; multiSelect?: boolean; command?: string; description?: string
   runsOn?: string; why?: string; boundary?: ApprovalBoundary; effect?: ApprovalEffect
+  approvalKind?: string; jobs?: ApprovalJob[]; fileDiff?: { path: string; diff: string; partial: boolean }
   questions?: BatchQuestion[]; answers?: Record<string, string | null> | null
   serverMethod?: ServerPromptMethod; serverParams?: Record<string, any>
+  /** When Hermes stops waiting for the answer (ms), if it said. */
+  deadline?: number
 }
 
-function approvalDisclosures(p: any): Pick<Prompt, 'runsOn' | 'why' | 'boundary' | 'effect'> {
+function approvalDisclosures(p: any): Pick<Prompt, 'runsOn' | 'why' | 'boundary' | 'effect' | 'approvalKind' | 'jobs' | 'fileDiff'> {
   if (!p || typeof p !== 'object') return {}
   const runsOn = typeof p.runs_on === 'string' && p.runs_on.trim() ? p.runs_on.trim() : undefined
   const why = typeof p.why === 'string' && p.why.trim() ? p.why.trim() : undefined
@@ -38,9 +44,16 @@ function approvalDisclosures(p: any): Pick<Prompt, 'runsOn' | 'why' | 'boundary'
   const effect = p.effect && typeof p.effect === 'object' && (p.effect.action === 'send' || p.effect.action === 'draft' || p.effect.action === 'delete')
     ? (p.effect as ApprovalEffect)
     : undefined
-  return { ...(runsOn ? { runsOn } : {}), ...(why ? { why } : {}), ...(boundary ? { boundary } : {}), ...(effect ? { effect } : {}) }
+  const approvalKind = typeof p.approval_kind === 'string' && p.approval_kind ? p.approval_kind : undefined
+  const jobs: ApprovalJob[] = (Array.isArray(p.jobs) ? p.jobs : []).flatMap((job: any) =>
+    Number.isInteger(job?.index) ? [{ index: job.index, name: String(job.name ?? ''), summary: String(job.summary ?? '') }] : [])
+  const file = p.file_diff
+  const fileDiff = typeof file?.path === 'string' && file.path && typeof file.diff === 'string' && /^@@/m.test(file.diff)
+    ? { path: file.path as string, diff: file.diff as string, partial: file.partial === true }
+    : undefined
+  return { ...(runsOn ? { runsOn } : {}), ...(why ? { why } : {}), ...(boundary ? { boundary } : {}), ...(effect ? { effect } : {}), ...(approvalKind ? { approvalKind } : {}), ...(jobs.length ? { jobs } : {}), ...(fileDiff ? { fileDiff } : {}) }
 }
-export interface Usage { context_used?: number; context_max?: number; context_percent?: number; calls?: number; cache_hit_pct?: number; active_subagents?: number; avg_tps?: number; cache_warm_until?: number; compressions?: number }
+export interface Usage { context_used?: number; context_max?: number; context_percent?: number; calls?: number; cache_hit_pct?: number; active_subagents?: number; avg_tps?: number; cache_warm_until?: number; compressions?: number; cache_miss?: PromptCacheMiss }
 /** Which model route is actively serving the current step of the turn: the main agent model, a delegated auxiliary
  *  model (vision, compression, per-turn voice/aux override), a failover fallback model, or Mixture of Agents. */
 export interface ActiveRoute {
@@ -76,12 +89,19 @@ export interface TurnState {
   busy: boolean; phase: Phase; text: string; reasoning: string; wait: string; startedAt: number | null
   /** The harness's own wait line split in two ("( ^_^) mulling..."): shown as-is so the word matches what Hermes prints elsewhere. */
   face: string; verb: string; step: number
+  /** How many steps there were when the model last opened a thinking block (`reasoning.started`). */
+  opened?: number
   steps: Step[]; tools: ToolRow[]; subs: SubRow[]; todos: { done: number; total: number } | null
   usage: Usage | null; model: string | null; provider: string | null; effort: string | null
   route: ActiveRoute
   /** True while the post-turn background self-improvement review fork is actively running after the turn settled. */
   reviewing: boolean
-  prompt: Prompt | null; error: string | null
+  /** The request on screen, and the ones behind it: two sub-agents can ask at once, and a card that the next one replaced was denied unseen. */
+  prompt: Prompt | null; waiting?: Prompt[]; error: string | null
+  /** The turn ended as an error whose text is the reply (how Hermes ends most failed turns): what Copy details gives. */
+  failed?: string
+  /** Hermes started this turn itself, so no message of the person's stands behind it. */
+  byItself?: boolean
   /** A request this window has no card for (its event type), so the turn never appears to hang silently. */
   notice: string | null
   /** Operation id of a pending `connection.request` so the user can settle it (`Continue without connecting`) without waiting 600 s. */
@@ -132,24 +152,42 @@ function readUsage(raw: any, payload?: any): Usage | null {
   return { ...base, ...(warm !== undefined ? { cache_warm_until: warm } : {}), ...(comp !== undefined ? { compressions: comp } : {}) }
 }
 
+export const promptsOf = (turn: Pick<TurnState, 'prompt' | 'waiting'>): Prompt[] => [...(turn.prompt ? [turn.prompt] : []), ...(turn.waiting ?? [])]
+/** The first of `list` on screen, the rest behind it; the same request twice is one card, the later copy. */
+export const withPrompts = (list: Prompt[]): Pick<TurnState, 'prompt' | 'waiting'> => {
+  const [prompt = null, ...waiting] = [...new Map(list.map(p => [p.promptId, p])).values()]
+  return { prompt, waiting: waiting.length ? waiting : undefined }
+}
+const ask = (s: TurnState, prompt: Prompt): TurnState => ({ ...s, ...withPrompts([...promptsOf(s), prompt]) })
+/** Takes the named requests away. A frame that names none (an older peer's) means the one on screen. */
+export const settle = (s: TurnState, ids: unknown[]): TurnState => {
+  const named = ids.filter((id): id is string => typeof id === 'string' && id !== '')
+  const gone = named.length ? named : [s.prompt?.promptId]
+  const left = promptsOf(s).filter(p => !gone.includes(p.promptId))
+  return left.length === promptsOf(s).length && s.prompt ? s : { ...s, ...withPrompts(left), notice: null, noticeOp: null }
+}
+const deadlineOf = (p: any): { deadline?: number } =>
+  p?.deadline_at > 0 ? { deadline: p.deadline_at * 1000 } : p?.timeout_s > 0 ? { deadline: Date.now() + p.timeout_s * 1000 } : {}
+
 // A snapshot from session.create or session.resume, folded into the turn state the events will keep updating.
 export function seedTurn(snapshot: any): TurnState {
   const info = snapshot?.info ?? {}
-  const pending = Array.isArray(snapshot?.prompts) ? snapshot.prompts.find((p: any) => p?.prompt_id) : null
+  const pending: Prompt[] = (Array.isArray(snapshot?.prompts) ? snapshot.prompts : []).filter((p: any) => p?.prompt_id).map((p: any) => ({
+    kind: p.kind === 'approval' ? 'approval' : 'clarify', promptId: p.prompt_id, generation: p.execution_generation ?? snapshot.execution_generation ?? 0,
+    question: p.question, choices: p.choices ?? [], ...(p.multi_select ? { multiSelect: true } : {}), command: p.command, description: p.description, ...deadlineOf(p),
+    ...(p.kind === 'approval' ? approvalDisclosures(p) : {})
+  }))
   return {
     ...EMPTY_TURN,
     busy: Boolean(snapshot?.running),
     phase: snapshot?.running ? 'waiting' : 'idle',
-    startedAt: snapshot?.running ? Date.now() : null,
+    // When Hermes claimed the turn (unix seconds): a timer joined mid-turn or after a reconnect does not start over.
+    startedAt: snapshot?.running ? (snapshot.turn_started_at > 0 ? snapshot.turn_started_at * 1000 : Date.now()) : null,
     model: info.model ?? null,
     provider: info.provider ?? null,
     effort: info.reasoning_effort ?? null,
     usage: readUsage(info.usage, info),
-    prompt: pending
-      ? { kind: pending.kind === 'approval' ? 'approval' : 'clarify', promptId: pending.prompt_id, generation: pending.execution_generation ?? snapshot.execution_generation ?? 0,
-          question: pending.question, choices: pending.choices ?? [], ...(pending.multi_select ? { multiSelect: true } : {}), command: pending.command, description: pending.description,
-          ...(pending.kind === 'approval' ? approvalDisclosures(pending) : {}) }
-      : null,
+    ...withPrompts(pending),
     connection: parseConnectionPayload(snapshot?.pending_connection)
   }
 }
@@ -204,11 +242,13 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
   switch (ev.type) {
     case 'message.start':
       // A new turn clears the stream but keeps what outlives a turn: usage, model, and children still live (running or queued).
-      return { ...EMPTY_TURN, usage: s.usage, model: s.model, provider: s.provider, effort: s.effort, todos: s.todos, subs: s.subs.filter(x => !DONE.has(x.status)), route: { kind: 'main', at: now }, busy: true, phase: 'waiting', startedAt: now }
+      return { ...EMPTY_TURN, byItself: Boolean(p.display_kind || p.automation) || undefined, usage: s.usage, model: s.model, provider: s.provider, effort: s.effort, todos: s.todos, subs: s.subs.filter(x => !DONE.has(x.status)), route: { kind: 'main', at: now }, busy: true, phase: 'waiting', startedAt: now }
     case 'reasoning.delta': {
       const route = s.route.kind === 'moa' || (s.route.kind === 'aux' && s.route.task === 'compression') ? backToMain(s.route, now) : s.route
       return { ...s, busy: true, phase: 'thinking', route, reasoning: s.reasoning + (p.text ?? ''), steps: extend(s.steps, 'thought', p.text ?? '') }
     }
+    // Claude sends the block's text seconds later, or never: this is all that says the model is at work.
+    case 'reasoning.started': return { ...s, busy: true, phase: 'thinking', opened: s.steps.length }
     case 'thinking.delta': {
       // The agent's wait line ("mulling..."), not reasoning. Only a reconnect or retry line means the provider stalled.
       const wait = String(p.text ?? '')
@@ -227,7 +267,11 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
       return { ...s, busy: true, phase: 'tool', route, tools: [...s.tools, { id: p.tool_id, name, context: p.context ?? p.preview ?? undefined, status: 'running' }], steps: [...s.steps, { kind: 'tool', id: p.tool_id }] }
     }
     case 'tool.complete': {
-      const tools = s.tools.map(t => (t.id === p.tool_id ? { ...t, status: (p.is_error ? 'failed' : 'done') as ToolRow['status'], durationS: p.duration_s ?? undefined, diff: p.inline_diff ?? undefined } : t))
+      const tools = s.tools.map((t): ToolRow => {
+        if (t.id !== p.tool_id) return t
+        const saved = savedJob(t.name, p.result), unsure = mayHaveRun(t.name, p.result)
+        return { ...t, status: p.is_error ? 'failed' : 'done', durationS: p.duration_s ?? undefined, diff: p.inline_diff ?? undefined, ...(saved ? { saved } : {}), ...(unsure ? { unsure } : {}) }
+      })
       const stillRunning = tools.some(t => t.status === 'running')
       const stillVision = tools.some(t => t.status === 'running' && VISION_TOOLS.has(t.name))
       const route = s.route.kind === 'aux' && s.route.task === 'vision' && !stillVision ? backToMain(s.route, now) : s.route
@@ -261,9 +305,10 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
       if (queuedSettlement(ev)) return s
       const settle: ToolRow['status'] = p.status && p.status !== 'complete' ? 'failed' : 'done'
       return {
-        ...s, busy: false, phase: 'idle', wait: '', face: '', verb: '', prompt: null, connection: null, notice: null, noticeOp: null,
+        ...s, busy: false, phase: 'idle', wait: '', face: '', verb: '', prompt: null, waiting: undefined, connection: null, notice: null, noticeOp: null,
         tools: s.tools.some(t => t.status === 'running') ? s.tools.map(t => (t.status === 'running' ? { ...t, status: settle } : t)) : s.tools,
-        route: backToMain(s.route, now), usage: readUsage(p.usage, p) ?? s.usage
+        route: backToMain(s.route, now), usage: readUsage(p.usage, p) ?? s.usage,
+        failed: p.status === 'error' ? [p.error_surface?.code ?? p.failure_reason, p.error || p.text].filter(Boolean).join(': ') || 'Hermes reported an error' : undefined
       }
     }
     case 'session.usage': {
@@ -312,7 +357,7 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
         filesRead: Array.isArray(p.files_read) ? p.files_read : undefined, filesWritten: Array.isArray(p.files_written) ? p.files_written : undefined
       }) }
     case 'clarify.request':
-      return { ...s, prompt: { kind: 'clarify', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, question: p.question, choices: p.choices ?? [], ...(p.multi_select ? { multiSelect: true } : {}) } }
+      return ask(s, { kind: 'clarify', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, question: p.question, choices: p.choices ?? [], ...(p.multi_select ? { multiSelect: true } : {}), ...deadlineOf(p) })
     case 'clarify_batch.request': {
       const qs: BatchQuestion[] = Array.isArray(p.questions)
         ? p.questions.map((q: any, i: number) => ({
@@ -322,21 +367,18 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
             ...(q?.multi_select ? { multiSelect: true } : {})
           }))
         : []
-      return { ...s, prompt: { kind: 'clarify_batch', promptId: String(p.request_id || p.prompt_id || 'batch'), generation: p.execution_generation ?? ev.execution_generation ?? 0, questions: qs, answers: p.answers ?? null } }
+      return ask(s, { kind: 'clarify_batch', promptId: String(p.request_id || p.prompt_id || 'batch'), generation: p.execution_generation ?? ev.execution_generation ?? 0, questions: qs, answers: p.answers ?? null })
     }
     case 'approval.request':
-      return { ...s, prompt: { kind: 'approval', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, command: p.command, description: p.description, choices: p.choices ?? [], ...approvalDisclosures(p) } }
+      return ask(s, { kind: 'approval', promptId: p.prompt_id, generation: p.execution_generation ?? ev.execution_generation ?? 0, command: p.command, description: p.description, choices: p.choices ?? [], ...deadlineOf(p), ...approvalDisclosures(p) })
     case 'server_prompt.request':
-      return {
-        ...s,
-        prompt: {
-          kind: 'server_prompt',
-          promptId: String(p.request_id ?? ''),
-          generation: p.execution_generation ?? ev.execution_generation ?? 0,
-          serverMethod: p.method as ServerPromptMethod,
-          serverParams: p
-        }
-      }
+      return ask(s, {
+        kind: 'server_prompt',
+        promptId: String(p.request_id ?? ''),
+        generation: p.execution_generation ?? ev.execution_generation ?? 0,
+        serverMethod: p.method as ServerPromptMethod,
+        serverParams: p
+      })
     case 'message.interim': {
       const chunk = typeof p.text === 'string' ? p.text : ''
       if (p.already_streamed || !chunk) return s
@@ -375,10 +417,10 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
     }
     case 'clarify.settled':
     case 'clarify_batch.settled':
-    case 'approval.settled':
-    case 'approval.cancelled': return { ...s, prompt: null, notice: null, noticeOp: null }
+    case 'approval.settled': return settle(s, [p.prompt_id ?? p.request_id])
+    case 'approval.cancelled': return settle(s, Array.isArray(p.request_ids) ? p.request_ids : [])
     // Hermes names the withdrawn request as `{id, method, reason}`: a cancel for another request (a preview typing, an older card) leaves this card up.
-    case 'request.cancel': return p.id && s.prompt && p.id !== s.prompt.promptId ? s : { ...s, prompt: null, notice: null, noticeOp: null }
+    case 'request.cancel': return settle(s, [p.id])
     case 'error':
       return {
         ...s,
@@ -386,6 +428,7 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
         phase: 'idle',
         reviewing: false,
         prompt: null,
+        waiting: undefined,
         connection: null,
         notice: null,
         noticeOp: null,
@@ -395,6 +438,22 @@ export function reduceTurn(s: TurnState, ev: GwEvent, now: number = Date.now()):
         tools: s.tools.map(t => (t.status === 'running' ? { ...t, status: 'failed' as const } : t)),
         error: p.message ?? 'Unknown gateway error'
       }
+    case 'reasoning.available': {
+      const text = String(p.text ?? '')
+      // The first 500 characters of a thought that may have been streamed already: never two copies.
+      if (!text || s.reasoning.includes(text)) return s.opened === undefined ? s : { ...s, opened: undefined }
+      return { ...s, busy: true, phase: 'thinking', opened: undefined, reasoning: s.reasoning + text, steps: extend(s.steps, 'thought', text) }
+    }
+    case 'tool.progress': {
+      const percent = typeof p.percent === 'number' && Number.isFinite(p.percent)
+        ? Math.max(0, Math.min(100, Math.round(p.percent)))
+        : typeof p.progress === 'number' && typeof p.total === 'number' && p.total > 0
+          ? Math.max(0, Math.min(100, Math.round((p.progress / p.total) * 100)))
+          : undefined
+      const message = typeof p.message === 'string' && p.message.trim() ? p.message.trim() : undefined
+      if (percent === undefined && !message) return s
+      return { ...s, tools: s.tools.map(t => (t.id === p.tool_id && t.status === 'running' ? { ...t, progress: { ...(percent !== undefined ? { percent } : {}), ...(message ? { message } : {}) } } : t)) }
+    }
     default: return ev.type.endsWith('.request') ? { ...s, notice: ev.type, noticeOp: null } : s
   }
 }

@@ -24,7 +24,7 @@ describe('audit after revision 36: nothing in the browser dock is deleted by one
     // Seen live: collapsed, the strip's last control ended 7 px from the window's edge, under the three buttons (84 px).
     expect(read('src/renderer/shell/AppShell.tsx')).toContain("data-right-collapsed={rightCollapsed && corner ? '' : undefined}")
     expect(read('src/renderer/styles/base.css')).toContain("[data-right-collapsed] main[aria-label='Canvas'] .drag-region[role='tablist'] { padding-right: 84px; }")
-    expect(read('src/renderer/viewport/Viewport.tsx')).toContain('<div className="drag-region relative z-10 flex h-9 shrink-0 items-center bg-sb" role="tablist">')
+    expect(read('src/renderer/viewport/Viewport.tsx')).toContain('<div className="drag-region relative z-10 flex h-9 shrink-0 items-center bg-sb" role="tablist" aria-label="Canvas tabs">')
   })
 
   it('a double click never fires: the second click counts only after the pause', () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
-import type { ConnStatus, HermesUpdateInfo, OpId, OpRun, PostUpdateNotice, UpdateChannel, UpdateTarget } from '../../shared/types'
+import type { ConnStatus, HermesUpdateInfo, OpId, OpRun, PostUpdateNotice, UpdateChannel, UpdateGateState, UpdateTarget, UpdateWork } from '../../shared/types'
 import { useChat } from '../chat/useChat'
 import { useSessions } from '../sessions/useSessions'
 import { usePanelControl } from '../shell/panelControl'
@@ -18,7 +18,10 @@ function showToast(detail: string | { text: string; actionLabel?: string; onActi
 export function buildPostUpdateDoctorCommand(notice?: Pick<PostUpdateNotice, 'fromSha' | 'toSha' | 'target' | 'kind' | 'message'> | null): string {
   if (!notice) return '/hermes-workstation-doctor'
   const parts: string[] = []
-  if (notice.fromSha && notice.toSha && notice.fromSha !== notice.toSha) {
+  if (notice.kind === 'drift' && notice.fromSha && notice.toSha) {
+    // Different is not newer: an official release is often older than the client shipped here.
+    parts.push(`This build was made with Hermes ${shortSha(notice.fromSha)}, and ${shortSha(notice.toSha)} is running. If the running one is older, keep the shipped client and never sync it back.`)
+  } else if (notice.fromSha && notice.toSha && notice.fromSha !== notice.toSha) {
     parts.push(`Hermes updated from ${shortSha(notice.fromSha)} to ${shortSha(notice.toSha)}${notice.target ? ` (${notice.target})` : ''}.`)
   } else if (notice.toSha) {
     parts.push(`Hermes is running ${shortSha(notice.toSha)}${notice.target ? ` (${notice.target})` : ''}.`)
@@ -46,6 +49,8 @@ interface OpsState {
   checkingUpdate: boolean
   updateMessage: { ok: boolean; text: string } | null
   driftNotice: PostUpdateNotice | null
+  /** An update that waits for Hermes to be idle, or whose updater has started. */
+  gate: UpdateGateState | null
   restartingGw: boolean
   setRestartingGw(on: boolean): void
   start(id: OpId, target?: UpdateTarget): Promise<void>
@@ -67,6 +72,7 @@ export const useOps = create<OpsState>((set, get) => ({
   checkingUpdate: false,
   updateMessage: null,
   driftNotice: null,
+  gate: null,
   restartingGw: false,
   setRestartingGw: on => set({ restartingGw: on }),
   start: async (id, target) => {
@@ -145,7 +151,7 @@ export const useOps = create<OpsState>((set, get) => ({
           if (key && !alreadyPrompted) {
             try { localStorage.setItem(DRIFT_PROMPTED_KEY, key) } catch { /* ignore */ }
             showToast({
-              text: `Hermes updated to ${shortSha(key)}. Run Workstation Doctor to review and merge changes?`,
+              text: `Your Hermes (${shortSha(key)}) is another version than this build was made with. Check it with Workstation Doctor?`,
               actionLabel: 'Run Doctor',
               onAction: () => { void runWorkstationDoctor(notice) }
             })
@@ -196,7 +202,30 @@ export function watchOps(): () => void {
     const { updateInfo, checkUpdates } = useOps.getState()
     if (run.id === 'update-check' && (!run.target || run.target === (updateInfo?.channel || updateInfo?.branch))) void checkUpdates(true)
   })
-  return () => { offStatus(); offLine(); offDone() }
+  void window.ops.updateGate?.().then(gate => useOps.setState({ gate })).catch(() => {})
+  const offGate = window.ops.onUpdateGate?.(gate => {
+    const before = useOps.getState().gate
+    if (gate?.phase === 'failed') {
+      const text = `The Hermes update did not start: ${gate.detail}`
+      useOps.setState({ gate: null, updateMessage: { ok: false, text } })
+      return showToast(text)
+    }
+    useOps.setState({ gate })
+    if (gate?.phase === 'countdown' && before?.phase !== 'countdown') showToast({ text: 'Hermes is idle. It updates in 10 seconds, and this window closes for it.', actionLabel: 'Cancel', onAction: () => void window.ops.updateCancel() })
+  })
+  const offEnded = window.ops.onUpdateEnded?.(() => void useOps.getState().checkPostUpdate())
+  return () => { offStatus(); offLine(); offDone(); offGate?.(); offEnded?.() }
+}
+
+const KIND: Record<string, string> = { chat: 'Conversation', managed: 'Conversation', session: 'Conversation', delegation: 'Sub-agents', notice: 'Sub-agents reporting back', process: 'Background command', cron: 'Scheduled job', api: 'API request', side_agent: 'Side agent' }
+const spanOf = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`)
+/** One piece of running work in words: what it is, and what it is doing. */
+export function workLine(work: UpdateWork): { title: string; detail: string } {
+  const kind = KIND[work.kind] ?? 'Work in Hermes'
+  return {
+    title: work.title || kind,
+    detail: [work.title ? kind : '', work.waitingForUser ? 'waits for your answer' : work.tool ? `using ${work.tool}` : '', work.elapsedS !== null ? spanOf(work.elapsedS) : ''].filter(Boolean).join(' · ')
+  }
 }
 
 export const ipcMessage = message

@@ -17,8 +17,13 @@ import { ipcMessage } from '../ui/ipcMessage'
 import { useTwoClick } from '../ui/twoClick'
 import { openCapabilities, openFile, openPlugin, openWeb } from '../viewport/useTabs'
 import type { AboutInfo, BackendStatus } from '../../shared/types'
-import type { SettingField } from '../../shared/settings'
+import { isEnvName, keyValueProblem, type SettingField } from '../../shared/settings'
 import logo from '../assets/hermes-workstation-icon.svg'
+import { AutoArchiveCard } from './AutoArchiveCard'
+import { CliLoginAccountsBlock } from './CliLoginAccountsBlock'
+import { EmptySessionsCard } from './EmptySessionsCard'
+import { MemoryPendingCard } from './MemoryPendingCard'
+import { NOTIFICATION_KINDS, readNotificationPrefs, writeNotificationPrefs, type NotificationPrefs } from '../shell/notifications'
 import { SettingRow } from './SettingRow'
 import { useSettings } from './useSettings'
 import { FILE_KINDS, type FileTypesState } from '../../shared/fileTypes'
@@ -113,14 +118,14 @@ function EnvRow({ name, info, providerSetup, onSaved }: {
 }
 
 export function ProvidersSubpage({ subpage }: { subpage: string }) {
-  const [oauth, setOauth] = useState<Array<{ id: string; name: string; connected?: boolean; status?: { logged_in?: boolean; source_label?: string; token_preview?: string }; account?: string; docs_url?: string; cli_command?: string; flow?: string }>>([])
+  const [oauth, setOauth] = useState<Array<{ id: string; name: string; connected?: boolean; status?: { logged_in?: boolean; check_failed?: boolean; error?: string; source_label?: string; token_preview?: string }; account?: string; docs_url?: string; cli_command?: string; flow?: string; cli_login?: { accounts?: boolean }; cli_missing?: string }>>([])
   const [oauthLoaded, setOauthLoaded] = useState(false)
   const [envVars, setEnvVars] = useState<Record<string, EnvVarMeta> | null>(null)
   const [endpoints, setEndpoints] = useState<Array<{ id?: string; name?: string; base_url?: string; model?: string; is_current?: boolean }>>([])
   const [savedOnly, setSavedOnly] = useState(false)
   const [keyQuery, setKeyQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [epNotice, setEpNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const [epNotice, setEpNotice] = useState<{ ok: boolean; note?: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [epEditId, setEpEditId] = useState<string | null>(null)
   const [epName, setEpName] = useState('')
@@ -201,10 +206,10 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
   }, [oauthFlow, load])
 
   if (subpage === 'accounts') {
-    const connectOAuth = async (p: { id: string; name: string; flow?: string }) => {
+    const connectOAuth = async (p: { id: string; name: string; flow?: string }, account?: string) => {
       setBusy(true); setError(null); setPkceCode('')
       try {
-        const res = await window.settings.oauthStart(p.id)
+        const res = await window.settings.oauthStart(p.id, account)
         // B2: Hermes returns `verification_url` (device code) or `auth_url` (PKCE).
         const url = res?.verification_url || res?.verification_uri_complete || res?.verification_uri || res?.auth_url || res?.url
         if (url) openWeb(url)
@@ -327,51 +332,66 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
             : orderedOauth.map(p => {
               // B2: Hermes OAuth catalog sets `status.logged_in`.
               const isConnected = Boolean(p.status?.logged_in ?? p.connected)
+              // Hermes could not read the login: it may be good, so a fresh sign-in is not offered over it.
+              // Hermes 1.1.2 reports a failed read as `error` without `check_failed`.
+              const unchecked = !isConnected && Boolean(p.status?.check_failed || p.status?.error)
               const isNous = p.id === 'nous'
               const detail = p.account || p.status?.source_label || p.status?.token_preview
               const accountUrl = p.docs_url || (isNous ? NOUS_ACCOUNT_URL : undefined)
               return (
-                <div key={p.id} className="set-row flex flex-wrap items-center gap-4" data-provider-row={p.id} data-provider-starred={isNous ? 'true' : undefined}>
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${isConnected ? 'bg-ps' : 'bg-sf4'}`} />
-                  <div className="min-w-[200px] flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isNous ? <Star size={14} strokeWidth={1.6} className="shrink-0 fill-current text-ac" aria-hidden="true" /> : null}
-                      <span className="text-sm font-medium text-tx">{p.name}</span>
-                      {isNous ? <span className="set-chip bg-ac/15 text-ac">Featured</span> : null}
-                      <span className={`set-chip ${isConnected ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{isConnected ? 'Connected' : 'Not connected'}</span>
+                <div key={p.id} data-provider-row={p.id} data-provider-starred={isNous ? 'true' : undefined}>
+                  <div className="set-row flex flex-wrap items-center gap-4">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${isConnected ? 'bg-ps' : unchecked ? 'bg-ng' : 'bg-sf4'}`} />
+                    <div className="min-w-[200px] flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isNous ? <Star size={14} strokeWidth={1.6} className="shrink-0 fill-current text-ac" aria-hidden="true" /> : null}
+                        <span className="text-sm font-medium text-tx">{p.name}</span>
+                        {isNous ? <span className="set-chip bg-ac/15 text-ac">Featured</span> : null}
+                        <span className={`set-chip ${isConnected ? 'bg-ps/15 text-ps' : unchecked ? 'bg-ng/15 text-ng' : 'bg-sf3 text-tx3'}`}>{isConnected ? 'Connected' : unchecked ? 'Not checked' : 'Not connected'}</span>
+                      </div>
+                      {unchecked ? <p className="mt-0.5 break-words text-xs text-ng">Hermes could not check this sign-in{p.status?.error ? `: ${p.status.error}` : '.'}</p> : null}
+                      {p.cli_missing ? <p className="mt-0.5 break-words text-xs text-ng">{p.cli_missing}</p> : null}
+                      {detail ? <p className="num mt-0.5 text-xs text-tx2">{detail}</p> : null}
+                      {!isConnected && !unchecked && p.cli_command ? <p className="num mt-0.5 text-xs text-tx3">External CLI: {p.cli_command}</p> : null}
                     </div>
-                    {detail ? <p className="num mt-0.5 text-xs text-tx2">{detail}</p> : null}
-                    {!isConnected && p.cli_command ? <p className="num mt-0.5 text-xs text-tx3">External CLI: {p.cli_command}</p> : null}
+                    <div className="flex items-center gap-2">
+                      {accountUrl ? (
+                        <button type="button" className="btn btn-quiet !h-7 text-xs" data-provider-signup={isNous ? 'nous' : undefined}
+                          title={isNous ? 'Create a Nous Portal account or open your console in a canvas tab' : `Open the ${p.name} console in a canvas tab`}
+                          onClick={() => openWeb(accountUrl)}>
+                          <ExternalLink size={12} />{isNous ? (isConnected ? 'Nous account' : 'Create account') : 'Console'}
+                        </button>
+                      ) : null}
+                      {isConnected ? (
+                        <button type="button" className="btn btn-quiet !h-7 text-xs text-rk" disabled={busy}
+                          title={twoClick.armed === `oauth:${p.id}` ? `Click again to sign out of ${p.name}. You would have to connect again to use it.` : `Sign out of ${p.name}. Takes a second click.`}
+                          onClick={async () => {
+                            if (!twoClick.confirm(`oauth:${p.id}`)) return
+                            setBusy(true)
+                            try {
+                              const res = await window.settings.oauthDisconnect(p.id)
+                              await load()
+                              useModelCatalog.getState().refresh()
+                              if (res?.revoke_error) setError(`Signed out locally, but remote revocation failed: ${res.revoke_error}`)
+                            } catch (e) { setError(ipcMessage(e)) } finally { setBusy(false) }
+                          }}>
+                          {twoClick.armed === `oauth:${p.id}` ? 'Confirm sign-out' : 'Disconnect'}
+                        </button>
+                      ) : unchecked ? (
+                        <button type="button" className="btn !h-7 text-xs" disabled={busy} title={`Ask Hermes to check the ${p.name} sign-in again`}
+                          onClick={async () => { setBusy(true); await load(); setBusy(false) }}>
+                          Retry
+                        </button>
+                      ) : p.flow === 'device_code' || p.flow === 'pkce' ? (
+                        <button type="button" className="btn btn-primary !h-7 text-xs" disabled={busy || Boolean(oauthFlow)} title={oauthFlow ? 'Finish or cancel the sign-in that is waiting first' : p.flow === 'pkce' ? `Sign in to ${p.name} in a browser tab` : `Start the sign-in for ${p.name}. Hermes gives you a code to enter on its page.`} onClick={() => void connectOAuth(p)}>
+                          Connect
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {accountUrl ? (
-                      <button type="button" className="btn btn-quiet !h-7 text-xs" data-provider-signup={isNous ? 'nous' : undefined}
-                        title={isNous ? 'Create a Nous Portal account or open your console in a canvas tab' : `Open the ${p.name} console in a canvas tab`}
-                        onClick={() => openWeb(accountUrl)}>
-                        <ExternalLink size={12} />{isNous ? (isConnected ? 'Nous account' : 'Create account') : 'Console'}
-                      </button>
-                    ) : null}
-                    {isConnected ? (
-                      <button type="button" className="btn btn-quiet !h-7 text-xs text-rk" disabled={busy}
-                        title={twoClick.armed === `oauth:${p.id}` ? `Click again to sign out of ${p.name}. You would have to connect again to use it.` : `Sign out of ${p.name}. Takes a second click.`}
-                        onClick={async () => {
-                          if (!twoClick.confirm(`oauth:${p.id}`)) return
-                          setBusy(true)
-                          try {
-                            const res = await window.settings.oauthDisconnect(p.id)
-                            await load()
-                            useModelCatalog.getState().refresh()
-                            if (res?.revoke_error) setError(`Signed out locally, but remote revocation failed: ${res.revoke_error}`)
-                          } catch (e) { setError(ipcMessage(e)) } finally { setBusy(false) }
-                        }}>
-                        {twoClick.armed === `oauth:${p.id}` ? 'Confirm sign-out' : 'Disconnect'}
-                      </button>
-                    ) : p.flow === 'device_code' || p.flow === 'pkce' ? (
-                      <button type="button" className="btn btn-primary !h-7 text-xs" disabled={busy || Boolean(oauthFlow)} title={oauthFlow ? 'Finish or cancel the sign-in that is waiting first' : p.flow === 'pkce' ? `Sign in to ${p.name} in a browser tab` : `Start the sign-in for ${p.name}. Hermes gives you a code to enter on its page.`} onClick={() => void connectOAuth(p)}>
-                        Connect
-                      </button>
-                    ) : null}
-                  </div>
+                  {p.cli_login?.accounts ? (
+                    <CliLoginAccountsBlock providerId={p.id} providerName={p.name} onAddAccount={() => void connectOAuth(p, 'new')} />
+                  ) : null}
                 </div>
               )
             })}
@@ -384,8 +404,12 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
       if (!epUrl.trim()) return
       setBusy(true); setError(null); setEpNotice(null)
       try {
-        const res = await window.settings.customEndpointsValidate({ name: epName.trim() || 'test', base_url: epUrl.trim(), model: epModel.trim(), ...(epKey.trim() ? { api_key: epKey.trim() } : {}) })
-        setEpNotice({ ok: Boolean(res?.ok), text: res?.message || (res?.ok ? `Reachable${res.models?.length ? ` · ${res.models.length} models` : ''}` : 'Validation failed') })
+        // The id lets Hermes test a saved endpoint with its stored key when the key field is blank.
+        const res = await window.settings.customEndpointsValidate({ ...(epEditId ? { id: epEditId } : {}), name: epName.trim() || 'test', base_url: epUrl.trim(), model: epModel.trim(), ...(epKey.trim() ? { api_key: epKey.trim() } : {}) })
+        // Hermes 1.1.2 ignores `id` and sends no key: its plain rejection sentence is not a real answer about the stored key.
+        const legacyRejection = !res?.ok && Boolean(epEditId) && !epKey.trim() && /^the endpoint rejected the api key\.?$/i.test(String(res?.message ?? '').trim())
+        if (legacyRejection) setEpNotice({ ok: false, note: true, text: 'Hermes 1.1.2 cannot test with the saved key; type the key to test, or save and rely on a chat.' })
+        else setEpNotice({ ok: Boolean(res?.ok), text: res?.message || (res?.ok ? `Reachable${res.models?.length ? ` · ${res.models.length} models` : ''}` : 'Validation failed') })
       } catch (err) { setEpNotice({ ok: false, text: ipcMessage(err) }) } finally { setBusy(false) }
     }
     const saveEp = async () => {
@@ -421,7 +445,7 @@ export function ProvidersSubpage({ subpage }: { subpage: string }) {
             <input className="input num !h-8 text-sm" aria-label="Endpoint API key" type="password" placeholder={epEditId ? 'Leave blank to keep stored key' : 'API key (optional)'} value={epKey} onChange={e => setEpKey(e.target.value)} />
           </div>
           {error ? <p className="text-xs text-rk">{error}</p> : null}
-          {epNotice ? <p className={`text-xs ${epNotice.ok ? 'text-ps' : 'text-rk'}`} role="status">{epNotice.text}</p> : null}
+          {epNotice ? <p className={`text-xs ${epNotice.ok ? 'text-ps' : epNotice.note ? 'text-tx2' : 'text-rk'}`} role="status">{epNotice.text}</p> : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="btn btn-quiet !h-8 text-xs" disabled={busy || !epUrl.trim()} title={!epUrl.trim() ? 'Type a base URL first' : 'Ask Hermes to reach this address with the details above. Nothing is saved.'} onClick={() => void validateEp()}>
               <Zap size={12} strokeWidth={1.6} />Validate
@@ -563,15 +587,20 @@ export function ToolsKeysSubpage({ subpage }: { subpage: string }) {
   const [envVars, setEnvVars] = useState<Record<string, EnvVarMeta> | null>(null)
   const [savedOnly, setSavedOnly] = useState(false)
   const [query, setQuery] = useState('')
+  const [newName, setNewName] = useState('')
+  const [newValue, setNewValue] = useState('')
+  const [addBusy, setAddBusy] = useState(false)
+  const [addNotice, setAddNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const gatewayEpoch = useGatewayEpoch()
   useEffect(() => { void window.settings.envList().then(setEnvVars).catch(() => setEnvVars({})) }, [gatewayEpoch])
   const q = query.trim().toLowerCase()
+  const isCustom = subpage === 'custom'
   const rows = useMemo(() => {
-    const cats = subpage === 'settings' ? ['setting', 'messaging'] : ['tool']
+    const cats = isCustom ? ['custom'] : subpage === 'settings' ? ['setting', 'messaging'] : ['tool']
     return Object.entries(envVars ?? {})
       .filter(([k, info]) => !info.channel_managed && cats.includes(String(info.category ?? '')) && (!savedOnly || info.is_set) && (!q || `${k} ${info.description ?? ''}`.toLowerCase().includes(q)))
       .sort(([a, ai], [b, bi]) => (ai.is_set ? 0 : 1) - (bi.is_set ? 0 : 1) || a.localeCompare(b))
-  }, [envVars, subpage, savedOnly, q])
+  }, [envVars, subpage, isCustom, savedOnly, q])
 
   const savedRows = rows.filter(([, info]) => info.is_set)
   const unsetRows = rows.filter(([, info]) => !info.is_set)
@@ -579,11 +608,26 @@ export function ToolsKeysSubpage({ subpage }: { subpage: string }) {
   const visibleUnset = shouldFoldUnset ? unsetRows.slice(0, savedRows.length > 0 ? 0 : 12) : unsetRows
   const foldedUnset = shouldFoldUnset ? unsetRows.slice(savedRows.length > 0 ? 0 : 12) : []
 
+  const trimmedName = newName.trim()
+  const nameConflict = Boolean(trimmedName && Object.keys(envVars ?? {}).some(k => k.toUpperCase() === trimmedName.toUpperCase()))
+  const addProblem = !trimmedName ? null
+    : !isEnvName(trimmedName) ? 'Use capital letters, numbers and underscores, starting with a letter (for example MY_KEY).'
+      : nameConflict ? 'That key is already saved.'
+        : keyValueProblem(newValue)
+  const addCustomKey = async () => {
+    if (addProblem || !trimmedName || addBusy) return
+    setAddBusy(true); setAddNotice(null)
+    try {
+      const next = await window.settings.envSet(trimmedName, newValue)
+      setEnvVars(next); setNewName(''); setNewValue(''); setAddNotice({ ok: true, text: 'Saved' })
+    } catch (err) { setAddNotice({ ok: false, text: ipcMessage(err) }) } finally { setAddBusy(false) }
+  }
+
   return (
     <section className="set-card" aria-label="Tools and environment keys">
       <div className="set-card-head flex-wrap items-center gap-3">
         <div className="min-w-[200px] flex-1">
-          <h3 className="text-base font-medium text-tx">{subpage === 'settings' ? 'Server & Gateway Environment Variables' : 'Tool API Keys'}</h3>
+          <h3 className="text-base font-medium text-tx">{isCustom ? 'Custom Environment Variables' : subpage === 'settings' ? 'Server & Gateway Environment Variables' : 'Tool API Keys'}</h3>
           <p className="mt-0.5 text-xs text-tx2">Stored in Hermes's .env file; values remain masked. {savedRows.length} saved · {rows.length} total.</p>
         </div>
         <label className="input flex !h-7 w-[220px] items-center gap-1.5 !px-2 !py-0">
@@ -594,8 +638,25 @@ export function ToolsKeysSubpage({ subpage }: { subpage: string }) {
         </label>
         <label className="flex items-center gap-2 text-xs text-tx2"><input type="checkbox" title="Show only the tool keys that are saved" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} />Saved only</label>
       </div>
+      {isCustom ? (
+        <div className="set-row space-y-2 bg-bg3" data-custom-key-form>
+          <div className="text-xs font-medium text-tx">Add custom key</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="input num !h-7 w-[220px] !py-1 text-xs" aria-label="Custom key name" placeholder="NAME_OF_KEY" spellCheck={false} autoComplete="off"
+              value={newName} onChange={e => { setNewName(e.target.value); setAddNotice(null) }} onKeyDown={e => { if (e.key === 'Enter') void addCustomKey() }} />
+            <input className="input num !h-7 min-w-[200px] flex-1 !py-1 text-xs" aria-label="Custom key value" type="password" placeholder="Value" spellCheck={false} autoComplete="off"
+              value={newValue} onChange={e => { setNewValue(e.target.value); setAddNotice(null) }} onKeyDown={e => { if (e.key === 'Enter') void addCustomKey() }} />
+            <button type="button" className="btn btn-primary !h-7 text-xs" disabled={addBusy || Boolean(addProblem) || !trimmedName}
+              title={addProblem || (trimmedName ? 'Save this key in Hermes' : 'Type a key name first')} onClick={() => void addCustomKey()}>
+              {addBusy ? 'Saving...' : 'Add key'}
+            </button>
+          </div>
+          {trimmedName && addProblem ? <p className="text-xs text-rk" role="alert">{addProblem}</p> : null}
+          {addNotice ? <p className={`text-xs ${addNotice.ok ? 'text-ps' : 'text-rk'}`} role="status">{addNotice.text}</p> : null}
+        </div>
+      ) : null}
       {!envVars ? <p className="px-4 py-6 text-sm text-tx3">Loading keys...</p>
-        : rows.length === 0 ? <p className="px-4 py-6 text-sm text-tx3">No entries match.</p>
+        : rows.length === 0 ? <p className="px-4 py-6 text-sm text-tx3">{isCustom && !q ? 'No custom keys saved yet. Add one above.' : 'No entries match.'}</p>
           : foldedUnset.length > 0 ? (
             <>
               {savedRows.map(([k, info]) => <EnvRow key={k} name={k} info={info} onSaved={setEnvVars} />)}
@@ -1238,7 +1299,10 @@ export function SessionsSettingsSubpage({ subpage, fields }: { subpage: string; 
   }
 
   return (
-    <section className="set-card" aria-label="Archived sessions">
+    <div className="space-y-5">
+      <AutoArchiveCard fields={fields} />
+      <EmptySessionsCard />
+      <section className="set-card" aria-label="Archived sessions">
       <div className="set-card-head items-center">
         <Archive size={15} strokeWidth={1.5} className="shrink-0 text-tx3" />
         <div className="min-w-0 flex-1">
@@ -1269,7 +1333,8 @@ export function SessionsSettingsSubpage({ subpage, fields }: { subpage: string; 
               </button>
             </div>
           ))}
-    </section>
+      </section>
+    </div>
   )
 }
 
@@ -1300,7 +1365,7 @@ export function UsageAnalyticsCard() {
     cost: acc.cost + ((d.actual_cost && d.actual_cost > 0 ? d.actual_cost : d.estimated_cost) ?? 0)
   }), { sessions: 0, calls: 0, input: 0, output: 0, cached: 0, cost: 0 }), [daily])
 
-  const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n))
+  const fmtTok = (n: number) => (n >= 999_500 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n))
 
   return (
     <div className="space-y-4">
@@ -1360,75 +1425,6 @@ export function UsageAnalyticsCard() {
             })}
       </section>
     </div>
-  )
-}
-
-export function ProfilesSubpage() {
-  const [profiles, setProfiles] = useState<Array<{ name: string; path?: string; is_default?: boolean; is_active?: boolean; model?: string; provider?: string; skill_count?: number; gateway_running?: boolean; description?: string }>>([])
-  const [active, setActive] = useState<string>('')
-  const [loaded, setLoaded] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
-  const twoClick = useTwoClick()
-
-  const gatewayEpoch = useGatewayEpoch()
-  const load = useCallback(async () => {
-    try {
-      const res = await window.ops.profilesList()
-      const list = Array.isArray(res?.profiles) ? res.profiles : []
-      setProfiles(list)
-      setActive(String(res?.active || list.find(p => p.is_active)?.name || list.find(p => p.is_default)?.name || 'default'))
-    } catch (err) { setNotice({ ok: false, text: ipcMessage(err) }) } finally { setLoaded(true) }
-  }, [])
-  useEffect(() => { void load() }, [load, gatewayEpoch])
-
-  const activate = async (name: string) => {
-    setBusy(name); setNotice(null)
-    try {
-      await window.ops.profileActivate(name)
-      setActive(name)
-      setNotice({ ok: true, text: `${name} is now the default profile. Hermes commands and gateways started from now on use it; the running gateway and this window stay on the profile they run.` })
-      await load()
-    } catch (err) { setNotice({ ok: false, text: ipcMessage(err) }) } finally { setBusy(null) }
-  }
-
-  return (
-    <section className="set-card" aria-label="Hermes profiles">
-      <div className="set-card-head">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-base font-medium text-tx">Hermes Profiles</h3>
-          <p className="mt-0.5 text-xs text-tx2">Isolated Hermes profiles configured on this workstation. Set active changes the default for the next start of Hermes; the running gateway and this window stay on the profile they run.</p>
-        </div>
-        <span className="num text-xs text-tx3">{profiles.length} profiles</span>
-      </div>
-      {notice ? <div className={`px-4 py-2 text-xs ${notice.ok ? 'text-ps' : 'text-rk'}`} role="status">{notice.text}</div> : null}
-      {!loaded ? <p className="px-4 py-5 text-sm text-tx3">Loading profiles...</p>
-        : profiles.length === 0 ? <p className="px-4 py-5 text-sm text-tx3">No profiles returned by Hermes.</p>
-          : profiles.map(p => {
-            const isCurrent = p.name === active
-            return (
-              <div key={p.name} className="set-row flex flex-wrap items-center gap-4">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${isCurrent ? 'bg-ac' : p.gateway_running ? 'bg-ps' : 'bg-sf4'}`} />
-                <div className="min-w-[220px] flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="num text-sm font-medium text-tx">{p.name}</span>
-                    {isCurrent ? <span className="set-chip bg-ac/15 text-ac">Active</span> : null}
-                    {p.model ? <span className="set-chip num bg-sf3 text-tx2">{p.model}</span> : null}
-                    {typeof p.skill_count === 'number' ? <span className="set-chip num bg-sf2 text-tx3">{p.skill_count} skills</span> : null}
-                  </div>
-                  {p.path ? <p className="num mt-0.5 truncate text-xs text-tx3">{p.path}</p> : null}
-                </div>
-                {!isCurrent ? (
-                  <button type="button" className={`btn btn-quiet !h-7 text-xs ${twoClick.armed === p.name ? 'text-rk' : ''}`} disabled={busy === p.name}
-                    title={twoClick.armed === p.name ? 'Click again to make this the default profile. The running gateway and this window stay on their profile.' : 'Make this the default profile for the next start of Hermes. Takes a second click.'}
-                    onClick={() => { if (twoClick.confirm(p.name)) void activate(p.name) }}>
-                    {busy === p.name ? 'Switching...' : twoClick.armed === p.name ? 'Confirm' : 'Set active'}
-                  </button>
-                ) : null}
-              </div>
-            )
-          })}
-    </section>
   )
 }
 
@@ -1499,9 +1495,11 @@ export function BackupSubpage({ onExport, onImport }: { onExport(): void; onImpo
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const startOp = useOps(s => s.start)
   const [snapBusy, setSnapBusy] = useState(false)
+  const [snapArchive, setSnapArchive] = useState<string | null>(null)
+  const [copyBusy, setCopyBusy] = useState(false)
   const [snapNotice, setSnapNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const quickSnapshot = async () => {
-    setSnapBusy(true); setSnapNotice({ ok: true, text: 'Starting snapshot backup...' })
+    setSnapBusy(true); setSnapArchive(null); setSnapNotice({ ok: true, text: 'Starting snapshot backup...' })
     try {
       const res = await window.ops.snapshotBackup()
       const archive = res?.archive || res?.path
@@ -1511,8 +1509,17 @@ export function BackupSubpage({ onExport, onImport }: { onExport(): void; onImpo
       if (st === 'dead') { setSnapNotice({ ok: false, text: 'Could not read the snapshot status from Hermes. It may still be running; check again later.' }); return }
       if (st === 'timeout') { setSnapNotice({ ok: true, text: archive ? `Snapshot backup running in background (${archive}).` : 'Snapshot backup running in background.' }); return }
       const ok = st.exit_code === 0
+      if (ok && typeof archive === 'string' && archive) setSnapArchive(archive)
       setSnapNotice({ ok, text: ok ? (archive ? `Snapshot written to ${archive}` : 'Snapshot backup completed.') : `Snapshot backup failed (exit ${st.exit_code ?? '?'}).` })
     } catch (err) { setSnapNotice({ ok: false, text: ipcMessage(err) }) } finally { setSnapBusy(false) }
+  }
+  const saveCopy = async () => {
+    if (!snapArchive || copyBusy) return
+    setCopyBusy(true)
+    try {
+      const saved = await window.ops.backupDownload(snapArchive)
+      if (saved) setSnapNotice({ ok: true, text: `Copy saved to ${saved}` })
+    } catch (err) { setSnapNotice({ ok: false, text: `Could not save a copy: ${ipcMessage(err)}` }) } finally { setCopyBusy(false) }
   }
   return (
     <section className="set-card" aria-label="Backup and configuration export">
@@ -1528,9 +1535,17 @@ export function BackupSubpage({ onExport, onImport }: { onExport(): void; onImpo
           <div className="text-sm font-medium text-tx">Quick State Snapshot</div>
           <p className="mt-0.5 text-xs text-tx2">Calls Hermes's built-in snapshot backup endpoint (`/api/ops/backup`).</p>
         </div>
-        <button type="button" className="btn btn-primary" disabled={snapBusy} title={snapBusy ? 'Hermes is writing a snapshot now' : 'Ask Hermes to write a snapshot of its state now. It runs in the background.'} onClick={() => void quickSnapshot()}>
-          {snapBusy ? 'Creating...' : 'Create snapshot'}
-        </button>
+        <div className="flex items-center gap-2">
+          {snapArchive ? (
+            <button type="button" className="btn btn-quiet" disabled={copyBusy} title="Choose a folder and copy this snapshot there. It can hold your keys and conversations, so keep the copy private."
+              onClick={() => void saveCopy()}>
+              {copyBusy ? 'Saving...' : 'Save a copy'}
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-primary" disabled={snapBusy} title={snapBusy ? 'Hermes is writing a snapshot now' : 'Ask Hermes to write a snapshot of its state now. It runs in the background.'} onClick={() => void quickSnapshot()}>
+            {snapBusy ? 'Creating...' : 'Create snapshot'}
+          </button>
+        </div>
       </div>
       <div className="set-row flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -1582,30 +1597,61 @@ export function PluginsSettingsSubpage() {
 }
 
 export function NotificationsSubpage() {
-  const KEY = 'hermes-workstation:v1:notify'
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(KEY) !== 'off')
-  const toggle = () => {
-    const next = !enabled
-    setEnabled(next)
-    localStorage.setItem(KEY, next ? 'on' : 'off')
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() => readNotificationPrefs())
+  const [testNote, setTestNote] = useState<string | null>(null)
+  const save = (next: NotificationPrefs) => {
+    setPrefs(next)
+    writeNotificationPrefs(next)
+  }
+  const test = async () => {
+    setTestNote(null)
+    try {
+      const shown = await window.shell.notify({ title: 'Hermes Workstation', body: 'This is a test notification. Desktop alerts reach you like this.' })
+      setTestNote(shown ? 'Test notification sent.' : 'Windows did not show the notification.')
+    } catch (err) { setTestNote(ipcMessage(err)) }
   }
   return (
     <section className="set-card" aria-label="Notifications">
-      <div className="set-card-head">
-        <h3 className="text-base font-medium text-tx">Desktop Notifications</h3>
+      <div className="set-card-head flex-wrap items-center gap-3">
+        <div className="min-w-[200px] flex-1">
+          <h3 className="text-base font-medium text-tx">Desktop Notifications</h3>
+          <p className="mt-0.5 text-xs text-tx2">Show a Windows toast when Hermes needs you or a turn or scheduled job finishes while Workstation is out of sight. The taskbar button flashes until you come back.</p>
+        </div>
+        <button type="button" className="btn btn-quiet !h-7 text-xs" title="Show a test notification now" onClick={() => void test()}>Send test notification</button>
       </div>
+      {testNote ? <p className="px-4 py-2 text-xs text-tx2" role="status">{testNote}</p> : null}
       <div className="set-row flex items-center justify-between gap-4">
         <div>
-          <div className="text-sm font-medium text-tx">Background reply & cron alerts</div>
-          <p className="mt-0.5 text-xs text-tx2">Show a Windows toast when a turn or scheduled job finishes while Workstation is out of sight.</p>
+          <div className="text-sm font-medium text-tx">Desktop notifications</div>
+          <p className="mt-0.5 text-xs text-tx2">Master switch. Off silences every notification below.</p>
         </div>
-        <button type="button" role="switch" aria-checked={enabled} title={enabled ? 'Stop showing a Windows toast for finished replies and scheduled jobs' : 'Show a Windows toast when a reply or scheduled job finishes while the window is out of sight'} className="flex h-7 items-center gap-2 text-xs text-tx2" onClick={toggle}>
-          <span className={`relative inline-flex h-[18px] w-8 rounded-full transition-colors ${enabled ? 'bg-ac' : 'bg-sf4 shadow-[inset_0_0_0_1px_var(--ln2)]'}`}>
-            <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-[left] ${enabled ? 'left-[17px] bg-aci' : 'left-[3px] bg-tx3'}`} />
+        <button type="button" role="switch" aria-checked={!prefs.off} aria-label="Desktop notifications" title={prefs.off ? 'Turn desktop notifications on' : 'Turn desktop notifications off'}
+          className="flex h-7 items-center gap-2 text-xs text-tx2" onClick={() => save({ ...prefs, off: !prefs.off })}>
+          <span className={`relative inline-flex h-[18px] w-8 rounded-full transition-colors ${!prefs.off ? 'bg-ac' : 'bg-sf4 shadow-[inset_0_0_0_1px_var(--ln2)]'}`}>
+            <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-[left] ${!prefs.off ? 'left-[17px] bg-aci' : 'left-[3px] bg-tx3'}`} />
           </span>
-          {enabled ? 'On' : 'Off'}
+          {!prefs.off ? 'On' : 'Off'}
         </button>
       </div>
+      {NOTIFICATION_KINDS.map(kind => {
+        const on = prefs.kinds[kind.id]
+        return (
+          <div key={kind.id} className="set-row flex items-center justify-between gap-4" data-notify-kind={kind.id}>
+            <div>
+              <div className="text-sm font-medium text-tx">{kind.label}</div>
+              <p className="mt-0.5 text-xs text-tx2">{kind.description}</p>
+            </div>
+            <button type="button" role="switch" aria-checked={on} aria-label={kind.label} title={on ? `Stop showing the ${kind.label.toLowerCase()} notification` : `Show the ${kind.label.toLowerCase()} notification`}
+              className={`flex h-7 items-center gap-2 text-xs text-tx2 ${prefs.off ? 'opacity-60' : ''}`}
+              onClick={() => save({ ...prefs, kinds: { ...prefs.kinds, [kind.id]: !on } })}>
+              <span className={`relative inline-flex h-[18px] w-8 rounded-full transition-colors ${on ? 'bg-ac' : 'bg-sf4 shadow-[inset_0_0_0_1px_var(--ln2)]'}`}>
+                <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-[left] ${on ? 'left-[17px] bg-aci' : 'left-[3px] bg-tx3'}`} />
+              </span>
+              {on ? 'On' : 'Off'}
+            </button>
+          </div>
+        )
+      })}
     </section>
   )
 }
@@ -1808,8 +1854,8 @@ export function AboutSubpage() {
             ))}
           </dl>
           {drift ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-bg3/70 px-3 py-2 text-xs leading-5 text-ng" data-about-drift>
-              <span>The running gateway is on a different Hermes commit than this build's vendored client. Run Workstation Doctor to review, merge and sync.</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-bg3/70 px-3 py-2 text-xs leading-5 text-tx2" data-about-drift>
+              <span>Your Hermes and the client in this build come from different versions. That is normal with an official release. If something does not work, run Workstation Doctor.</span>
               <button type="button" className="btn btn-primary !h-7 whitespace-nowrap text-xs" onClick={() => void runWorkstationDoctor({ kind: 'drift', fromSha: info.clientSha, toSha: info.gatewaySha })}>
                 Run Workstation Doctor
               </button>

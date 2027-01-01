@@ -7,9 +7,11 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { MAX_CLIPBOARD_HISTORY, type ClipboardHistoryEntry, type ConnStatus, type SystemResources } from '../../shared/types'
+import type { PromptCacheMiss } from '../../../vendor/hermes-shared/src/gateway-contract.generated'
 import { BackendPanel } from '../backend/Backend'
 import { useOps } from '../backend/ops'
 import { openBeside } from '../chat/panes'
+import { useElsewhere } from '../chat/remoteFile'
 import { useChat } from '../chat/useChat'
 import { useVoicePrefs } from '../chat/voicePrefs'
 import { useVoiceControl } from '../chat/voiceControlEngine'
@@ -77,11 +79,12 @@ const ITEM_ICONS: Record<StatusBarItemId, LucideIcon> = {
 }
 
 const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
-const compactNum = (n?: number) => (n === undefined ? '' : n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+const compactNum = (n?: number) => (n === undefined ? '' : n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 
 function BackendItem() {
   const conn = useConnection()
   const hasUpdate = useOps(s => Boolean(!s.updateCheckFailed && s.updateInfo?.update_available))
+  const updateWaits = useOps(s => s.gate !== null)
   const degraded = conn.state !== 'ready'
   return (
     <Menu
@@ -99,6 +102,7 @@ function BackendItem() {
         <span className="flex items-center gap-1">
           <span className={degraded ? '' : 'text-tx2'}>Backend</span>
           <span className={degraded ? '' : 'text-tx3'}>{CONN_WORD[conn.state]}</span>
+          {updateWaits ? <span className="text-ac">· update waiting</span> : null}
           {hasUpdate ? <span className="ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ac" aria-label="Hermes update available" /> : null}
         </span>
       }
@@ -110,6 +114,8 @@ function BackendItem() {
 
 function WorkspaceItem() {
   const cwd = useSessions(s => s.rows.find(r => r.session_id === s.selected)?.cwd)
+  // Another machine's folder: the same path here is some other folder, so only its text is offered.
+  const elsewhere = useElsewhere(s => s.name)
   if (!cwd) return null
   const folder = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cwd
   return (
@@ -128,15 +134,15 @@ function WorkspaceItem() {
         <div className="py-0.5">
           <div className="num truncate px-2 py-1 text-xs text-tx3" title={cwd}>{cwd}</div>
           <div className="divider my-1" />
-          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openProject() }}>
+          {elsewhere ? null : <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openProject() }}>
             <FolderTree {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Open Project tab</span>
-          </button>
+          </button>}
           <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openTerminal() }}>
             <Terminal {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Open PowerShell terminal</span>
           </button>
-          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void window.files.reveal(cwd).catch(() => {}) }}>
+          {elsewhere ? null : <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void window.files.reveal(cwd).catch(() => {}) }}>
             <FolderOpen {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Show in File Explorer</span>
-          </button>
+          </button>}
           <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void window.shell.copy(cwd).then(ok => { if (ok) toast('Folder path copied') }).catch(() => {}) }}>
             <Copy {...MENU_ICON} className="shrink-0 text-tx3" /><span className="flex-1">Copy folder path</span>
           </button>
@@ -494,9 +500,42 @@ function ContextItem() {
   )
 }
 
+// Native Desktop's words for Hermes's codes (its i18n/en_prompt_cache.ts); a code this window does not know is shown as it is.
+const MISS_CAUSE: Record<string, string> = {
+  compaction: 'compaction', route_change: 'model or route switch', new_session: 'new chat', tools_changed: 'tool list changed', system_changed: 'system prompt changed',
+  history_changed: 'earlier messages changed', effort_changed: 'reasoning effort changed', thinking_changed: 'thinking mode changed', expired: 'cache had expired',
+  upstream_changed: 'another upstream served it', scope_changed: 'cache scope changed', unexplained: "no change found on Hermes' side"
+}
+const MISS_CONFIDENCE: Record<string, string> = { expected: 'expected', likely: 'likely', possible: 'possible', unknown: 'cause unknown' }
+
+/** Why the last reply missed the prompt cache, as Hermes accounts for it (`cache_miss` on the usage tick). */
+function CacheMiss({ miss, state }: { miss: PromptCacheMiss; state: string }) {
+  const { last, children } = miss
+  const unreported = miss.observed === 'unreported'
+  return (
+    <div className="space-y-1 p-2 text-xs text-tx3" data-cache-miss>
+      <p>{state}</p>
+      <div className="divider" />
+      <p className="font-medium text-tx">Last cache miss</p>
+      {unreported ? <p>{last || miss.expected + miss.surprises > 0 ? "The latest reply didn't report cache reads." : "This provider doesn't report cache reads, so a miss can't be seen."}</p> : null}
+      {last ? (
+        <>
+          <p className="text-tx2">{MISS_CAUSE[last.cause] ?? last.cause} · {MISS_CONFIDENCE[last.confidence] ?? last.confidence} · {formatClockUntil(last.at)}</p>
+          <p className="num">Read {last.read_tokens.toLocaleString()} · wrote {last.write_tokens?.toLocaleString() ?? 'not reported'} tokens</p>
+        </>
+      ) : unreported ? null : <p>No cache miss in this chat yet.</p>}
+      <p>Expected rebuilds: {miss.expected} · unexpected misses: {miss.surprises}</p>
+      {miss.recached_tokens > 0 ? <p>About {miss.recached_tokens.toLocaleString()} tokens not read from cache (Hermes estimate)</p> : null}
+      {children ? <p>Sub-agents: {children.expected} expected · {children.surprises} unexpected</p> : null}
+      <p>{miss.scope === 'child' ? 'Scope: this sub-agent.' : 'Scope: this chat.'} Keep-alives are not counted.</p>
+    </div>
+  )
+}
+
 function PromptCacheItem() {
   const warmUntil = useChat(s => s.turn.usage?.cache_warm_until)
   const hitPct = useChat(s => s.turn.usage?.cache_hit_pct)
+  const miss = useChat(s => s.turn.usage?.cache_miss)
   const [clock, setClock] = useState(() => ({ now: Date.now(), warmUntil }))
   if (!Object.is(clock.warmUntil, warmUntil)) setClock({ now: Date.now(), warmUntil })
   const state = promptCacheStatus(warmUntil, clock.now)
@@ -508,18 +547,22 @@ function PromptCacheItem() {
     return () => window.clearTimeout(id)
   }, [state.live, clock.now, warmUntil])
 
-  if (state.live === undefined) return null
+  // A route with no known cache window still has a pill once there is a miss account to open.
+  if (state.live === undefined && !miss) return null
   const hitNote = typeof hitPct === 'number' ? ` (${Math.round(hitPct)}% hit rate)` : ''
+  const tip = state.live === undefined ? `This route doesn't say how long its prompt cache lasts${hitNote}.`
+    : state.live && typeof warmUntil === 'number'
+      ? `Prompt cache is warm until ${formatClockUntil(warmUntil)}${hitNote}. The next message reuses cached prefix tokens.`
+      : `Prompt cache expired${hitNote}. The next message will re-cache the prompt prefix.`
+  const tone = state.live === undefined ? '' : state.live ? '!text-ps' : '!text-ng'
+  const icon = state.live === undefined ? <Layers {...ICON} className="shrink-0" /> : state.live ? <Flame {...ICON} className="shrink-0" /> : <Snowflake {...ICON} className="shrink-0" />
+  const label = <span className="num">{state.live === undefined ? 'Cache' : state.live ? `Cache live · ${state.timeLeft}` : 'Cache cold'}</span>
+  if (!miss) return <span className={`sb-text ${tone}`} data-statusbar-item="prompt-cache" title={tip}>{icon}{label}</span>
   return (
-    <span
-      className={`sb-text ${state.live ? '!text-ps' : '!text-ng'}`}
-      data-statusbar-item="prompt-cache"
-      title={state.live && typeof warmUntil === 'number'
-        ? `Prompt cache is warm until ${formatClockUntil(warmUntil)}${hitNote}. The next message reuses cached prefix tokens.`
-        : `Prompt cache expired${hitNote}. The next message will re-cache the prompt prefix.`}
-    >
-      {state.live ? <Flame {...ICON} className="shrink-0" /> : <Snowflake {...ICON} className="shrink-0" />}
-      <span className="num">{state.live ? `Cache live · ${state.timeLeft}` : 'Cache cold'}</span>
+    <span className="flex" data-statusbar-item="prompt-cache">
+      <Menu title="Prompt cache" tip={`${tip} Click for the last cache miss.`} up align="right" width={300} className="h-full" trigger={`sb-item ${tone}`} icon={icon} label={label}>
+        {() => <CacheMiss miss={miss} state={tip} />}
+      </Menu>
     </span>
   )
 }

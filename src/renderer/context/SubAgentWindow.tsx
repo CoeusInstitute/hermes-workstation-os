@@ -1,4 +1,4 @@
-import { ArrowDown, Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, GripHorizontal, X } from 'lucide-react'
+import { ArrowDown, Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, GripHorizontal, Square, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -6,12 +6,14 @@ import { create } from 'zustand'
 import { shortModel } from '../chat/ModelMenus'
 import type { SubEntry, SubRow } from '../chat/reduceTurn'
 import { StepIcon } from '../chat/stepIcon'
-import { useChat } from '../chat/useChat'
+import { parseGatewayError, useChat } from '../chat/useChat'
 import { FloatButtons, useFloat } from '../ui/floatWindow'
 import { clampFrame, type Frame, placeFrame, readFrame, readPlace, saveFrame, savePlace } from '../ui/frame'
-import { safeMarkdownUrl } from '../ui/LinkContextMenu'
+import { MdAnchor, safeMarkdownUrl } from '../ui/LinkContextMenu'
+import { remarkWindowsPaths } from '../ui/windowsPaths'
 import { TerminalSpinner } from '../ui/TerminalLoader'
-import { openFile } from '../viewport/useTabs'
+import { useTwoClick } from '../ui/twoClick'
+import { openChatFile } from '../chat/remoteFile'
 import { Orb } from './Orb'
 import { ORB_WORD, toolOrb } from './orbMap'
 import { useSubs } from './subs'
@@ -20,10 +22,11 @@ import { useSubs } from './subs'
 export const useSubView = create<{ id: string | null; open(id: string): void; close(): void }>(set => ({ id: null, open: id => set({ id }), close: () => set({ id: null }) }))
 
 const LIVE = new Set(['queued', 'running'])
+const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
 export const subWord = (sub: Pick<SubRow, 'status' | 'tool'>): string =>
   sub.status === 'queued' ? 'Queued' : sub.status === 'running' ? ORB_WORD[toolOrb(sub.tool)] ?? 'Working' : sub.status === 'completed' ? 'Done' : sub.status.charAt(0).toUpperCase() + sub.status.slice(1)
 
-const compact = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+const compact = (n: number) => (n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 const span = (seconds: number) => (seconds >= 60 ? `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `${+seconds.toFixed(1)}s`)
 const fmtClock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))
@@ -106,11 +109,7 @@ function SubThoughtRow({ entry, active, offset }: { entry: SubEntry; active: boo
 const EMPTY_LOG: SubEntry[] = []
 
 const SUB_MD_COMPONENTS = {
-  a: ({ node: _node, href, children, ...props }: any) => {
-    const safe = safeMarkdownUrl(href)
-    if (!safe) return <span className="text-tx2">{children}</span>
-    return <a {...props} href={safe} target="_blank" rel="noreferrer">{children}</a>
-  },
+  a: (props: any) => <MdAnchor {...props} />,
   img: ({ node: _node, src, alt }: any) => {
     const safe = safeMarkdownUrl(src)
     if (!safe) return <span className="text-xs text-tx3">{alt || 'image'}</span>
@@ -143,7 +142,15 @@ export function SubAgentWindow() {
   const [copiedKey, setCopiedKey] = useState<'trace' | 'goal' | 'summary' | null>(null)
   const [following, setFollowing] = useState(true)
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [steerText, setSteerText] = useState('')
+  const [steerPending, setSteerPending] = useState(false)
+  const [steerState, setSteerState] = useState<{ ok: boolean; text: string } | null>(null)
+  const [steerUnavailable, setSteerUnavailable] = useState(false)
+  const [tailOpen, setTailOpen] = useState(false)
+  const [tail, setTail] = useState<{ available: boolean; text: string; truncated: boolean } | null>(null)
+  const [tailUnavailable, setTailUnavailable] = useState(false)
 
+  const two = useTwoClick()
   const panel = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; from: Frame } | null>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -160,6 +167,13 @@ export function SubAgentWindow() {
     setSummaryExpanded(false)
     setFilesExpanded(false)
     setFilter('all')
+    setSteerText('')
+    setSteerPending(false)
+    setSteerState(null)
+    setSteerUnavailable(false)
+    setTailOpen(false)
+    setTail(null)
+    setTailUnavailable(false)
     followingRef.current = true
     setFollowing(true)
   }, [id])
@@ -183,6 +197,29 @@ export function SubAgentWindow() {
     const timer = setInterval(() => setNowMs(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [isOpen, running])
+
+  // The extended transcript: poll only while this window is open on a running child and the section is open.
+  const subId = sub?.id
+  useEffect(() => {
+    if (!isOpen || !running || !tailOpen || !sessionId || tailUnavailable || !subId || /^\d+$/.test(subId)) return
+    let cancelled = false
+    let pending = false
+    const refresh = async () => {
+      if (pending || document.visibilityState === 'hidden') return
+      pending = true
+      try {
+        const out = await window.gw.request<{ available?: boolean; text?: string; truncated?: boolean }>('subagent.tail', { session_id: sessionId, subagent_id: subId })
+        if (!cancelled) setTail({ available: Boolean(out?.available), text: typeof out?.text === 'string' ? out.text.slice(-16384) : '', truncated: Boolean(out?.truncated) })
+      } catch (error) {
+        if (cancelled) return
+        if ((parseGatewayError(error) as { code?: number }).code === -32601) setTailUnavailable(true)
+        else setTail({ available: false, text: '', truncated: false })
+      } finally { pending = false }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 2000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [isOpen, running, tailOpen, sessionId, subId, tailUnavailable])
 
   const logEntries = sub?.log ?? EMPTY_LOG
   const toolEntriesCount = useMemo(() => logEntries.filter(e => e.kind === 'tool').length, [logEntries])
@@ -232,6 +269,29 @@ export function SubAgentWindow() {
       if (copyTimer.current) clearTimeout(copyTimer.current)
       copyTimer.current = setTimeout(() => setCopiedKey(k => (k === key ? null : k)), 1400)
     }).catch(() => {})
+  }
+  const stopping = two.armed === `stop:${sub.id}`
+  const stop = () => {
+    if (!two.confirm(`stop:${sub.id}`)) return
+    window.gw.request<{ found?: boolean }>('subagent.interrupt', { session_id: sessionId, subagent_id: sub.id }).then(
+      out => toast(out?.found ? `Sub-agent S${sub.index + 1} is stopping` : `Sub-agent S${sub.index + 1} had already finished`),
+      error => toast(`Sub-agent S${sub.index + 1} was not stopped: ${parseGatewayError(error).message}`)
+    )
+  }
+  const steer = () => {
+    const text = steerText.trim()
+    if (!text || !sessionId || steerPending) return
+    setSteerPending(true)
+    setSteerState(null)
+    window.gw.request<{ status?: string }>('subagent.steer', { session_id: sessionId, subagent_id: sub.id, text }).then(out => {
+      if (out?.status !== 'queued') { setSteerState({ ok: false, text: 'Hermes did not take the message.' }); return }
+      setSteerText('')
+      setSteerState({ ok: true, text: 'Message queued for this sub-agent.' })
+    }, error => {
+      const parsed = parseGatewayError(error) as Error & { code?: number }
+      if (parsed.code === -32601) { setSteerUnavailable(true); return }
+      setSteerState({ ok: false, text: `Not sent: ${parsed.message}` })
+    }).finally(() => setSteerPending(false))
   }
   const jumpLatest = () => {
     followingRef.current = true
@@ -305,6 +365,13 @@ export function SubAgentWindow() {
           </span>
         ) : null}
         <span className="min-w-0 flex-1" />
+        {/* Until Hermes has given it an id of its own (a bare number is its place in the batch) there is nothing to stop. */}
+        {running && !/^\d+$/.test(sub.id) ? (
+          <button type="button" className={`btn btn-quiet !h-7 shrink-0 text-xs ${stopping ? 'text-rk' : ''}`} onClick={stop}
+            title={stopping ? 'Click again to stop this sub-agent. What it has found so far goes back to Hermes.' : 'Stop only this sub-agent. Hermes and the others keep working. Takes a second click.'}>
+            <Square size={11} strokeWidth={1.75} />{stopping ? 'Stop it?' : 'Stop'}
+          </button>
+        ) : null}
         <button
           type="button"
           className="icon-btn !h-7 !w-7 shrink-0 text-tx2 hover:text-tx"
@@ -325,6 +392,14 @@ export function SubAgentWindow() {
           <X size={14} strokeWidth={1.5} />
         </button>
       </div>
+
+      {running && !steerUnavailable && !/^\d+$/.test(sub.id) ? (
+        <form className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-ln-soft px-4 py-2" onSubmit={event => { event.preventDefault(); steer() }}>
+          <input className="input !h-7 min-w-0 flex-1 !py-1 text-xs" aria-label="Message this sub-agent" placeholder="Send a note into this sub-agent" value={steerText} onChange={e => setSteerText(e.target.value)} disabled={steerPending} />
+          <button type="submit" className="btn btn-secondary !h-7 shrink-0 !px-2 text-xs" disabled={steerPending || !steerText.trim()} title="Hermes adds this to the sub-agent at its next step">{steerPending ? 'Sending' : 'Steer'}</button>
+          {steerState ? <p className={`w-full text-xs ${steerState.ok ? 'text-tx2' : 'text-rk'}`} role={steerState.ok ? 'status' : 'alert'}>{steerState.text}</p> : null}
+        </form>
+      ) : null}
 
       {showMetaStrip ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ln bg-bg px-4 py-2">
@@ -469,6 +544,16 @@ export function SubAgentWindow() {
           ) : null}
         </div>
 
+        {running && !tailUnavailable && !/^\d+$/.test(sub.id) ? (
+          <details className="shrink-0 border-t border-ln-soft px-4 py-2 text-xs" data-sub-transcript onToggle={e => setTailOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer select-none text-tx2 hover:text-tx">Transcript</summary>
+            <div className="mt-1.5 max-h-[30vh] overflow-y-auto overscroll-contain">
+              {tail?.truncated ? <p className="text-tx3">Showing only the end of the transcript.</p> : null}
+              {tail?.available ? <pre className="num whitespace-pre-wrap break-words text-xs text-tx2">{tail.text}</pre> : <p className="text-tx3">{tail ? 'The transcript is not available yet.' : 'Waiting for the first line of its transcript.'}</p>}
+            </div>
+          </details>
+        ) : null}
+
         {!running ? (
           <div className={`flex shrink-0 flex-col border-t border-ln px-4 py-3 ${summaryExpanded ? 'max-h-[58%]' : 'max-h-[44%]'}`}>
             <div className={`flex min-h-0 flex-1 flex-col rounded-lg px-3.5 py-2.5 ${failed ? 'float-card-rk' : 'float-card-ps'}`}>
@@ -525,13 +610,13 @@ export function SubAgentWindow() {
                 <div className="mb-2 flex max-h-20 shrink-0 flex-wrap gap-1 overflow-y-auto pb-0.5">
                   {filesWritten.map(path => (
                     <button key={`w:${path}`} type="button" className="num inline-flex max-w-full items-center gap-1 rounded bg-ps/15 px-1.5 py-0.5 text-xs text-ps hover:bg-ps/25"
-                      title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
+                      title={`Open ${path} in the canvas`} onClick={() => openChatFile(path)}>
                       <FilePen size={11} strokeWidth={1.5} className="shrink-0" /><span className="truncate">{path}</span>
                     </button>
                   ))}
                   {filesRead.map(path => (
                     <button key={`r:${path}`} type="button" className="num inline-flex max-w-full items-center gap-1 rounded border border-ln-soft bg-bg2 px-1.5 py-0.5 text-xs text-tx2 hover:text-tx"
-                      title={`Open ${path} in the canvas`} onClick={() => openFile(path)}>
+                      title={`Open ${path} in the canvas`} onClick={() => openChatFile(path)}>
                       <FileText size={11} strokeWidth={1.5} className="shrink-0 text-tx3" /><span className="truncate">{path}</span>
                     </button>
                   ))}
@@ -541,7 +626,7 @@ export function SubAgentWindow() {
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
                 {sub.summary ? (
                   <div className="prose-hw text-sm">
-                    <Markdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl} components={SUB_MD_COMPONENTS}>
+                    <Markdown remarkPlugins={[remarkGfm, remarkWindowsPaths]} urlTransform={safeMarkdownUrl} components={SUB_MD_COMPONENTS}>
                       {sub.summary}
                     </Markdown>
                   </div>

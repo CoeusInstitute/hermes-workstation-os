@@ -80,7 +80,7 @@ const AUX_ROUTE_DETAILS: Record<string, string> = {
   review: 'Independent reviewer subagent spawned by /review to inspect diffs and code. Benefits from a strong coding and reasoning model.',
   curator: 'Reviews installed skills against usage history and archives unused ones. Scans many skills at once, so a balanced mid-tier model avoids slow reasoning runs.',
   voice_chat: 'Optional text LLM that replaces your main Hermes model during spoken voice turns for lower latency. Leave on auto (Use main) so Hermes runs spoken prompts identically to typed prompts.',
-  tts_audio_tags: 'Optional text LLM (not a TTS audio model) that inserts expressive cues like [laughs] or [sighs] before Gemini 3.1 or xAI synthesizes speech. Use a fast model with low/none effort.',
+  tts_audio_tags: 'Optional text LLM (not a TTS audio model) that adds expressive cues, such as a laugh or a sigh, before Gemini 3.8, Gemini 3.1 or xAI synthesizes speech. Use a fast model with low/none effort.',
   goal_judge: 'Evaluates /goal completion criteria and drafts goal contracts using structured JSON output.',
   group_router: 'Decides which agent responds in a multi-agent group chat when routing is set to auto. A fast, cheap classifier model is sufficient.',
   monitor: 'Scores incoming mail from 0 to 10 for importance. High-volume scoring; a small, fast model is recommended.',

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { ConnStatus } from '../../shared/types'
 import { useInstances } from '../sessions/useInstances'
+import { ProviderAuthNotice } from './ProviderAuthNotice'
 
 // G5: single shared subscription to `gw:status` across the renderer instead of 11+ independent ipcRenderer listeners.
 let started = false
@@ -44,7 +45,8 @@ export function ConnectionBanner() {
   const activeId = useInstances(s => s.activeId)
   const activeInstance = useInstances(s => s.instances.find(i => i.id === s.activeId))
   const selectInstance = useInstances(s => s.select)
-  if (status.state === 'ready') return null
+  const epoch = useGatewayEpoch()
+  if (status.state === 'ready') return <ProviderAuthNotice epoch={epoch} />
   const blocking = status.state === 'incompatible' || status.state === 'down'
   const heading = activeId !== 'local' && activeInstance
     ? status.state === 'connecting'

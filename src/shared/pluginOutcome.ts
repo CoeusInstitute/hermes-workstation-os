@@ -206,6 +206,48 @@ export function describeCheckUpdates(res: any): Notice {
   return { text: parts.join(' '), ...(needsFixing.length || (issues.length && !available.length) ? { bad: true } : {}) }
 }
 
+export interface BatchUpdatePlan {
+  movable: string[]
+  manualSkipped: string[]
+  otherSkipped: Array<{ name: string; reason: string }>
+}
+
+/** Splits `plugins.manage { action: 'check' }` into the plugins `Update all` moves one by one,
+ *  local/manual plugins skipped quietly, and rows with real issues (`needs_fixing`, check errors). */
+export function planBatchUpdate(res: any): BatchUpdatePlan {
+  const checks: Array<{ name?: string; class?: string; update_available?: boolean | null; needs_fixing?: string | null; reason?: string }> =
+    Array.isArray(res?.check_results) ? res.check_results : []
+  const movable: string[] = []
+  const manualSkipped: string[] = []
+  const otherSkipped: Array<{ name: string; reason: string }> = []
+  const seen = new Set<string>()
+  for (const r of checks) {
+    const name = typeof r?.name === 'string' ? r.name.trim() : ''
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    if (r.needs_fixing && String(r.needs_fixing).trim()) {
+      otherSkipped.push({ name, reason: String(r.needs_fixing).trim() })
+    } else if (r.class === 'manual') {
+      manualSkipped.push(name)
+    } else if (r.update_available === true && (r.class === 'catalog' || r.class === 'git')) {
+      movable.push(name)
+    } else if (r.update_available === true) {
+      otherSkipped.push({ name, reason: `${r.class || 'external'} distribution; Hermes does not upgrade it` })
+    } else if (r.update_available == null && r.reason && String(r.reason).trim()) {
+      otherSkipped.push({ name, reason: String(r.reason).trim() })
+    }
+  }
+  return { movable, manualSkipped, otherSkipped }
+}
+
+/** Compact elapsed timer label for long-running plugin operations (`4s`, `1m 12s`). */
+export function formatElapsed(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000))
+  if (sec < 60) return `${sec}s`
+  const min = Math.floor(sec / 60)
+  return `${min}m ${sec % 60}s`
+}
+
 /** An answer that changed nothing because the person must decide first: a re-pin that adds capabilities
  *  (`consent_required` + `delta_lines`) or a blocked security scan (`scan_blocked` + findings; only a `caution`
  *  verdict may be overridden, a `dangerous` one never). */

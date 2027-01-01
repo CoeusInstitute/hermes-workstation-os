@@ -19,10 +19,10 @@ export const SHELL_NAME = 'Windows PowerShell'
 export const powershellPath = (env: Record<string, string | undefined>): string =>
   join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-/** The shell gets the user's environment without what Electron, npm or a colourless parent shell added to this process. */
+/** The shell gets the user's environment without what Electron, npm, a colourless parent shell or another terminal added to this process. */
 export function terminalEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
   const out = cleanEnv(env)
-  for (const key of ['NO_COLOR', 'FORCE_COLOR', 'TERM']) delete out[key]
+  for (const key of ['NO_COLOR', 'FORCE_COLOR', 'TERM', 'WT_SESSION', 'WT_PROFILE_ID', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID', 'VSCODE_INJECTION', 'VSCODE_NONCE', 'VSCODE_SHELL_INTEGRATION']) delete out[key]
   out.TERM_PROGRAM = 'HermesWorkstation'
   return out
 }

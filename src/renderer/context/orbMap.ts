@@ -32,11 +32,13 @@ export const ORB_WORD: Record<string, string> = {
 
 export interface OrbPlan { loop: string; speed: number; opacity: number; word: string; alert: boolean }
 
-export function orbFor(turn: TurnState): OrbPlan {
+export function orbFor(turn: TurnState, jobs = 0): OrbPlan {
   if (turn.prompt?.kind === 'approval') return { loop: 'funnel', speed: 1, opacity: 1, word: 'Approve', alert: true }
   if (turn.prompt?.kind === 'clarify' || turn.prompt?.kind === 'clarify_batch' || turn.prompt?.kind === 'server_prompt') return { loop: 'twinkle', speed: 1, opacity: 1, word: 'Answer', alert: true }
   if (turn.connection) return { loop: 'funnel', speed: 1, opacity: 1, word: 'Connect', alert: true }
   if (!turn.busy) {
+    // A background process still runs: the conversation is not just waiting for the user.
+    if (jobs > 0) return { loop: 'popcorn', speed: 0.7, opacity: 1, word: 'Running', alert: false }
     if (turn.reviewing) return { loop: 'ratchet', speed: 0.7, opacity: 1, word: 'Ready', alert: false }
     return { loop: 'noise', speed: 0.3, opacity: 1, word: 'Ready', alert: false } // slow idle drift, as on the deck
   }

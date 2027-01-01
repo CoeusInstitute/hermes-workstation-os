@@ -56,9 +56,10 @@ const SECRET_NAME = /(^|_)(api_?key|apikey|token|secret|password|passwd|password
 // Whole subtrees that carry credentials whatever the leaf is called: a server's environment, request headers.
 const SECRET_SEGMENT = new Set(['env', 'headers'])
 // A credential by shape, wherever it was pasted: a known key prefix, or a long mixed-case token with digits.
-const looksLikeCredential = (v: unknown): boolean => typeof v === 'string' && (
+// The name of a model can look like such a token (Qwen3-Coder-480B-A35B-Instruct): there only a prefix counts.
+const looksLikeCredential = (v: unknown, name = ''): boolean => typeof v === 'string' && (
   /^(sk-|sbp_|ghp_|gho_|github_pat_|xox[bap]-|AIza|eyJ[A-Za-z0-9_-]{10,}|Bearer\s)/.test(v) ||
-  (/^[A-Za-z0-9_\-.]{28,}$/.test(v) && /\d/.test(v) && /[a-z]/.test(v) && /[A-Z]/.test(v)))
+  (!/^(model|name)$/i.test(name) && /^[A-Za-z0-9_\-.]{28,}$/.test(v) && /\d/.test(v) && /[a-z]/.test(v) && /[A-Z]/.test(v)))
 
 /** True for a setting whose value must never reach the window. Only text can be a credential: a switch, a number or a
  *  choice never is, however it is named. Judged by name and by the value's own shape, so a key pasted into an unexpected
@@ -67,7 +68,27 @@ export function isSecret(key: string, value: unknown): boolean {
   const texts = Array.isArray(value) ? value : [value]
   if (value !== undefined && value !== null && !texts.every(v => typeof v === 'string')) return false
   const parts = key.split('.')
-  return SECRET_NAME.test(parts[parts.length - 1] ?? '') || parts.slice(0, -1).some(p => SECRET_SEGMENT.has(p.toLowerCase())) || texts.some(looksLikeCredential)
+  return SECRET_NAME.test(parts[parts.length - 1] ?? '') || parts.slice(0, -1).some(p => SECRET_SEGMENT.has(p.toLowerCase())) || texts.some(v => looksLikeCredential(v, parts[parts.length - 1]))
+}
+
+const KEPT = /^«stored key: (.+)»$/
+/** A list of routes can hold keys. The window gets the place of each key instead of the key; `restoreKeys` puts it back when the list is saved,
+ *  in the same field only (of any row): put anywhere else, it would come back to the window as plain text. */
+export function maskKeys(value: unknown, key: string, at: string[] = []): unknown {
+  if (Array.isArray(value)) return value.map((v, i) => maskKeys(v, key, [...at, String(i)]))
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskKeys(v, `${key}.${k}`, [...at, k])]))
+  return at.length && typeof value === 'string' && value && isSecret(key, value) ? `«stored key: ${at.join('/')}»` : value
+}
+const fieldOf = (at: string[]): string => at.filter(part => !/^\d+$/.test(part)).join('/')
+export function restoreKeys(value: unknown, stored: unknown, at: string[] = []): unknown {
+  if (Array.isArray(value)) return value.map((v, i) => restoreKeys(v, stored, [...at, String(i)]))
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, restoreKeys(v, stored, [...at, k])]))
+  const place = typeof value === 'string' ? KEPT.exec(value)?.[1] : undefined
+  if (!place) return value
+  if (fieldOf(place.split('/')) !== fieldOf(at)) throw new Error('a stored key can only stay in its own field. Type the key again where it should go')
+  const found = place.split('/').reduce<unknown>((doc, part) => (doc && typeof doc === 'object' ? (doc as Record<string, unknown>)[part] : undefined), stored)
+  if (typeof found !== 'string') throw new Error('a key in this list changed since it was loaded. Refresh the settings and try again')
+  return found
 }
 
 const TYPES = new Set<SettingType>(['string', 'number', 'boolean', 'select', 'list'])
@@ -122,7 +143,7 @@ export const EXTRA_FIELDS: Record<string, SchemaField> = {
   // managed Nous Subscription row (`hermes tools`, native Desktop's picker); the rest mirror BUILTIN_STT_LABELS.
   'stt.provider': {
     type: 'select', category: 'stt', options: ['local', 'groq', 'openai', 'nous', 'mistral', 'xai', 'elevenlabs', 'deepinfra', 'gemini'],
-    description: 'Speech-to-text backend used when transcribing recorded voice input. Unset is automatic: the Nous Subscription when this profile is signed in to an entitled Nous account, else Local Whisper. An API key alone never selects a paid service.'
+    description: 'Speech-to-text backend used when transcribing recorded voice input. Unset is automatic: the Nous Subscription when this profile is signed in to an entitled Nous account, else the local on-device engine. An API key alone never selects a paid service.'
   },
   // Documented runtime voice provider keys read by Hermes (`speech/synthesis/providers.py`, `openai_compatible.py`, `speech/transcription/cloud.py` incl. `_transcribe_gemini`'s base_url, `docs/user-guide/features/tts.md`) that `/api/config/schema` omits.
   'tts.speed': { type: 'number', category: 'tts', description: 'Global speech playback speed multiplier (default 1.0). Provider-specific speed overrides this.' },
@@ -149,8 +170,8 @@ export const EXTRA_FIELDS: Record<string, SchemaField> = {
   'tts.kittentts.speed': { type: 'number', category: 'tts', description: 'KittenTTS local playback speed (0.5 to 2.0, default 1.0).' },
   'tts.kittentts.clean_text': { type: 'boolean', category: 'tts', description: 'Expand numbers, currencies, and units into spoken text before KittenTTS synthesis.' },
   'stt.openai.base_url': { type: 'string', category: 'stt', description: 'Optional OpenAI-compatible STT endpoint URL override (supports keyless local Whisper servers).' },
-  'stt.local.initial_prompt': { type: 'string', category: 'stt', description: 'Curated vocabulary hints passed to local Whisper to improve accuracy on proper nouns, company names, and technical terms.' },
-  'stt.local.unload_after_idle_seconds': { type: 'number', category: 'stt', default: 0, description: 'Seconds of inactivity before local Whisper releases GPU memory (0 keeps the model resident).' },
+  'stt.local.initial_prompt': { type: 'string', category: 'stt', description: 'Curated vocabulary hints passed to the local speech engine to improve accuracy on proper nouns, company names, and technical terms.' },
+  'stt.local.unload_after_idle_seconds': { type: 'number', category: 'stt', default: 0, description: 'Seconds of inactivity before the local speech engine releases its model (0 keeps it resident).' },
   'stt.xai.format': { type: 'boolean', category: 'stt', description: 'Apply xAI inverse text normalization (requires a non-empty language hint).' },
   'stt.xai.diarize': { type: 'boolean', category: 'stt', description: 'Enable speaker diarization on xAI Grok STT.' },
   'stt.xai.base_url': { type: 'string', category: 'stt', description: 'Optional xAI STT endpoint URL override.' },
@@ -187,7 +208,7 @@ export function buildFields(described: Record<string, SchemaField>, defaults: un
       description: entry?.description ?? '',
       category: entry?.category ?? 'other',
       ...(options ? { options } : {}),
-      value: secret ? '' : raw ?? fallback ?? null,
+      value: secret ? '' : maskKeys(raw ?? fallback ?? null, key),
       fallback: secret ? '' : fallback ?? null,
       changed: raw !== undefined && !same(raw, fallback),
       secret, hasValue, known: Boolean(entry)
@@ -235,12 +256,13 @@ export function serialize(type: SettingType, value: unknown): string {
 export const PROTECTED_RESET_SECTIONS = new Set(['model', 'providers', 'custom_providers', 'mcp_servers', 'provider_routing', 'fallback_providers', 'auxiliary', 'delegation', 'approvals', 'command_allowlist', 'toolsets', 'skills'])
 
 /** The part of a config tree that may be written: only keys `writableKey` admits, with a value of the type `settings:set`
- *  accepts (`serialize`). `skipped` counts the values refused for their type. */
+ *  accepts (`serialize`). `skipped` counts the values refused for their type or for a key the export left out. */
 export function filterWritableImport(raw: Record<string, unknown>, knownFields: Array<Pick<SettingField, 'key' | 'secret' | 'known' | 'type'>>): { safe: Record<string, unknown>; skipped: number } {
   const safe: Record<string, unknown> = {}
   let skipped = 0
   for (const [key, value] of Object.entries(flatten(raw))) {
-    if (!writableKey(key, knownFields) || value === '[REDACTED]') continue
+    if (!writableKey(key, knownFields)) continue
+    if (JSON.stringify(value)?.includes('"[REDACTED]"')) { skipped += 1; continue } // an exported key is not a key
     try { serialize(knownFields.find(f => f.key === key)!.type, value) } catch { skipped += 1; continue }
     const parts = key.split('.')
     let cursor = safe
@@ -284,7 +306,35 @@ export function envPage(info: { category?: string; channel_managed?: boolean }):
   if (info.category === 'provider') return { page: 'providers', subpage: 'keys' }
   if (info.channel_managed) return null
   if (info.category === 'tool') return { page: 'keys', subpage: 'tools' }
+  if (info.category === 'custom') return { page: 'keys', subpage: 'custom' }
   return info.category === 'setting' || info.category === 'messaging' ? { page: 'keys', subpage: 'settings' } : null
+}
+
+/** Hermes's profile id rule (`PROFILE_ID_ARG_RE` in apps/shared/src/profile-id.ts). */
+export const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** A pending memory write id: 8 hex digits, or `all` (the whole visible queue). */
+export function pendingMemoryTarget(raw: unknown): string {
+  const id = typeof raw === 'string' ? raw.trim() : ''
+  if (id.toLowerCase() === 'all') return 'all'
+  if (!/^[0-9a-f]{8}$/i.test(id)) throw new Error('invalid pending memory write id')
+  return id
+}
+
+/** The ids an `all` action is limited to, so a record staged after the list was read stays pending. */
+export function pendingMemoryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length > 500 || !raw.every(id => typeof id === 'string' && /^[0-9a-f]{8}$/i.test(id))) {
+    throw new Error('invalid pending memory write id')
+  }
+  return raw
+}
+
+/** What the box holds, in its order, plus plain entries that came into the stored list while it was open (an "Always allow" in a chat).
+ *  Only for lists of plain text: a route's entry is an object whose keys the box never saw, so a changed or removed one would look new and come back. */
+export function mergeListEdit(baseline: unknown, edited: unknown, fresh: unknown): unknown {
+  if (!isPlainList(edited) || !isPlainList(fresh)) return edited
+  const known = new Set<unknown>([...(Array.isArray(baseline) ? baseline : []), ...(edited as unknown[])])
+  return [...(edited as unknown[]), ...(fresh as unknown[]).filter(entry => !known.has(entry))]
 }
 
 /** The exact command Hermes runs for a write. `--` ends the options, so a value that starts with a dash (a negative
@@ -452,8 +502,8 @@ export const brief = (value: unknown): string => {
   return JSON.stringify(value)
 }
 
-type Draftable = Pick<SettingField, 'type' | 'value'>
-const linesList = (field: Draftable) => field.type === 'list' && (isPlainList(field.value) || field.value === null || field.value === undefined)
+type Draftable = Pick<SettingField, 'type' | 'value'> & { key?: string }
+const linesList = (field: Draftable) => field.type === 'list' && !isRouteListField(field.key ?? '') && (isPlainList(field.value) || field.value === null || field.value === undefined)
 
 /** The text a field is edited as: a list of plain text one entry per line, any other list or a mapping as JSON. */
 export function toDraft(field: Draftable): string {
@@ -540,8 +590,15 @@ export function parseRouteList(value: unknown): RouteEntry[] | null {
   if (value === null || value === undefined || value === '') return []
   if (!Array.isArray(value)) return null
   if (!value.every(item => isRecord(item))) return null
-  return value.map(item => ({ ...item, provider: typeof item.provider === 'string' ? item.provider : '', model: typeof item.model === 'string' ? item.model : '' }))
+  return value.map(item => ({
+    ...item,
+    provider: typeof item.provider === 'string' ? item.provider.trim() : '',
+    model: typeof item.model === 'string' ? item.model.trim() : ''
+  }))
 }
+
+/** A fallback route with no model (or spaces only) cannot run, so the list is not saved until it has one. */
+export const routeListIncomplete = (entries: RouteEntry[] | null): boolean => Boolean(entries?.some(entry => !entry.model))
 
 export interface DelegationMapRoute { name: string; description: string; provider: string; model: string; reasoning_effort?: string; isDefault: boolean }
 

@@ -41,6 +41,8 @@ export function nowOf(turn: TurnState): Now | null {
   if (turn.phase === 'formatting') return { kind: 'preparing', label: 'Preparing an action', subject: '', key: `prepare:${at}` }
   if (last?.kind === 'thought' && turn.phase === 'thinking') return { kind: 'thinking', label: 'Thinking', subject: thoughtNow(last.text), key: `thought:${at}` }
   if (last?.kind === 'text' && turn.phase === 'writing') return { kind: 'writing', label: 'Writing the reply', subject: '', key: `text:${at}` }
+  // A thinking block is open and no text of it has come. Keyed as the thought it becomes, so the clock runs on.
+  if (turn.phase === 'thinking' && turn.opened === at) return { kind: 'thinking', label: 'Thinking', subject: '', key: `thought:${at + 1}` }
   // A turn joined while it runs has shown nothing yet (no step, no wait line): it is at work, at what is not known.
   const label = turn.phase === 'expanding' ? 'Starting sub-agents' : at === 0 && !turn.wait.trim() ? 'Working' : 'Waiting for the model'
   return { kind: 'waiting', label, subject: turn.wait.trim(), key: `wait:${at}` }

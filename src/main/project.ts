@@ -42,7 +42,8 @@ function run(tool: string, cwd: string, args: string[], opts: { input?: string; 
     const child = execFile(command, tool === 'git' ? [...GIT, ...args] : args, {
       cwd, windowsHide: true, timeout: opts.timeout ?? 30_000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8',
       // No terminal to ask for a password in: a push that wants one fails with a message instead of hanging.
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
+      // English git messages are matched for the `none` flag below, whatever the Windows display language.
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'C' }
     }, (error, stdout, stderr) => {
       const e = error as unknown as { code?: string | number; killed?: boolean } | null
       if (e?.code === 'ENOENT') return done({ code: -1, stdout: '', stderr: tool === 'git' ? 'Git was not found on this computer.' : 'The GitHub CLI (gh) was not found. Install it and run gh auth login.' })
@@ -185,7 +186,7 @@ export async function readChanges(raw: unknown, scope: unknown, baseIn: unknown)
   let changes = ''
   let note = ''
   if (which === 'uncommitted') {
-    const [a, b] = await Promise.all([git(top, [...DIFF, '--cached', '--']), git(top, [...DIFF, '--'])])
+    const [a, b] = await Promise.all([git(top, [...DIFF, '--cached', '--']), git(top, ['-c', 'diff.autoRefreshIndex=false', ...DIFF, '--'])] /* a refresh would take index.lock while the agent commits */)
     staged = a.stdout; changes = b.stdout
     if (a.code !== 0 || b.code !== 0) note = `The line changes could not be read: ${tidy(a.code !== 0 ? a : b)}`
   } else {

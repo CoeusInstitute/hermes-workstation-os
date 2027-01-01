@@ -6,10 +6,11 @@ import { join, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import upstream from '../../vendor/hermes-shared/UPSTREAM.json'
 import { UPDATE_CHANNELS, type HermesUpdateInfo, type OpId, type PostUpdateNotice, type UpdateChannel, type UpdateTarget } from '../shared/types'
-import { attach, cleanEnv, endpoint, hermesCheckout, hermesHome } from './attach'
+import { attach, cleanEnv, dial, endpoint, hermesCheckout, hermesHome } from './attach'
 import * as hermesHttp from './hermesHttp'
 import { opsPulse } from './opsPulse'
 import { profileName } from './streamdeck'
+import { createUpdateGate, readActiveWork, tailSync, updateFailureReason } from './updateGate'
 import { checkWorkstationUpdate } from './workstationUpdate'
 
 /**
@@ -67,10 +68,11 @@ export interface HandoffResultFile {
 }
 
 /** Parses `windows.ps1 -MarkerOp reclaim` single-line output. */
-export function parseMarkerVerdict(stdout: string): { status: 'absent' | 'reclaimed' | 'live' | 'busy' | 'unknown'; pid?: number } {
+export function parseMarkerVerdict(stdout: string): { status: 'absent' | 'reclaimed' | 'held' | 'live' | 'busy' | 'unknown'; pid?: number } {
   const line = stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
   if (line === 'absent') return { status: 'absent' }
   if (line === 'reclaimed') return { status: 'reclaimed' }
+  if (line === 'held') return { status: 'held' }
   if (line === 'busy') return { status: 'busy' }
   const live = /^live\s+(\d+)$/.exec(line)
   if (live) return { status: 'live', pid: Number(live[1]) }
@@ -115,7 +117,8 @@ export function resolvePostUpdateState(input: {
         runDoctor: marker.runDoctor !== false && (moved || drifted || result.ok === true)
       }
     }
-    if (result?.ok === true || moved || drifted) {
+    // Without a result only a gateway that moved proves an update; one that differs from this build may have done so before.
+    if (result?.ok === true || moved) {
       return {
         kind: 'updated',
         message: typeof result?.message === 'string' && result.message.trim() ? result.message.trim() : undefined,
@@ -127,7 +130,6 @@ export function resolvePostUpdateState(input: {
         runDoctor: marker.runDoctor !== false
       }
     }
-    return null
   }
   if (gatewaySha && clientSha && gatewaySha !== clientSha) {
     return {
@@ -225,17 +227,24 @@ export const cronJobPath = (jobId: string, action: 'trigger' | 'cancel' | 'runs'
 /** The settings of a job the window may write, as the dashboard's PUT/POST name them. Nothing else crosses (no `enabled`, `no_agent`,
  *  bookkeeping): an edit sends only the fields that changed, so every other field of the job stays as Hermes holds it. */
 const CRON_TEXT = ['name', 'prompt', 'schedule', 'deliver', 'script', 'workdir', 'timezone'] as const
+const CRON_CLEARABLE = ['script', 'workdir', 'timezone', 'model', 'provider'] as const
 export function cronFields(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('a job is a set of fields')
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(raw)) {
-    if ((CRON_TEXT as readonly string[]).includes(key)) {
-      // script, workdir and timezone are cleared with null; the rest are text.
-      if (typeof value === 'string' || (value === null && ['script', 'workdir', 'timezone'].includes(key))) out[key] = value
+    if ((CRON_TEXT as readonly string[]).includes(key) || key === 'model' || key === 'provider') {
+      // script, workdir, timezone, model and provider are cleared with null; the rest are text.
+      if (typeof value === 'string' || (value === null && (CRON_CLEARABLE as readonly string[]).includes(key))) out[key] = value
       else throw new Error(`${key} must be text`)
     } else if (key === 'skills') {
       if (Array.isArray(value) && value.every(item => typeof item === 'string')) out[key] = value
       else throw new Error('skills must be a list of names')
+    } else if (key === 'repeat') {
+      if (value === null || (typeof value === 'number' && Number.isInteger(value) && value > 0)) out[key] = value
+      else throw new Error('repeat must be a number of runs above zero, or null')
+    } else if (key === 'context_from') {
+      if (value === null || (Array.isArray(value) && value.every(item => typeof item === 'string'))) out[key] = value
+      else throw new Error('context_from must be a list of job names, or null')
     } else if (key === 'catch_up') {
       if (value === null || typeof value === 'boolean') out[key] = value
       else throw new Error('catch_up must be true, false or null')
@@ -252,11 +261,19 @@ export const cronRunRow = (row: Record<string, unknown>) => ({
 /** One job as the edit form needs it. `schedule` is the cron expression (or Hermes's own text for an interval or a one-shot). */
 export function cronEditable(job: Record<string, any>) {
   const schedule = job.schedule
+  const repeatRaw = job.repeat && typeof job.repeat === 'object' ? job.repeat.times : job.repeat
+  const repeat = typeof repeatRaw === 'number' && Number.isInteger(repeatRaw) && repeatRaw > 0 ? repeatRaw
+    : typeof repeatRaw === 'string' && /^\d+$/.test(repeatRaw) && Number(repeatRaw) > 0 ? Number(repeatRaw) : null
+  const contextRaw = job.context_from
+  const context_from = Array.isArray(contextRaw) ? contextRaw.map(String).filter(Boolean)
+    : typeof contextRaw === 'string' ? contextRaw.split(',').map(item => item.trim()).filter(Boolean) : []
   return {
     id: String(job.id ?? ''), name: String(job.name ?? ''), prompt: String(job.prompt ?? ''), deliver: String(job.deliver ?? 'local'),
     schedule: typeof schedule === 'string' ? schedule : String(schedule?.expr ?? schedule?.display ?? job.schedule_display ?? ''),
     skills: Array.isArray(job.skills) ? job.skills.map(String) : [], script: String(job.script ?? ''), workdir: String(job.workdir ?? ''),
-    timezone: String(job.timezone ?? ''), catch_up: typeof job.catch_up === 'boolean' ? job.catch_up : null, no_agent: job.no_agent === true
+    timezone: String(job.timezone ?? ''), catch_up: typeof job.catch_up === 'boolean' ? job.catch_up : null, no_agent: job.no_agent === true,
+    model: typeof job.model === 'string' ? job.model : '', provider: typeof job.provider === 'string' ? job.provider : '',
+    repeat, context_from
   }
 }
 const CRON_RUN_MS = 24 * 60 * 60 * 1000 // the trigger call waits for the whole job, as Desktop's does
@@ -313,9 +330,15 @@ async function tail(path: string, bytes = 48_000): Promise<string> {
   }
 }
 
-export const desktopRunning = async (): Promise<boolean> => {
-  try { return /Hermes\.exe/i.test((await run('tasklist /FI "IMAGENAME eq Hermes.exe" /FO CSV /NH', { windowsHide: true, timeout: 10_000 })).stdout) } catch { return false }
+const SYSTEM32 = win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32')
+
+/** Native Desktop's processes in `tasklist` CSV. Windows compares names without case, so the filter also lists Hermes's command line,
+ *  `hermes.exe`: this app's own ticket service, and any `hermes` in a terminal. Only the capital H is Desktop. */
+export const desktopPids = (csv: string): string[] => [...csv.matchAll(/^"Hermes\.exe","(\d+)"/gm)].map(m => m[1])
+const desktopNow = async (): Promise<string[]> => {
+  try { return desktopPids((await run(`${win32.join(SYSTEM32, 'tasklist.exe')} /FI "IMAGENAME eq Hermes.exe" /FO CSV /NH`, { windowsHide: true, timeout: 10_000 })).stdout) } catch { return [] }
 }
+export const desktopRunning = async (): Promise<boolean> => (await desktopNow()).length > 0
 
 interface Run { id: OpId; target?: UpdateTarget; lines: string[]; running: boolean; code: number | null; startedAt: number; archive?: string; child?: ChildProcess }
 const MAX_LINES = 3000
@@ -335,6 +358,17 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   let heads: string[] = []
   let saving = false
   let updating = false
+  // A gateway that is down runs nothing, and a Hermes too old to be asked keeps its own updater's wait: neither may block an update.
+  const gatewayDown = () => fetch(`${endpoint.apiOrigin}/api/status`, { signal: AbortSignal.timeout(3_000) }).then(() => false, error => (error as Error)?.name !== 'TimeoutError')
+  let endedHere = false // an updater started here ended while this window was open
+  /** Hermes's own marker names the updater that runs, also one that an earlier window of this app started. */
+  const updaterAlive = () => {
+    try { const pid = parseInt(readFileSync(join(home(), '.hermes-update-in-progress'), 'utf8'), 10); return pid > 0 && process.kill(pid, 0) } catch { return false }
+  }
+  const activeWork = async () => {
+    try { return readActiveWork(await hermesFetchJson('/api/hermes/update/active-work', { timeoutMs: 15_000 })) }
+    catch (error) { if (/^404:/.test(String((error as Error)?.message)) || await gatewayDown()) return []; throw error }
+  }
   const targetOf = (value: unknown): UpdateTarget => {
     if (isChannel(value)) return value
     if (typeof value === 'string' && value.startsWith('branch:') && heads.includes(value.slice(7))) return value as UpdateTarget
@@ -343,7 +377,7 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   ipcMain.handle('ops:update-branches', async event => {
     fromWindow(event)
     const { stdout } = await run('git ls-remote --heads origin', { cwd: hermesCheckout(home()), windowsHide: true, timeout: 30_000,
-      maxBuffer: 4_000_000, env: { ...cleanEnv(process.env), GIT_TERMINAL_PROMPT: '0' } }).catch(() => { throw new Error('Could not list origin branches') })
+      maxBuffer: 4_000_000, env: { ...cleanEnv(process.env), GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'C' } }).catch(() => { throw new Error('Could not list origin branches') })
     heads = originHeads(stdout)
     return heads
   })
@@ -377,7 +411,8 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     const child = spawn(commandLine(args), { shell: true, windowsHide: true, cwd: home(), env: { ...cleanEnv(process.env), PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', NO_COLOR: '1' } })
     started.child = child
     let rest = ''
-    const feed = (chunk: Buffer) => { const parts = (rest + chunk.toString('utf8')).split('\n'); rest = parts.pop() ?? ''; parts.forEach(push) }
+    const feed = (chunk: string) => { const parts = (rest + chunk).split('\n'); rest = parts.pop() ?? ''; parts.forEach(push) }
+    for (const out of [child.stdout, child.stderr]) out?.setEncoding('utf8') // a character can arrive in two reads
     child.stdout?.on('data', feed)
     child.stderr?.on('data', feed)
     const finish = (code: number | null, note?: string) => {
@@ -399,7 +434,7 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     fromWindow(event)
     const pid = current?.running ? current.child?.pid : undefined
     if (!pid) return false
-    await run(`taskkill /PID ${pid} /T /F`, { windowsHide: true, timeout: 15_000 }).catch(() => {})
+    await run(`${win32.join(SYSTEM32, 'taskkill.exe')} /PID ${pid} /T /F`, { windowsHide: true, timeout: 15_000 }).catch(() => {})
     return true
   })
 
@@ -445,6 +480,14 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     const made = await hermesFetchJson<Record<string, unknown>>(`/api/cron/jobs?profile=${encodeURIComponent(profileName(home()))}`, { method: 'POST', body: { deliver: 'local', ...fields }, timeoutMs: 30_000 })
     return cronEditable(made)
   })
+  // Undo of a job Hermes saved without a card, as native Desktop's control does it: `undo_session` tells that chat at its next turn.
+  ipcMain.handle('cron:undo', async (event, jobId: unknown, sessionId: unknown) => {
+    fromWindow(event)
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/.test(sessionId)) throw new Error('that is not a conversation')
+    await hermesFetchJson(cronJobPath(jobId as string, '', home(), `&undo_session=${encodeURIComponent(sessionId)}`), { method: 'DELETE', timeoutMs: 30_000 })
+      .catch((error: unknown) => { if (!/^404:/.test(String((error as Error)?.message))) throw error }) // already gone is what Undo asks
+    return true
+  })
   ipcMain.handle('cron:runs', async (event, jobId: unknown) => {
     fromWindow(event)
     const out = await hermesFetchJson<{ runs?: unknown }>(cronJobPath(jobId as string, 'runs', home(), '&limit=5'), { timeoutMs: 15_000 })
@@ -458,6 +501,37 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   ipcMain.handle('cron:cancel', async (event, jobId: unknown) => {
     fromWindow(event)
     return (await hermesFetchJson<{ cancelled?: boolean }>(cronJobPath(jobId as string, 'cancel', home()), { method: 'POST', timeoutMs: 30_000 }))?.cancelled === true
+  })
+  // Templates: Hermes's own catalog and its instantiate route. A gateway too old for the catalog answers 404: no templates, no error.
+  ipcMain.handle('cron:blueprints', async event => {
+    fromWindow(event)
+    try {
+      const out = await hermesFetchJson<{ blueprints?: Array<Record<string, any>> }>(`/api/cron/blueprints?profile=${encodeURIComponent(profileName(home()))}`, { timeoutMs: 15_000 })
+      return (Array.isArray(out?.blueprints) ? out.blueprints : []).filter(b => b && typeof b.key === 'string').map(b => ({
+        key: b.key as string, title: String(b.title ?? b.key), description: String(b.description ?? ''),
+        fields: (Array.isArray(b.fields) ? b.fields : []).filter((f: any) => f && typeof f.name === 'string').map((f: any) => ({
+          name: f.name as string, type: String(f.type ?? 'text'), label: String(f.label ?? f.name),
+          default: typeof f.default === 'string' || typeof f.default === 'number' || typeof f.default === 'boolean' ? f.default : null,
+          options: Array.isArray(f.options) ? f.options.map(String) : [], optional: f.optional === true, help: typeof f.help === 'string' ? f.help : ''
+        }))
+      }))
+    } catch (error) {
+      if (/^404:/.test(String((error as Error)?.message ?? error))) return []
+      throw error
+    }
+  })
+  ipcMain.handle('cron:blueprint-create', async (event, input: unknown) => {
+    fromWindow(event)
+    const body = (input ?? {}) as { blueprint?: unknown; values?: unknown }
+    if (typeof body.blueprint !== 'string' || !/^[A-Za-z0-9_.:-]{1,120}$/.test(body.blueprint)) throw new Error('that is not a template')
+    if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) throw new Error('template values must be text')
+    const values: Record<string, string> = {}
+    for (const [key, value] of Object.entries(body.values as Record<string, unknown>)) {
+      if (!/^[a-z0-9_]{1,40}$/i.test(key) || typeof value !== 'string' || value.length > 4000) throw new Error('template values must be text')
+      values[key] = value
+    }
+    const made = await hermesFetchJson<Record<string, unknown>>(`/api/cron/blueprints/instantiate?profile=${encodeURIComponent(profileName(home()))}`, { method: 'POST', body: { blueprint: body.blueprint, values }, timeoutMs: 30_000 })
+    return cronEditable(made)
   })
 
   // Start works while the gateway is stopped, when its HTTP API is gone: main's own `gateway attach --start`, the call that starts
@@ -509,6 +583,9 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
   // native Desktop's result file when no Workstation marker exists) and reports upstream gateway drift for `/hermes-workstation-doctor`.
   ipcMain.handle('ops:post-update', event => {
     fromWindow(event)
+    if (updating || updaterAlive()) return null // the updater still runs: the marker is for its end
+    const silent = endedHere
+    endedHere = false
     let marker: PostUpdateMarker | null = null
     const mPath = postUpdateMarkerPath()
     if (mPath && existsSync(mPath)) {
@@ -524,31 +601,53 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
           const finishedMs = typeof parsed?.finished_at === 'number' ? parsed.finished_at * 1000 : NaN
           if (!Number.isFinite(finishedMs) || finishedMs >= marker.triggeredAt - 10_000) {
             result = parsed
+            // The hand-off knows only an exit code; Hermes's update log has the reason.
+            if (parsed.ok === false) {
+              try { result = { ...parsed, message: updateFailureReason(tailSync(join(home(), 'logs', 'update.log')), marker.triggeredAt) ?? parsed.message } } catch { /* its own message stays */ }
+            }
             try { unlinkSync(rPath) } catch { /* ignore */ }
           }
         } catch { /* keep unparseable result untouched for inspection */ }
       }
     }
-    return resolvePostUpdateState({
+    const notice = resolvePostUpdateState({
       marker,
       result,
       gatewaySha: endpoint.codeSha,
       clientSha: typeof upstream?.sha === 'string' ? upstream.sha : null
     })
+    if (silent && marker && !result && notice?.kind !== 'updated') return { kind: 'failed', message: 'The Hermes updater ended without a result. Its log is logs/desktop-update-handoff.log.', fromSha: marker.fromSha, toSha: endpoint.codeSha, clientSha: marker.clientSha, target: marker.target, runDoctor: false }
+    return notice
   })
 
   // Updating is Hermes's own Windows hand-off, the one native Desktop's Update button starts: it updates the checkout,
-  // rebuilds native Desktop and restarts the gateway, showing its own progress window. Native Desktop must not be running
-  // (the rebuild replaces its files), so it is closed first when the user agreed to that in the dialog. Then this app closes too.
+  // rebuilds native Desktop and restarts the gateway, showing its own progress window. It refuses to touch anything while
+  // Hermes works, so this app first asks what runs and waits for it here, where it can be seen (`updateGate.ts`).
+  // Native Desktop must not be running (the rebuild replaces its files), so it is closed first when the user agreed to that.
+  let pending: (() => Promise<void>) | null = null
+  const gate = createUpdateGate({
+    work: activeWork,
+    launch: () => pending!(),
+    changed: state => { if (state === null || state.phase === 'failed') { updating = false; pending = null } send('update:gate-changed', state) }
+  })
+  ipcMain.handle('update:work', event => { fromWindow(event); return activeWork() })
+  ipcMain.handle('update:gate', event => { fromWindow(event); return gate.state() })
+  ipcMain.handle('update:cancel', event => { fromWindow(event); return gate.cancel() })
   ipcMain.handle('update:start', async (event, options: unknown) => {
     fromWindow(event)
-    if (updating) throw new Error('the update is already starting')
+    if (updating) throw new Error('the update is already waiting or starting')
     updating = true
-    try { return await startUpdate(options) } catch (error) { updating = false; throw error }
+    try {
+      const { closeDesktop, target, rollback, runDoctor, stopWork } = (options ?? {}) as { closeDesktop?: boolean; target?: unknown; rollback?: boolean; runDoctor?: boolean; stopWork?: boolean }
+      const selected = await checkedTarget(target, rollback === true)
+      if (closeDesktop !== true && await desktopRunning()) throw new Error('Hermes Desktop is open. It has to be closed for the update.')
+      pending = () => launchUpdater(selected, { closeDesktop: closeDesktop === true, rollback: rollback === true, runDoctor: runDoctor !== false, stopWork: stopWork === true })
+      const waiting = stopWork === true ? (await gate.force(), false) : await gate.begin()
+      return { reopens: app.isPackaged, waiting }
+    } catch (error) { updating = false; pending = null; throw error }
   })
-  const startUpdate = async (options: unknown) => {
+  const checkedTarget = async (target: unknown, rollback: boolean): Promise<UpdateTarget> => {
     if (saving || current?.running) throw new Error('another operation is still running')
-    const { closeDesktop, target, rollback, runDoctor } = (options ?? {}) as { closeDesktop?: boolean; target?: unknown; rollback?: boolean; runDoctor?: boolean }
     const selected = targetOf(target)
     const last = snapshot()
     if (last?.id === 'update-check' && last.target === selected) {
@@ -557,10 +656,16 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
       const info = await hermesFetchJson<HermesUpdateInfo>('/api/hermes/update/check?force=false')
       if (!isChannel(selected) || Boolean(info.rollback_to) !== rollback || (info.channel || info.branch) !== selected || !info.update_available || !info.can_apply) throw new Error('Check the selected target before updating')
     }
+    return selected
+  }
+  const until = async (done: () => Promise<boolean>, ms: number): Promise<boolean> => {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 500))) if (await done()) return true
+    return done()
+  }
+  const launchUpdater = async (selected: UpdateTarget, { closeDesktop, rollback, runDoctor, stopWork }: { closeDesktop: boolean; rollback: boolean; runDoctor: boolean; stopWork: boolean }) => {
     // Only the packaged app can be opened again by its path; the development copy is electron.exe with arguments.
-    const reopen = app.isPackaged ? process.execPath : null
     const env = cleanEnv(process.env)
-    const wrapped = wrapUpdateHandoff(home(), selected, reopen, env)
+    const wrapped = wrapUpdateHandoff(home(), selected, app.isPackaged ? process.execPath : null, env)
     if (!existsSync(wrapped.scriptPath)) throw new Error('Hermes does not ship its Windows update script in this install; update from native Desktop')
     // Pre-flight marker check: refuse cleanly before closing Desktop or quitting Workstation when another update owns the marker.
     const psExe = win32.join(wrapped.cwd, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -570,49 +675,61 @@ export function registerOpsIpc(ipcMain: IpcMain, getWindow: () => BrowserWindow 
     if (preflight?.stdout) {
       const verdict = parseMarkerVerdict(preflight.stdout)
       if (verdict.status === 'live') throw new Error(`Another Hermes update is already running (pid ${verdict.pid}). Wait for it to finish before starting another.`)
+      if (verdict.status === 'held') throw new Error('Another Hermes update is using this install right now. Wait for it to finish before starting another.')
       if (verdict.status === 'busy') throw new Error('Another Hermes update is acquiring the update lock right now. Wait a moment and try again.')
     }
-    if (await desktopRunning()) {
-      if (closeDesktop !== true) throw new Error('Hermes Desktop is open. It has to be closed for the update.')
-      await run('taskkill /IM Hermes.exe /T /F', { windowsHide: true, timeout: 20_000 }).catch(() => {}) // it closes to the tray, so a polite close would only hide it
-      for (let waited = 0; waited < 10_000 && (await desktopRunning()); waited += 500) await new Promise(resolve => setTimeout(resolve, 500))
-      if (await desktopRunning()) throw new Error('Hermes Desktop did not close; nothing was changed')
+    const desktop = await desktopNow()
+    if (desktop.length) {
+      if (!closeDesktop) throw new Error('Hermes Desktop is open. It has to be closed for the update.')
+      await run(`${win32.join(SYSTEM32, 'taskkill.exe')} ${desktop.map(pid => `/PID ${pid}`).join(' ')} /T /F`, { windowsHide: true, timeout: 20_000 }).catch(() => {}) // it closes to the tray, so a polite close would only hide it
+      if (!await until(async () => !await desktopRunning(), 10_000)) throw new Error('Hermes Desktop did not close; nothing was changed')
     }
-    // Release Workstation's own Python ticket sidecar before handing off to the updater.
-    if (typeof hermesHttp.stopTickets === 'function') hermesHttp.stopTickets()
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(wrapped.command, wrapped.args, { detached: false, windowsHide: true, stdio: 'ignore', cwd: wrapped.cwd, env: wrapped.env })
-      let settled = false
-      child.once('error', err => { if (!settled) { settled = true; reject(err) } })
-      child.once('exit', code => {
-        if (!settled) {
-          settled = true
-          reject(new Error(code === 2
-            ? 'Another Hermes update is already running. Nothing was changed.'
-            : `Windows updater exited before starting (code ${code ?? 'unknown'})`))
-        }
-      })
-      child.once('spawn', () => {
-        child.unref()
-        setTimeout(() => { if (!settled) { settled = true; resolve() } }, 1500)
-      })
-    })
+    // The user chose to stop the work: the gateway is stopped as Settings, Gateway does it, so the updater finds nothing to wait for.
+    // This window's reconnect must not start it again meanwhile; the updater does, at its end.
+    if (stopWork) {
+      dial.held = true
+      try {
+        await hermesFetchJson('/api/gateway/stop?interrupt=true', { method: 'POST', body: {}, timeoutMs: 30_000 })
+        if (!await until(gatewayDown, 90_000)) throw new Error('Hermes did not stop its work in time, so the update was not started. Nothing was installed.')
+      } catch (error) { dial.held = false; throw error }
+    }
+    try { await handOver(wrapped, selected, { rollback, runDoctor, stopWork }) }
+    catch (error) { if (stopWork) { dial.held = false; void attach(true, false).catch(() => {}) } throw error } // the stopped gateway comes back
+  }
+  const handOver = async (wrapped: ReturnType<typeof wrapUpdateHandoff>, selected: UpdateTarget, { rollback, runDoctor, stopWork }: { rollback: boolean; runDoctor: boolean; stopWork: boolean }) => {
     const mPath = postUpdateMarkerPath()
+    const child = spawn(wrapped.command, wrapped.args, { detached: false, windowsHide: true, stdio: 'ignore', cwd: wrapped.cwd, env: wrapped.env })
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', code => reject(new Error(code === 2
+        ? 'Another Hermes update is already running. Nothing was changed.'
+        : `Windows updater exited before starting (code ${code ?? 'unknown'})`)))
+      child.once('spawn', () => { child.unref(); setTimeout(resolve, 1500) })
+    })
     if (mPath) {
-      const marker: PostUpdateMarker = {
-        triggeredAt: Date.now(),
-        fromSha: endpoint.codeSha,
-        clientSha: typeof upstream?.sha === 'string' ? upstream.sha : null,
-        target: selected,
-        rollback: Boolean(rollback),
-        runDoctor: runDoctor !== false
-      }
+      const marker: PostUpdateMarker = { triggeredAt: Date.now(), fromSha: endpoint.codeSha, clientSha: typeof upstream?.sha === 'string' ? upstream.sha : null, target: selected, rollback, runDoctor }
       try { writeFileSync(mPath, JSON.stringify(marker), 'utf8') } catch { /* non-fatal */ }
     }
-    // As native Desktop does, this window closes for the update: the gateway it talks to is about to be replaced, and a
-    // window left open would sit on a dead connection and an old client. The updater runs on without it (it is not tied to
-    // this process), shows its own progress, and starts this app again at the end. Three seconds, so the note can be read.
-    setTimeout(() => app.quit(), 3000)
-    return { reopens: Boolean(reopen) }
+    // This window closes when Hermes stops for the update, not before: until then nothing was touched, and an updater that gives up
+    // leaves the window open to say why. After that it would sit on a dead connection and an old client. The updater runs on
+    // without it, shows its own progress, and starts this app again at the end.
+    const client = gateway as Partial<Pick<NodeJS.EventEmitter, 'on' | 'off'>>
+    const close = () => { release(); gate.rest(); hermesHttp.stopTickets(); app.quit() }
+    // A dropped socket alone proves nothing (Reconnect, a sleep, a blip): only a gateway that no longer answers has stopped.
+    let checking = false
+    let over = false
+    const onEvent = (event: { type?: string }) => {
+      if (checking || (event.type !== 'gateway.reconnecting' && event.type !== 'gateway.start_timeout')) return
+      checking = true
+      void until(async () => over || await gatewayDown(), 60_000).then(down => { checking = false; if (down && !over) close() })
+    }
+    const release = () => client.off?.('event', onEvent)
+    const soon = stopWork ? setTimeout(close, 1500) : undefined
+    child.once('exit', code => {
+      over = true; clearTimeout(soon); release(); dial.held = false; gate.end()
+      if (stopWork && code !== 0) void attach(true, false).catch(() => {}) // the stopped gateway comes back
+      endedHere = true; send('update:ended', null)
+    })
+    if (!stopWork) client.on?.('event', onEvent)
   }
 }

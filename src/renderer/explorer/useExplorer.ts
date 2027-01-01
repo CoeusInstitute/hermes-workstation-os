@@ -31,6 +31,7 @@ export interface FxLive {
 /** An icon the user chose: a drawn one with its colour, or a picture of the user's own (`at`: when, so a changed picture is read again). */
 export interface FxIcon { name?: string; tone?: 'ac' | 'nu' | 'ps' | 'ng' | 'rk' | 'muted'; picture?: string; at?: number }
 export const SIZES = { text: { min: 11, usual: 13, max: 24 }, icon: { min: 12, usual: 15, max: 48 } } as const
+export const TILE = { min: 96, max: 384 } as const
 export interface FxAsking { kind: 'copy' | 'move'; paths: string[]; dir: string; conflicts: string[] }
 export interface FxProposal { id: string; why: string; changes: FxChecked[]; state: 'waiting' | 'applying' | 'applied' | 'declined'; result?: FxResult }
 

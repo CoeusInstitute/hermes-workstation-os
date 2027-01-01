@@ -98,10 +98,10 @@ describe('audit 48 lane E2, E4: the security scan prompt, title and profile', ()
     return calls
   }
 
-  it('session.create and prompt.submit carry the owner profile and the unique title', async () => {
+  it('session.create carries the unique title and no profile (Hermes refuses one there); prompt.submit carries the owner', async () => {
     const calls = await run(async () => ({ profile: ' work ' }))
     expect(calls.map(c => c[0])).toEqual(['session.create', 'prompt.submit'])
-    expect(calls[0][1]).toMatchObject({ profile: 'work', title: 'Security scan · repo · abc123', cwd: 'C:/Projects/repo' })
+    expect(calls[0][1]).toEqual({ title: 'Security scan · repo · abc123', cwd: 'C:/Projects/repo' })
     expect(calls[1][1]).toMatchObject({ profile: 'work', session_id: 's1' })
   })
 

@@ -3,7 +3,8 @@ import { statSync } from 'node:fs'
 import { request } from 'node:http'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { cleanEnv, endpoint } from './attach'
+import { cleanEnv, endpoint, hermesHome } from './attach'
+import { profileName } from './streamdeck'
 
 /** Default idle timeout before the on-demand ticket service exits to release its Python interpreter (~67 MB PrivWS). */
 export const TICKET_IDLE_MS = 60_000
@@ -64,8 +65,26 @@ export function readTicketLine(line: string): { id: number; ticket?: string; err
 
 const loopback = (origin: unknown) => (typeof origin === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin) ? origin : null)
 
-export type TicketPurpose = 'native-http' | 'interactive'
-interface TicketService { child: ChildProcess; ready: Promise<string>; ticket(purpose?: TicketPurpose): Promise<string>; clearIdle(): void; touchIdle(): void }
+export type TicketPurpose = 'native-http' | 'interactive' | 'native-profile-create' | 'native-profile-registry'
+/** Calls that delete or overwrite what a profile owns: Hermes answers 400 unless the profile is named (`destructive_profile`), always in the query. */
+const NAMES_ITS_PROFILE = [
+  /^POST \/api\/(curator\/run|ops\/checkpoints\/prune|memory\/pending\/[^/]+\/(approve|discard))$/,
+  /^DELETE \/api\/(sessions\/empty|webhooks\/[^/]+|providers\/oauth\/[^/]+\/accounts\/[^/]+)$/
+]
+export function withProfile(path: string, method: string, home: string): string {
+  const [pathname, query = ''] = path.split('?')
+  if (!NAMES_ITS_PROFILE.some(rule => rule.test(`${method} ${pathname}`)) || new URLSearchParams(query).has('profile')) return path
+  return `${path}${query ? '&' : '?'}profile=${encodeURIComponent(profileName(home))}`
+}
+/** The ticket a call needs, as Desktop's `nativeGrantPurpose`: creating a profile, and renaming or deleting the one a path names, have tickets
+ *  of their own (the second for that profile). Hermes refuses an ordinary one there. */
+export function grantFor(path: string, method: string): { purpose: TicketPurpose; profile?: string } {
+  const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, '')
+  if (method === 'POST' && pathname === '/api/profiles') return { purpose: 'native-profile-create' }
+  const named = method === 'PATCH' || method === 'DELETE' ? /^\/api\/profiles\/([^/]+)$/.exec(pathname) : null
+  return named ? { purpose: 'native-profile-registry', profile: decodeURIComponent(named[1]) } : { purpose: 'native-http' }
+}
+interface TicketService { child: ChildProcess; ready: Promise<string>; ticket(purpose?: TicketPurpose, profile?: string): Promise<string>; clearIdle(): void; touchIdle(): void }
 let service: TicketService | null = null
 let restarting: Promise<TicketService> | null = null
 
@@ -158,7 +177,7 @@ function tickets(): TicketService {
     if (service?.child === child) service = null
   })
   child.stdin?.on('error', () => {}) // EPIPE after the service ended: the write callback below and the exit handler reject the ticket
-  const ticket = async (purpose: TicketPurpose = 'native-http') => {
+  const ticket = async (purpose: TicketPurpose = 'native-http', profile?: string) => {
     await ready
     clearIdle()
     const id = ++next
@@ -167,7 +186,7 @@ function tickets(): TicketService {
       if (!stdin?.writable) return reject(new Error('the ticket service of the gateway ended'))
       const timer = setTimeout(() => { if (waiting.delete(id)) { touchIdle(); reject(new Error('the gateway gave no ticket')) } }, 15_000)
       waiting.set(id, { resolve: t => { clearTimeout(timer); resolve(t) }, reject: e => { clearTimeout(timer); reject(e) } })
-      stdin.write(`${JSON.stringify({ id, purpose })}\n`, err => {
+      stdin.write(`${JSON.stringify({ id, purpose, profile })}\n`, err => {
         if (err && waiting.delete(id)) { clearTimeout(timer); touchIdle(); reject(err) }
       })
     })
@@ -232,16 +251,17 @@ export function longFetch(url: string, init: { method: string; headers: Record<s
 }
 
 async function rawFetch(path: string, opts: HermesHttpOptions = {}): Promise<Response> {
-  const safe = safeApiPath(path)
   const method = opts.method ?? 'GET'
+  const safe = withProfile(safeApiPath(path), method, hermesHome())
   const timeoutMs = opts.timeoutMs ?? 20_000
+  const grant = grantFor(safe, method)
   for (let attempt = 0; ; attempt += 1) {
     const current = tickets()
     const origin = await current.ready
     let answer: Response
     let sent = false
     try {
-      const ticket = await current.ticket()
+      const ticket = await current.ticket(grant.purpose, grant.profile)
       const headers: Record<string, string> = { 'X-Hermes-Gateway-Ticket': ticket }
       let body: string | undefined
       if (opts.body !== undefined) {

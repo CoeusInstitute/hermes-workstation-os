@@ -50,7 +50,7 @@ export function alignModelForProvider(current: string, prev: GwProvider | undefi
 
 const money = (n: number) => `$${+n.toPrecision(8)}`
 const span = (base: number, peak?: number) => (peak ? `${money(base)}–${money(peak)}` : money(base))
-const compact = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`)
+const compact = (n: number) => (n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`)
 
 /** Input and output price per million tokens, as a range when the model costs more at certain hours. */
 export function priceLabel(m: Pick<CatalogModel, 'in' | 'out' | 'inPeak' | 'outPeak'> | undefined): string {

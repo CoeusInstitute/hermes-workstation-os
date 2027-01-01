@@ -9,7 +9,8 @@ import {
   type HomeChannel, type KanbanLinkTask, type KanbanTask, type KanbanTaskDetail, type RunInspect, type TaskEstimate, type WorkerLog,
 } from '../../shared/kanban'
 import { ModelPicker, ThinkingPicker, shortModel, useModelCatalog } from '../chat/ModelMenus'
-import { safeMarkdownUrl } from '../ui/LinkContextMenu'
+import { MdAnchor, safeMarkdownUrl } from '../ui/LinkContextMenu'
+import { remarkWindowsPaths } from '../ui/windowsPaths'
 import { Menu } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
 import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
@@ -27,7 +28,7 @@ type Feed = 'notes' | 'history' | 'attempts' | 'log'
 const drafts = new Map<string, string>()
 
 const Prose = ({ children }: { children: string }) => (
-  <div className="prose-hw !text-[13px] !leading-5"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl}>{children}</ReactMarkdown></div>
+  <div className="prose-hw !text-[13px] !leading-5"><ReactMarkdown remarkPlugins={[remarkGfm, remarkWindowsPaths]} urlTransform={safeMarkdownUrl} components={{ a: MdAnchor }}>{children}</ReactMarkdown></div>
 )
 
 /** Picks one card of this board by typing part of its title. */
@@ -91,17 +92,22 @@ export function TaskModal({ taskId, onClose }: { taskId: string; onClose(): void
   const composer = useRef<HTMLTextAreaElement>(null)
   const twoClick = useTwoClick()
 
+  const issued = useRef(0)
+  const shown = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++issued.current
+    const late = () => { if (mine < shown.current) return true; shown.current = mine; return false } // an older read never replaces a newer one
     try {
       const [next, home] = await Promise.all([
         window.kanban!.task(taskId, boardSlug),
         window.kanban!.homeChannels(taskId, boardSlug).catch(() => ({ home_channels: [] as HomeChannel[] })),
       ])
+      if (late()) return
       setDetail(next)
       setChannels(home.home_channels ?? [])
       setError(null)
     } catch (err) {
-      setError(errorDetail(err))
+      if (!late()) setError(errorDetail(err))
     }
   }, [taskId, boardSlug])
   useEffect(() => { void load() }, [load, tick])

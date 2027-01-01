@@ -4,10 +4,14 @@ export interface SessionRow {
   session_id: string; title: string; source: string; model: string; message_count: number
   running: boolean; pinned?: boolean; started_at: number; last_active_at?: number
   preview?: string; last_reply?: string; cwd?: string
+  /** Hermes's own read state, shared by every device: `last_read_at` is null for a conversation no one marked yet, 0 for one marked unread by hand. Absent on another machine's rows. */
+  unread?: boolean; last_read_at?: number | null
   /** Set by the store: the gateway owns this session right now (it came from the live list). */
   live?: boolean
   /** Set by the store: how many sub-agents are working for this session right now. Its own turn may be over. */
   subs?: number
+  /** Set by the store: what each running background process of this conversation runs. They outlive the turn that started them. */
+  background?: string[]
   /** Peer origin extracted from the first peer message (`from=<name>`). */
   peerFrom?: string
   /** Unwrapped first user prompt body for fallback peer titles. */
@@ -19,7 +23,9 @@ export interface SessionRow {
 export interface SessionGroup { key: string; label: string; rows: SessionRow[]; hint?: string }
 
 export type ListOrder = 'active' | 'created' | 'messages' | 'cost' | 'manual'
-export type ListGroup = 'date' | 'folder' | 'source' | 'none'
+export type ListGroup = 'date' | 'folder' | 'source' | 'project' | 'none'
+/** One Hermes project (non-archived): its name and the sessions the gateway assigned to it. */
+export interface ProjectChoice { id: string; label: string; hint?: string; archived?: boolean; sessionIds?: readonly string[] }
 /** The statuses of native Desktop's filter that this window can decide from the list alone (its `draft` is a session with no turn yet: not listed here). */
 export type StatusId = 'needs' | 'running' | 'unread' | 'idle'
 export const STATUSES: readonly StatusId[] = ['needs', 'running', 'unread', 'idle']
@@ -27,7 +33,7 @@ export const STATUSES: readonly StatusId[] = ['needs', 'running', 'unread', 'idl
 export interface ListPrefs { order: ListOrder; group: ListGroup; status: StatusId[]; folders: string[]; cron: boolean }
 export const DEFAULT_PREFS: ListPrefs = { order: 'active', group: 'date', status: [], folders: [], cron: false }
 const ORDERS: readonly string[] = ['active', 'created', 'messages', 'cost', 'manual']
-const GROUPS: readonly string[] = ['date', 'folder', 'source', 'none']
+const GROUPS: readonly string[] = ['date', 'folder', 'source', 'project', 'none']
 
 /** The stored text as preferences: each field that is missing or not a known value falls back to its default, so an old or edited value never breaks the list. */
 export function parsePrefs(raw: string | null | undefined): ListPrefs {
@@ -158,16 +164,32 @@ export const seenNow = (rows: SessionRow[], seen: Record<string, number>, viewin
   const kept = Object.entries(seen).filter(([id]) => truncated || live.has(id)).slice(-499) // pruned so localStorage stays bounded
   return { ...Object.fromEntries(kept), ...Object.fromEntries(fresh.map(r => [r.session_id, r.message_count])) }
 }
-/** Rows with messages added since they were last looked at, other than the ones being looked at now. */
+/** Hermes keeps this row's read state; without it only this window's own message counts say what was read. */
+export const readShared = (r: SessionRow): boolean => typeof r.last_read_at === 'number'
+/** Rows with messages added since they were last looked at, on any device, other than the ones being looked at now. */
 export const unreadOf = (rows: SessionRow[], seen: Record<string, number>, viewing: ReadonlySet<string>): Set<string> =>
-  new Set(rows.filter(r => seen[r.session_id] !== undefined && r.message_count > seen[r.session_id] && !viewing.has(r.session_id)).map(r => r.session_id))
+  new Set(rows.filter(r => !viewing.has(r.session_id) && (readShared(r) ? r.unread === true : seen[r.session_id] !== undefined && r.message_count > seen[r.session_id])).map(r => r.session_id))
+/** The rows being looked at that Hermes should hear were read. `before` is what was on screen already: a conversation marked unread by hand elsewhere
+ *  stays so until it is opened again. `told` keeps the state each row was last reported at, so a list older than the write is not answered with another. */
+export function toMarkRead(rows: SessionRow[], viewing: ReadonlySet<string>, before: ReadonlySet<string>, told: Map<string, string>): SessionRow[] {
+  return rows.filter(r => {
+    const id = r.session_id
+    if (readShared(r) && !r.unread) told.delete(id)
+    const due = r.last_read_at === null ? r.source === 'local' && r.message_count > 0 : readShared(r) && r.unread === true && (r.last_read_at !== 0 || !before.has(id))
+    const state = `${r.last_read_at}:${r.message_count}`
+    if (!due || !viewing.has(id) || r.running || told.get(id) === state) return false
+    told.set(id, state)
+    return true
+  })
+}
 
-/** What a row is, as one status, in Desktop's order of priority: a question waiting, then at work (its own turn or sub-agents), then unread, else idle. */
+/** What a row is, as one status, in Desktop's order of priority: a question waiting, then at work (its own turn or sub-agents), then unread,
+ *  then a background process still running, else idle. */
 export interface Marks { needs?: ReadonlySet<string>; unread?: ReadonlySet<string> }
-export const statusOf = (r: SessionRow, m: Marks): StatusId => (m.needs?.has(r.session_id) ? 'needs' : r.running || r.subs ? 'running' : m.unread?.has(r.session_id) ? 'unread' : 'idle')
+export const statusOf = (r: SessionRow, m: Marks): StatusId => (m.needs?.has(r.session_id) ? 'needs' : r.running || r.subs ? 'running' : m.unread?.has(r.session_id) ? 'unread' : r.background ? 'running' : 'idle')
 
 export type SessionDotState = 'alert' | 'error' | 'working' | 'done' | 'idle'
-/** Status dot state for a sidebar session row: red for alert/error, pulsing blue while working, green when done and not yet selected, else idle. */
+/** Status dot state for a sidebar session row: red for alert/error, pulsing blue while a model or a background process works, green when done and not yet selected, else idle. */
 export function sessionDotState(input: { alert: boolean; errored: boolean; working: boolean; done: boolean }): SessionDotState {
   if (input.alert) return 'alert'
   if (input.errored) return 'error'
@@ -178,7 +200,7 @@ export function sessionDotState(input: { alert: boolean; errored: boolean; worki
 export interface Filters extends Marks { statuses?: StatusId[]; folders?: string[] }
 /** The Status and Project filters: several values of one filter are alternatives, the two filters both have to hold. Pinned rows are filtered too. */
 export const matchesFilters = (r: SessionRow, f: Filters): boolean =>
-  (!f.statuses?.length || f.statuses.includes(statusOf(r, f))) && (!f.folders?.length || f.folders.includes(folderGroup(r.cwd).key))
+  (!f.statuses?.length || f.statuses.includes(statusOf(r, f)) || Boolean(r.background && f.statuses.includes('running'))) && (!f.folders?.length || f.folders.includes(folderGroup(r.cwd).key))
 /** What a row is called: its title, else the start of its first message. Hermes cuts that preview at 60 characters, which can leave the workstation tag open, so the tag is dropped from its first bracket on. */
 export const rowLabel = (r: { title?: string; preview?: string; source?: string; peerFrom?: string; peerBody?: string }): string => {
   if (r.source === 'api_server' || /^\[PEERLINK\b/i.test(r.preview ?? '') || /^\[PEERLINK\b/i.test(r.title ?? '')) {
@@ -210,7 +232,7 @@ export function mergeSessions(live: SessionRow[], stored: SessionRow[]): Session
 
 /** Pinned rows first, then the rest grouped (`opts.group`, by date by default) and ordered (`opts.order`, last active by default).
  *  Date buckets follow the order's own clock: created sessions are bucketed by when they began, the others by their last activity. */
-export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filters & { includeCron?: boolean; query?: string; order?: ListOrder; group?: ListGroup; costs?: Record<string, number>; manual?: string[] } = {}): SessionGroup[] {
+export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filters & { includeCron?: boolean; query?: string; order?: ListOrder; group?: ListGroup; costs?: Record<string, number>; manual?: string[]; projects?: readonly ProjectChoice[] } = {}): SessionGroup[] {
   const order = opts.order ?? 'active'
   const byFigure = order === 'messages' || order === 'cost' || order === 'manual'
   // A ranking by a figure (or your own order) cut up by date dividers is not a ranking: it runs through one list, as in native Desktop.
@@ -233,13 +255,22 @@ export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filt
   const pinned: SessionGroup = { key: 'PINNED', label: 'PINNED', rows: [] }
   const dated: SessionGroup[] = buckets.slice(1).map(([label]) => ({ key: label, label, rows: [] }))
   const named = new Map<string, SessionGroup>()
+  const projectList = group === 'project' ? (opts.projects ?? []).filter(p => p.id && !p.archived) : []
+  const projectIds = new Set(projectList.map(p => p.id))
+  const projectBySession = new Map<string, ProjectChoice>()
+  if (group === 'project') {
+    for (const p of projectList) for (const id of p.sessionIds ?? []) if (!projectBySession.has(id)) projectBySession.set(id, p)
+    for (const p of projectList) named.set(p.id, { key: p.id, label: p.label || 'Project', ...(p.hint ? { hint: p.hint } : {}), rows: [] })
+  }
   for (const r of rows) {
     if (!opts.includeCron && r.source === 'cron') continue
     if (!r.pinned && r.source === 'api_server') continue
     if (!matchesFilters(r, opts) || !matchesQuery(r, opts.query)) continue
     if (r.pinned) { pinned.rows.push(r); continue }
     if (group === 'date') { dated[buckets.findIndex(([, test], i) => i > 0 && test(r)) - 1].rows.push(r); continue }
-    const found = group === 'folder' ? folderGroup(r.cwd) : group === 'source' ? sourceGroup(r.source) : { key: 'all', label: 'ALL SESSIONS' } as { key: string; label: string; hint?: string }
+    const found = group === 'project'
+      ? (() => { const p = projectBySession.get(r.session_id); return p ? { key: p.id, label: p.label || 'Project', hint: p.hint } : { key: '', label: 'No project' } })()
+      : group === 'folder' ? folderGroup(r.cwd) : group === 'source' ? sourceGroup(r.source) : { key: 'all', label: 'ALL SESSIONS' } as { key: string; label: string; hint?: string }
     const g = named.get(found.key) ?? { ...found, rows: [] }
     named.set(found.key, g)
     g.rows.push(r)
@@ -248,10 +279,11 @@ export function groupSessions(rows: SessionRow[], nowSeconds: number, opts: Filt
   const byRank = order === 'manual' ? manualBy(opts.manual ?? []) : (a: SessionRow, b: SessionRow) => rank(b) - rank(a) || lastActive(b) - lastActive(a)
   const rest = group === 'date' ? dated : [...named.values()]
   for (const g of [pinned, ...rest]) g.rows.sort(byRank)
-  // The group holding the session that leads the order comes first; sessions with no folder or source come last.
-  if (group !== 'date') rest.sort((a, b) => Number(a.key === '') - Number(b.key === '') || byRank(a.rows[0], b.rows[0]))
+  // The group holding the session that leads the order comes first; sessions with no folder, source or project come last.
+  if (group !== 'date') rest.sort((a, b) => Number(a.key === '') - Number(b.key === '') || Number(!a.rows.length) - Number(!b.rows.length) || (a.rows[0] && b.rows[0] ? byRank(a.rows[0], b.rows[0]) : a.label.localeCompare(b.label)))
   if (group === 'folder') tellApart(rest)
-  return [pinned, ...rest].filter(g => g.rows.length > 0)
+  const keepEmpty = group === 'project' && !opts.query?.trim() && !opts.statuses?.length && !opts.folders?.length
+  return [pinned, ...rest].filter(g => g.rows.length > 0 || (keepEmpty && g !== pinned && projectIds.has(g.key)))
 }
 
 /** Unpinned peer (`api_server`) sessions, excluding health checks and benchmark pings, filtered and sorted newest-first for the quiet bottom group. */

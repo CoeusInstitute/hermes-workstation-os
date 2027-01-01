@@ -4,6 +4,7 @@ import { BROWSER_PARTITIONS, FILE_PARTITION, isBrowserPartition, PERSONAL_PARTIT
 import { createBrowserPermissions, isSafeExternalUrl, originOf, type BrowserPermissionsController } from './browserPermissions'
 import { siteName } from '../shared/voiceControl'
 import { forgetPageMenu, hostMenuPayload, recordPageMenu } from './pageMenu'
+import { watchLeaveQuestion } from './leaveQuestion'
 import { holdDownload } from './picker'
 import { watchUploads } from './uploads'
 import { attachPttForwarder } from './windowsControl'
@@ -238,6 +239,10 @@ export function hardenWebviews(
         if (floatOf?.(host)) return getWindow?.()?.webContents ?? null
         return (isHost ? isHost(host) : host === getWindow?.()?.webContents) ? host : null
       }
+      watchLeaveQuestion(contents, question => {
+        const host = hostPage()
+        if (host && !host.isDestroyed()) host.send('browser:leave-question', question)
+      })
       // Forward bare Left Alt hold/release from inside `<webview>` guests so PTT works smoothly while browsing.
       if (onPtt) {
         attachPttForwarder(contents, { source: 'webview', contentsId: contents.id }, ev => {

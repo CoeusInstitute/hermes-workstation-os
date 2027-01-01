@@ -1,15 +1,17 @@
-import { ArrowRight, Atom, BookOpen, Bot, Brain, Check, ChevronRight, Code, Compass, Copy, Cpu, Download, ExternalLink, Film, FlaskConical, GitBranch, GitFork, Globe, House, Image, KeyRound, Landmark, ListChecks, Lock, Mail, MessageSquare, Mic, Monitor, NotebookPen, Package, Palette, Play, Plug, Plus, Power, Puzzle, RefreshCw, RotateCw, Scale, Search, Server, Share2, Shield, ShieldCheck, Sparkles, TextCursor, Timer, Trash2, type LucideIcon, Unlock, Wrench, Zap } from 'lucide-react'
+import { AlertCircle, ArrowRight, Atom, BookOpen, Bot, Brain, Check, ChevronRight, Code, Compass, Copy, Cpu, Download, ExternalLink, Film, FlaskConical, GitBranch, GitFork, Globe, House, Image, KeyRound, Landmark, ListChecks, Lock, Mail, MessageSquare, Mic, Monitor, NotebookPen, Package, Palette, Play, Plug, Plus, Power, Puzzle, RefreshCw, RotateCw, Scale, Search, Server, Share2, Shield, ShieldCheck, Sparkles, TextCursor, Timer, Trash2, type LucideIcon, Unlock, Wrench, Zap } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PLUGIN_CATEGORIES } from '../../../vendor/hermes-shared/src/catalog-browse'
 import curation from '../../../vendor/hermes-shared/src/catalog-curation.json'
 import {
   type CatalogEntry, type Notice, type Review, describeCheckUpdates, describeInstall, describeRemove, describeToggle, describeUpdate, describeUpdateAll,
-  hasWords, needsPluginRestart, reviewOf
+  formatElapsed, hasWords, needsPluginRestart, planBatchUpdate, reviewOf
 } from '../../shared/pluginOutcome'
+import { isToolEnabled, toggleToolInServer } from '../../shared/mcpTools'
 import { parseGatewayError } from '../chat/useChat'
+import { useChatStore } from '../chat/ChatContext'
 import { useConnection, useGatewayEpoch } from '../shell/ConnectionBanner'
 import { ipcMessage } from '../ui/ipcMessage'
-import { TerminalLoader } from '../ui/TerminalLoader'
+import { TerminalLoader, TerminalSpinner } from '../ui/TerminalLoader'
 import { useTwoClick } from '../ui/twoClick'
 import { useSlashCatalog } from '../chat/slashCatalog'
 import { openFile, openPlugin, openWeb } from '../viewport/useTabs'
@@ -22,6 +24,8 @@ export type CapSection = 'skills' | 'plugins' | 'connectors' | 'toolsets'
 
 interface SkillItem {
   name: string; description?: string; category?: string; enabled?: boolean; locked?: boolean; usage?: number; path?: string; source?: string; provenance?: string
+  /** The name `.hub/lock.json` records the install under (newer Hermes); update-one takes it. */
+  hub_name?: string | null
 }
 interface ToolsetItem {
   name: string; label?: string; description?: string; enabled?: boolean; tools?: string[]; tool_count?: number; platform?: string
@@ -30,6 +34,10 @@ interface McpServer {
   name: string; enabled?: boolean; transport?: string; command?: string; args?: string[]; url?: string | null; status?: string
   /** `plugin` names the plugin a server comes with (Hermes supports toggling and OAuth on plugin servers; remove via the plugin). */
   source?: string; plugin?: string | null; auth?: string | null; description?: string | null
+  /** Hermes holds a sign-in for this server; absent when the gateway could not say (Hermes 1.1.2 has no auth GET route). */
+  signed_in?: boolean
+  /** Per-tool include/exclude filter (`mcp_servers.<name>.tools` or the plugin override). */
+  tools?: { include?: string[] | string; exclude?: string[] | string } | null
 }
 interface McpTestedTool {
   name: string; description?: string; schema_chars?: number | null
@@ -38,6 +46,8 @@ interface McpTestedTool {
 interface AgentPlugin {
   name: string; key?: string; id?: string; enabled?: boolean; status?: string; version?: string; description?: string; tools?: string[]; source?: string; error?: string
   update_available?: boolean | null; catalog_tier?: string | null; catalog_name?: string | null
+  /** The installer's record of a git or catalog install: where from, and the full commit it is at. */
+  installed_source?: string | null; installed_sha?: string | null
   servers?: Array<{ name: string; state: string; sentence: string }>; settings_schema?: SettingField[] | null
 }
 /** One key of a plugin manifest's `config_schema`, with its current value (`PluginSettingField` in the gateway contract). */
@@ -61,6 +71,23 @@ interface PluginItem {
   stars: number | null; art: string | null; featured: number; bundled: boolean; entry?: CatalogEntry; row?: AgentPlugin
 }
 type PluginTier = 'all' | 'installed' | 'updates' | 'official' | 'verified' | 'community'
+interface PluginOpState { label: string; metric?: string; startedAt: number }
+interface UpdateRunRow {
+  name: string
+  status: 'pending' | 'running' | 'updated' | 'current' | 'needs_review' | 'failed'
+  detail?: string
+  sha?: string
+  review?: Review
+  restart?: boolean
+}
+interface UpdateRunState {
+  running: boolean
+  phase: 'checking' | 'updating' | 'refreshing' | 'done'
+  rows: UpdateRunRow[]
+  manualSkipped: string[]
+  otherSkipped: Array<{ name: string; reason: string }>
+}
+
 type Detail = { kind: 'plugin'; id: string; entry?: string } | { kind: 'skill'; name: string } | { kind: 'toolset'; name: string }
 
 /** The icon of each kind comes before its words: catalog categories, the folders of bundled plugins, skill categories. */
@@ -243,6 +270,10 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
   const [hubResults, setHubResults] = useState<Array<{ name: string; identifier?: string; description?: string; source?: string; installed?: boolean; trust_level?: string }>>([])
   const [hubLoading, setHubLoading] = useState(false)
   const [hubNotice, setHubNotice] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [skillUpdates, setSkillUpdates] = useState<Array<{ name?: string; identifier?: string; source?: string }>>([])
+  const [skillProviderErrors, setSkillProviderErrors] = useState<Array<{ source?: string; code?: string; message?: string }>>([])
+  const [canUpdateOne, setCanUpdateOne] = useState(false)
+  const updatesEpoch = useRef<number | null>(null)
   const [mcpTest, setMcpTest] = useState<Record<string, { loading?: boolean; ok?: boolean; text?: string; tools?: McpTestedTool[] }>>({})
   const [mcpAddOpen, setMcpAddOpen] = useState(false)
   const [mcpName, setMcpName] = useState('')
@@ -253,6 +284,9 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
   const [mcpCmd, setMcpCmd] = useState('')
   const [mcpArgs, setMcpArgs] = useState('')
   const [mcpNotice, setMcpNotice] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [mcpConfigChanged, setMcpConfigChanged] = useState(false)
+  const chat = useChatStore()
+  const openSessionId = chat(s => s.sessionId)
   const twoClick = useTwoClick()
   const wantedSkill = useRef('')
 
@@ -275,6 +309,15 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false } }, [])
   const [pluginCatalogLoading, setPluginCatalogLoading] = useState(false)
   const [pluginNotice, setPluginNotice] = useState<Notice | null>(null)
+  const [pluginOp, setPluginOp] = useState<PluginOpState | null>(null)
+  const [opNow, setOpNow] = useState(0)
+  const [updateRun, setUpdateRun] = useState<UpdateRunState | null>(null)
+  useEffect(() => {
+    if (!pluginOp) return
+    setOpNow(Date.now())
+    const id = window.setInterval(() => setOpNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [pluginOp])
   const [pluginErrors, setPluginErrors] = useState<Record<string, string>>({})
   const [pendingRestart, setPendingRestart] = useState<ReadonlySet<string>>(() => new Set())
   const markPendingRestart = useCallback((key: string, needed: boolean) => {
@@ -374,6 +417,23 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
   useEffect(() => {
     if (gateway === 'ready') void loadAll()
   }, [gateway, gatewayEpoch, loadAll])
+
+  // Skills with a newer version upstream. Read once per gateway connection when the Skills tab is shown; slow but read-only.
+  const loadSkillUpdates = useCallback(async (force = false) => {
+    if (typeof window.capabilities.skillsUpdates !== 'function') return
+    if (!force && updatesEpoch.current === gatewayEpoch) return
+    updatesEpoch.current = gatewayEpoch
+    try {
+      const res = await window.capabilities.skillsUpdates()
+      if (!aliveRef.current) return
+      setSkillUpdates(Array.isArray(res?.updates) ? res.updates : [])
+      setSkillProviderErrors(Array.isArray(res?.provider_errors) ? res.provider_errors : [])
+      setCanUpdateOne(res?.canUpdateOne === true)
+    } catch { /* an older gateway has no updates route: no badges, nothing said */ }
+  }, [gatewayEpoch])
+  useEffect(() => {
+    if (gateway === 'ready' && tab === 'skills') void loadSkillUpdates()
+  }, [gateway, tab, loadSkillUpdates])
 
   const q = query.trim().toLowerCase()
 
@@ -492,6 +552,17 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     } catch (err) { setHubNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy(k, false) }
   }
 
+  const updateHubSkill = async (s: SkillItem, updateName?: string) => {
+    const k = `hub-up:${s.name}`
+    setBusy(k, true); setHubNotice(null)
+    try {
+      const res = await window.capabilities.skillsUpdateOne(updateName || s.hub_name || s.name)
+      await pollAction(res, `Update ${s.name}`)
+      useSlashCatalog.getState().invalidate()
+      void loadSkillUpdates(true)
+    } catch (err) { setHubNotice({ text: `Update ${s.name} failed: ${ipcMessage(err)}`, bad: true }) } finally { setBusy(k, false) }
+  }
+
   const uninstallSkill = async (name: string) => {
     // Two clicks with dwell guard: there is no undo.
     if (!twoClick.confirm(`skill:${name}`)) return
@@ -522,6 +593,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
       const res = await window.capabilities.mcpAdd(body)
       if (res?.ok === false || res?.error) throw new Error(String(res.error || res.message || 'MCP add refused'))
       setMcpNotice({ text: `Added MCP server ${mcpName.trim()}.` })
+      setMcpConfigChanged(true)
       setMcpName(''); setMcpUrl(''); setMcpToken(''); setMcpCmd(''); setMcpArgs(''); setMcpAddOpen(false)
       await loadAll()
     } catch (err) { setMcpNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy('mcp:add', false) }
@@ -535,6 +607,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
       const res = await window.capabilities.mcpRemove(name)
       if (res?.ok === false || res?.error) throw new Error(String(res.error || res.message || 'Remove failed'))
       setMcpNotice({ text: `Removed MCP server ${name}.` })
+      setMcpConfigChanged(true)
       await loadAll()
     } catch (err) { setMcpNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy(k, false) }
   }
@@ -553,6 +626,17 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
       if (url) { openWeb(url); setMcpNotice({ text: `Opened OAuth sign-in tab for ${name}. Complete sign-in there, then click Test.` }) }
       else setMcpNotice({ text: res?.message || `No OAuth URL returned for ${name}.`, bad: !res?.message })
     } catch (err) { setMcpNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy(k, false) }
+  }
+
+  const signOutMcpServer = async (name: string) => {
+    if (!twoClick.confirm(`mcp-out:${name}`)) return
+    const k = `mcp-auth:${name}`
+    setBusy(k, true); setMcpNotice(null)
+    try {
+      await window.capabilities.mcpSignOut(name)
+      setMcpNotice({ text: `Signed out of ${name}. The server stays in the list; Auth signs in again.` })
+      await loadAll()
+    } catch (err) { setMcpNotice({ text: `Could not sign out of ${name}: ${ipcMessage(err)}`, bad: true }) } finally { setBusy(k, false) }
   }
 
   const loadPluginCatalog = useCallback(async (force = false) => {
@@ -582,6 +666,12 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     if (tab === 'plugins') void loadPluginCatalog(true)
   }, [gateway, gatewayEpoch, tab, loadPluginCatalog])
 
+  const syncUpdateRunRow = useCallback((name: string, patch: Partial<UpdateRunRow>) => {
+    setUpdateRun(prev => (prev && prev.rows.some(r => r.name === name)
+      ? { ...prev, rows: prev.rows.map(r => (r.name === name ? { ...r, ...patch } : r)) }
+      : prev))
+  }, [])
+
   const installPlugin = async (opts: { identifier?: string; catalog_name?: string; force?: boolean }) => {
     const label = opts.catalog_name || opts.identifier || ''
     if (!label.trim()) return
@@ -590,6 +680,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     const k = `plugin-install:${label}`
     setPluginReview(null)
     setBusy(k, true); setPluginNotice(null)
+    setPluginOp({ label: `Installing ${label}`, metric: `Installing ${label}`, startedAt: Date.now() })
     try {
       const res = await window.capabilities.pluginsInstall({
         identifier: opts.identifier ?? '',
@@ -627,12 +718,14 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
         })
       }
       setPluginNotice({ text: `Install ${label} failed: ${reason ?? 'refused'}`, bad: true })
-    } finally { setBusy(k, false) }
+    } finally { setBusy(k, false); setPluginOp(null) }
   }
 
   const updatePlugin = async (id: string, name: string, opts?: { accept_capabilities?: boolean; force?: boolean }) => {
     const k = `plugin-up:${id}`
     setPluginReview(null); setBusy(k, true); setPluginNotice(null)
+    setPluginOp({ label: `Updating ${name}`, metric: `Updating ${name}`, startedAt: Date.now() })
+    syncUpdateRunRow(name, { status: 'running', detail: 'Downloading, scanning & applying...', review: undefined })
     try {
       const res = await window.capabilities.pluginsUpdate(id, opts)
       const review = reviewOf(res)
@@ -642,18 +735,32 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
           label: `Update ${name}`, review,
           retry: () => void updatePlugin(id, name, review.retry === 'force' ? { force: true } : { accept_capabilities: true })
         })
+        syncUpdateRunRow(name, { status: 'needs_review', detail: review.reason, review })
         setPluginNotice({ text: `Update ${name} needs your review: ${review.reason}`, bad: true })
         return
       }
       if (res?.ok === false || res?.error) throw new Error(String(res.error || 'Update refused'))
+      const restart = needsPluginRestart(res)
       setPluginNotice(describeUpdate(name, res))
-      if (needsPluginRestart(res)) markPendingRestart(id, true)
+      syncUpdateRunRow(name, {
+        status: res?.unchanged ? 'current' : 'updated',
+        sha: typeof res?.sha === 'string' ? res.sha.slice(0, 8) : undefined,
+        detail: res?.unchanged ? 'Already up to date' : undefined,
+        restart
+      })
+      if (restart) markPendingRestart(id, true)
+      pluginsChanged()
       await loadAll()
-    } catch (err) { setPluginNotice({ text: `Update ${name} failed: ${ipcMessage(err)}`, bad: true }) } finally { setBusy(k, false) }
+    } catch (err) {
+      const msg = ipcMessage(err)
+      syncUpdateRunRow(name, { status: 'failed', detail: msg })
+      setPluginNotice({ text: `Update ${name} failed: ${msg}`, bad: true })
+    } finally { setBusy(k, false); setPluginOp(null) }
   }
 
   const checkPluginUpdates = async () => {
-    setBusy('plugin-check', true); setPluginReview(null); setPluginNotice(null)
+    setBusy('plugin-check', true); setPluginReview(null); setPluginNotice(null); setUpdateRun(null)
+    setPluginOp({ label: 'Checking installed plugins for updates', metric: 'Checking plugins', startedAt: Date.now() })
     const startGen = ++opGenRef.current
     try {
       const res = await window.gw.request<{ check_results?: unknown[]; plugins?: AgentPlugin[] }>('plugins.manage', { action: 'check' })
@@ -669,17 +776,104 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
       } else {
         setPluginNotice({ text: `Update check failed: ${ipcMessage(err)}`, bad: true })
       }
-    } finally { setBusy('plugin-check', false) }
+    } finally { setBusy('plugin-check', false); setPluginOp(null) }
   }
 
   const updateAllPlugins = async () => {
-    setBusy('plugin-up-all', true); setPluginReview(null)
-    setPluginNotice({ text: 'Checking every plugin and updating those with an update. This takes several minutes; the result appears here.' })
+    setBusy('plugin-up-all', true); setPluginReview(null); setPluginNotice(null)
+    const startedAt = Date.now()
+    setPluginOp({ label: 'Checking installed plugins for updates', metric: 'Checking plugins', startedAt })
+    setUpdateRun({ running: true, phase: 'checking', rows: [], manualSkipped: [], otherSkipped: [] })
+    const startGen = ++opGenRef.current
     try {
-      setPluginNotice(describeUpdateAll(await window.capabilities.pluginsUpdateAll()))
-      pluginsChanged()
+      let checkRes: { check_results?: unknown[]; plugins?: AgentPlugin[] } | null = null
+      try {
+        checkRes = await window.gw.request<{ check_results?: unknown[]; plugins?: AgentPlugin[] }>('plugins.manage', { action: 'check' })
+          .catch(err => { throw parseGatewayError(err) })
+      } catch (err) {
+        const code = (err as { code?: number })?.code
+        if (code !== 4017 && code !== -32601) throw err
+      }
+      if (!checkRes) {
+        // Older gateway without read-only check: fall back to the monolithic update-all route while keeping TerminalLoader visible.
+        if (aliveRef.current) {
+          setUpdateRun(null)
+          setPluginOp({ label: 'Updating plugins', metric: 'Updating all plugins', startedAt })
+        }
+        const out = await window.capabilities.pluginsUpdateAll()
+        if (aliveRef.current) setPluginNotice(describeUpdateAll(out))
+        pluginsChanged()
+        await loadAll()
+        return
+      }
+      if (Array.isArray(checkRes.plugins) && aliveRef.current) {
+        mergePlugins(checkRes.plugins.map(p => ({ ...p, enabled: p.status !== undefined ? p.status === 'enabled' : Boolean(p.enabled) })), startGen)
+      }
+      const plan = planBatchUpdate(checkRes)
+      if (!plan.movable.length) {
+        if (aliveRef.current) {
+          setUpdateRun({ running: false, phase: 'done', rows: [], manualSkipped: plan.manualSkipped, otherSkipped: plan.otherSkipped })
+        }
+        return
+      }
+      const initialRows: UpdateRunRow[] = plan.movable.map(name => ({ name, status: 'pending' }))
+      if (aliveRef.current) {
+        setUpdateRun({ running: true, phase: 'updating', rows: initialRows, manualSkipped: plan.manualSkipped, otherSkipped: plan.otherSkipped })
+      }
+      let anyMoved = false
+      // shortcut: `/update` does not expose `unattended: true`, so git-install capability widening and `--ref` holds
+      // are only gated by stock monolithic `update-all`; upgrade when Hermes's `/update` accepts `unattended` or streams progress.
+      // Cards are keyed by pluginKey(row); check_results name a plugin by its display name, so the chip must use the row's key.
+      const batchRow = (n: string) => (checkRes?.plugins ?? []).find(p => p.name === n || pluginKey(p) === n) ?? agentPlugins.find(p => p.name === n || pluginKey(p) === n)
+      for (let i = 0; i < plan.movable.length; i += 1) {
+        const name = plan.movable[i]
+        if (aliveRef.current) {
+          setPluginOp({ label: `Updating ${name}`, metric: `${i + 1} of ${plan.movable.length} · ${name}`, startedAt })
+          syncUpdateRunRow(name, { status: 'running', detail: 'Downloading, scanning & applying...' })
+        }
+        try {
+          const res = await window.capabilities.pluginsUpdate(name)
+          const review = reviewOf(res)
+          if (review) {
+            if (aliveRef.current) syncUpdateRunRow(name, { status: 'needs_review', detail: review.reason, review })
+          } else if (res?.ok === false || res?.error) {
+            if (aliveRef.current) syncUpdateRunRow(name, { status: 'failed', detail: String(res.error || 'Update refused') })
+          } else {
+            const moved = !res?.unchanged
+            if (moved) anyMoved = true
+            const restart = needsPluginRestart(res)
+            if (restart && aliveRef.current) {
+              const row = batchRow(name)
+              markPendingRestart(row ? pluginKey(row) : name, true)
+            }
+            if (aliveRef.current) {
+              syncUpdateRunRow(name, {
+                status: moved ? 'updated' : 'current',
+                sha: typeof res?.sha === 'string' ? res.sha.slice(0, 8) : undefined,
+                detail: moved ? undefined : 'Already up to date',
+                restart
+              })
+            }
+          }
+        } catch (err) {
+          if (aliveRef.current) syncUpdateRunRow(name, { status: 'failed', detail: ipcMessage(err) })
+        }
+      }
+      if (aliveRef.current) {
+        setPluginOp({ label: 'Refreshing plugin list', metric: 'Refreshing plugins', startedAt })
+        setUpdateRun(prev => (prev ? { ...prev, phase: 'refreshing' } : prev))
+      }
+      if (anyMoved) pluginsChanged()
       await loadAll()
-    } catch (err) { setPluginNotice({ text: `Update all failed: ${ipcMessage(err)}`, bad: true }) } finally { setBusy('plugin-up-all', false) }
+      if (aliveRef.current) setUpdateRun(prev => (prev ? { ...prev, running: false, phase: 'done' } : prev))
+    } catch (err) {
+      if (aliveRef.current) {
+        setUpdateRun(null)
+        setPluginNotice({ text: `Update all failed: ${ipcMessage(err)}`, bad: true })
+      }
+    } finally {
+      if (aliveRef.current) { setBusy('plugin-up-all', false); setPluginOp(null) }
+    }
   }
 
   const removePlugin = async (id: string, name: string) => {
@@ -711,11 +905,12 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
 
   const rescanPlugins = async () => {
     setBusy('plugin-rescan', true); setPluginNotice(null); setPluginReview(null)
+    setPluginOp({ label: 'Rescanning plugin directories', metric: 'Rescanning plugins', startedAt: Date.now() })
     try {
       await window.capabilities.pluginsRescan()
       setPluginNotice({ text: 'Rescanned plugin directories.' })
       await loadAll()
-    } catch (err) { setPluginNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy('plugin-rescan', false) }
+    } catch (err) { setPluginNotice({ text: ipcMessage(err), bad: true }) } finally { setBusy('plugin-rescan', false); setPluginOp(null) }
   }
 
   const togglePlugin = async (p: AgentPlugin, next: boolean) => {
@@ -768,7 +963,45 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     try {
       await window.capabilities.mcpToggle(s.name, next)
       setServers(list => list.map(x => (x.name === s.name ? { ...x, enabled: next } : x)))
+      setMcpConfigChanged(true)
     } catch (err) { setError(ipcMessage(err)) } finally { setBusy(k, false) }
+  }
+
+  const reloadMcp = async () => {
+    if (!openSessionId || isBusy('mcp-reload')) return
+    setBusy('mcp-reload', true); setMcpNotice(null)
+    try {
+      const res = await window.gw.request<{ status?: string; message?: string; session?: string; unavailable?: string[] }>('reload.mcp', { session_id: openSessionId, confirm: true })
+      if (res?.status === 'confirm_required' || res?.status === 'cancelled') {
+        setMcpNotice({ text: res.message || 'Hermes did not apply the MCP reload.', bad: true })
+        return
+      }
+      if (res?.session === 'busy') {
+        setMcpNotice({ text: 'A turn is running in this conversation, so it keeps its old MCP servers. Try again when the turn ends.', bad: true })
+        return
+      }
+      const unavailable = Array.isArray(res?.unavailable) ? res.unavailable : []
+      if (unavailable.length) {
+        setMcpNotice({ text: `This conversation now uses the new MCP servers, but these did not connect: ${unavailable.join(', ')}.`, bad: true })
+        setMcpConfigChanged(false)
+        return
+      }
+      setMcpNotice({ text: 'This conversation now uses the new MCP servers.' })
+      setMcpConfigChanged(false)
+    } catch (err) { setMcpNotice({ text: `Could not reload MCP servers: ${ipcMessage(err)}`, bad: true }) } finally { setBusy('mcp-reload', false) }
+  }
+
+  const toggleMcpTool = async (s: McpServer, toolName: string) => {
+    const k = `mcp-tool:${s.name}:${toolName}`
+    setBusy(k, true); setMcpNotice(null)
+    try {
+      const next = toggleToolInServer(s, toolName)
+      const res = await window.capabilities.mcpTools(s.name, next) as { ok?: boolean; error?: string; tools?: { include?: string[]; exclude?: string[] } | null } | undefined
+      if (res?.ok === false || res?.error) throw new Error(String(res.error || 'Hermes refused the change'))
+      const tools = res && 'tools' in res ? (res.tools ?? undefined) : next
+      setServers(list => list.map(x => (x.name === s.name ? { ...x, tools } : x)))
+      setMcpConfigChanged(true)
+    } catch (err) { setMcpNotice({ text: `Could not change tools for ${s.name}: ${ipcMessage(err)}`, bad: true }) } finally { setBusy(k, false) }
   }
 
   const testMcp = async (name: string, refresh = false) => {
@@ -886,16 +1119,30 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
           : <span className="set-chip bg-sf3 text-tx3">{t === 'bundled' ? 'Bundled' : 'Local'}</span>
   )
 
-  /** The one control a plugin card carries: its switch when installed, Install when not. */
-  const pluginAction = (i: PluginItem, primary = false) => {
+  /** The one control a plugin card carries: its switch when installed (plus a 1-click Update when one is waiting), Install when not. */
+  const pluginAction = (i: PluginItem, primary = false, withCardUpdate = false) => {
     if (i.row) {
       const row = i.row
       const key = pluginKey(row) || row.name
       const busy = isBusy(`plugin:${key}`)
+      const updating = isBusy(`plugin-up:${key}`)
       const isDup = duplicatePluginNames.has(row.name) && key !== row.name
-      return <Switch checked={Boolean(row.enabled)} disabled={busy} busy={busy} label={`Toggle ${isDup ? key : row.name}`}
-        tip={row.enabled ? 'Turn off this plugin. New sessions stop loading it, but the running gateway keeps what it loaded until it restarts.' : 'Turn on this plugin. Hermes loads it now where it can; tools and prompt sections arrive with the next session.'}
-        onChange={next => void togglePlugin(row, next)} />
+      const hub = pluginHubMeta[key] ?? pluginHubMeta[row.name]
+      const showUpdate = withCardUpdate && row.update_available === true && !i.bundled && (hub ? Boolean(hub.can_remove) : true)
+      return (
+        <>
+          {showUpdate ? (
+            <button type="button" className="btn btn-quiet !h-7 px-2 text-xs text-ac" disabled={updating || isBusy('plugin-up-all')}
+              title={updating ? `Updating ${row.name}` : `Update ${row.name} to its latest version`}
+              onClick={() => void updatePlugin(key, row.name)}>
+              <RefreshCw size={11} className={updating ? 'animate-spin' : ''} />{updating ? 'Updating...' : 'Update'}
+            </button>
+          ) : null}
+          <Switch checked={Boolean(row.enabled)} disabled={busy || updating || isBusy('plugin-up-all')} busy={busy} label={`Toggle ${isDup ? key : row.name}`}
+            tip={row.enabled ? 'Turn off this plugin. New sessions stop loading it, but the running gateway keeps what it loaded until it restarts.' : 'Turn on this plugin. Hermes loads it now where it can; tools and prompt sections arrive with the next session.'}
+            onChange={next => void togglePlugin(row, next)} />
+        </>
+      )
     }
     const e = i.entry
     if (!e) return null
@@ -918,6 +1165,10 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     )
   }
 
+  const commitChip = (p?: AgentPlugin) => p?.installed_sha
+    ? <span className="set-chip num bg-sf3 text-tx3" title={`Installed at commit ${p.installed_sha}${p.installed_source ? ` from ${p.installed_source}` : ''}`}>@{p.installed_sha.slice(0, 7)}</span>
+    : null
+
   const pluginChips = (i: PluginItem) => {
     const key = i.row ? pluginKey(i.row) || i.row.name : ''
     return (
@@ -926,6 +1177,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
         {key && pendingRestart.has(key) ? <span className="set-chip bg-ng/15 text-ng" title="Restart the Hermes gateway so this plugin finishes loading">Restart required</span> : null}
         {i.row?.update_available ? <span className="set-chip bg-ac/15 text-ac">Update</span> : null}
         {i.version ? <span className="set-chip num bg-sf3 text-tx3">v{i.version}</span> : null}
+        {commitChip(i.row)}
         <Stars count={i.stars} />
       </>
     )
@@ -937,8 +1189,107 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     return (
       <CapCard key={i.id} title={i.title} mono={i.bundled} by={i.by} description={i.description} icon={PLUGIN_ICONS[i.category] ?? Puzzle} tintKey={i.category}
         art={pictured ? i.art : undefined} off={i.row ? !i.row.enabled : false} onOpen={() => openPluginDetail(i)}
-        chips={pluginChips(i)} action={pluginAction(i)}
+        chips={pluginChips(i)} action={pluginAction(i, false, true)}
         note={rowError ? <p className="line-clamp-2 text-xs text-rk" role="alert">{rowError}</p> : undefined} />
+    )
+  }
+
+  const openRowReview = (row: UpdateRunRow) => {
+    if (!row.review) return
+    const review = row.review
+    setPluginReview({
+      label: `Update ${row.name}`,
+      review,
+      retry: () => void updatePlugin(row.name, row.name, review.retry === 'force' ? { force: true } : { accept_capabilities: true })
+    })
+    setPluginNotice({ text: `Update ${row.name} needs your review: ${review.reason}`, bad: true })
+  }
+
+  const pluginProgressBar = (inGlass: boolean) => {
+    const elapsed = pluginOp ? formatElapsed(Math.max(0, (opNow || Date.now()) - pluginOp.startedAt)) : ''
+    const opMetric = pluginOp ? `${pluginOp.metric ?? pluginOp.label} · ${elapsed}` : ''
+    const showBatch = !inGlass && updateRun !== null
+    if (!pluginOp && !showBatch) return null
+    const rows = updateRun?.rows ?? []
+    const updatedN = rows.filter(r => r.status === 'updated').length
+    const reviewN = rows.filter(r => r.status === 'needs_review').length
+    const failedN = rows.filter(r => r.status === 'failed').length
+    const doneN = rows.filter(r => r.status !== 'pending' && r.status !== 'running').length
+    const activeN = Math.min(rows.length, doneN + (rows.some(r => r.status === 'running') ? 1 : 0))
+    const anyOpBusy = isBusy('plugin-up-all') || isBusyPrefix('plugin-up:')
+    return (
+      <div className="space-y-2.5" data-plugin-progress>
+        {pluginOp ? <TerminalLoader label={pluginOp.label} metric={opMetric} /> : null}
+        {showBatch && updateRun ? (
+          <div className="set-card space-y-2.5 px-4 py-3 text-xs" data-plugin-update-run role="status" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-tx">
+                  {updateRun.running
+                    ? updateRun.phase === 'checking'
+                      ? 'Checking installed plugins for updates...'
+                      : updateRun.phase === 'refreshing'
+                        ? 'Refreshing plugin list...'
+                        : `Updating ${activeN} of ${rows.length} plugins`
+                    : rows.length === 0
+                      ? 'All updatable plugins are already up to date.'
+                      : 'Plugin update run finished'}
+                </span>
+                {updatedN > 0 ? <span className="set-chip bg-ps/15 text-ps">{updatedN} updated</span> : null}
+                {reviewN > 0 ? <span className="set-chip bg-ng/15 text-ng">{reviewN} {reviewN === 1 ? 'needs' : 'need'} review</span> : null}
+                {failedN > 0 ? <span className="set-chip bg-rk/15 text-rk">{failedN} failed</span> : null}
+              </div>
+              {!updateRun.running ? (
+                <button type="button" className="shrink-0 text-tx3 hover:text-tx" onClick={() => setUpdateRun(null)}>Dismiss</button>
+              ) : null}
+            </div>
+            {rows.length > 0 ? (
+              <ul className="space-y-1.5" data-plugin-update-rows>
+                {rows.map(r => (
+                  <li key={r.name} data-update-row={r.name} data-update-status={r.status}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded bg-bg2/60 px-2.5 py-1.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                        {r.status === 'running' ? <TerminalSpinner size={14} />
+                          : r.status === 'updated' || r.status === 'current' ? <Check size={13} strokeWidth={1.8} className="text-ps" />
+                            : r.status === 'needs_review' ? <Shield size={13} strokeWidth={1.6} className="text-ng" />
+                              : r.status === 'failed' ? <AlertCircle size={13} strokeWidth={1.6} className="text-rk" />
+                                : <span className="inline-block h-1.5 w-1.5 rounded-full bg-tx3/60" aria-hidden="true" />}
+                      </span>
+                      <span className="num shrink-0 font-medium text-tx">{r.name}</span>
+                      <span className={`min-w-0 flex-1 truncate ${r.status === 'failed' ? 'text-rk' : r.status === 'updated' ? 'text-ps' : r.status === 'needs_review' ? 'text-tx2' : 'text-tx3'}`} title={r.detail}>
+                        {r.status === 'pending' ? 'Waiting'
+                          : r.status === 'running' ? (r.detail || 'Updating...')
+                            : r.status === 'updated' ? `Updated${r.sha ? ` to @${r.sha}` : ''}`
+                              : r.status === 'current' ? 'Already up to date'
+                                : r.detail || (r.status === 'needs_review' ? 'Needs your review' : 'Update failed')}
+                      </span>
+                      {r.restart ? <span className="set-chip bg-ng/15 text-ng">Restart required</span> : null}
+                    </div>
+                    {r.status === 'needs_review' && r.review ? (
+                      <button type="button" className="btn btn-quiet !h-6 shrink-0 px-2 text-xs text-ng" disabled={anyOpBusy}
+                        onClick={() => openRowReview(r)}>Review &amp; update</button>
+                    ) : r.status === 'failed' ? (
+                      <button type="button" className="btn btn-quiet !h-6 shrink-0 px-2 text-xs text-rk" disabled={anyOpBusy}
+                        onClick={() => void updatePlugin(r.name, r.name)}>Retry</button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {updateRun.otherSkipped.length > 0 ? (
+              <p className="text-ng">
+                Needs attention: {updateRun.otherSkipped.map(s => `${s.name} (${s.reason})`).join('; ')}.
+              </p>
+            ) : null}
+            {updateRun.manualSkipped.length > 0 ? (
+              <p className="text-tx3" data-manual-skipped>
+                Skipped {updateRun.manualSkipped.length} local {updateRun.manualSkipped.length === 1 ? 'plugin' : 'plugins'} (not auto-updatable): {updateRun.manualSkipped.join(', ')}.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     )
   }
 
@@ -969,17 +1320,32 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
     <Switch checked={s.enabled !== false} disabled={isBusy(`skill:${s.name}`)} busy={isBusy(`skill:${s.name}`)} label={`Toggle ${s.name}`}
       tip={`${s.enabled !== false ? 'Turn off' : 'Turn on'} this skill for new sessions`} onChange={next => void toggleSkill(s, next)} />
   )
+  const updateForSkill = (s: SkillItem) => {
+    const names = [s.hub_name, s.name].filter((n): n is string => Boolean(n))
+    return skillUpdates.find(u => {
+      const ident = u.identifier ?? ''
+      return names.some(n => u.name === n || ident === n) || names.includes(ident.split(/[/:]/).filter(Boolean).pop() ?? '')
+    })
+  }
   const skillCard = (s: SkillItem, withCategory = false) => {
     const cat = s.category || 'general'
+    const upd = updateForSkill(s)
     return (
       <CapCard key={s.name} mono title={s.name} description={s.description} icon={SKILL_ICONS[cat] ?? BookOpen} tintKey={cat}
         off={s.enabled === false} onOpen={() => void inspectSkill(s.name)}
         items={[{ icon: Power, label: s.enabled === false ? 'Turn on' : 'Turn off', off: isBusy(`skill:${s.name}`), on: () => toggleSkill(s, s.enabled === false) }, { icon: s.locked ? Unlock : Lock, label: s.locked ? 'Unlock' : 'Lock', off: isBusy(`lock:${s.name}`), on: () => toggleSkillLock(s) }, { icon: TextCursor, label: 'Use in chat', on: () => window.dispatchEvent(new CustomEvent('hw:compose', { detail: `/${s.name} ` })) }]}
         chips={<>
+          {upd ? <span className="set-chip bg-ac/15 text-ac">Update available</span> : null}
           {typeof s.usage === 'number' && s.usage > 0 ? <span className="set-chip num bg-sf3 text-tx2">{compact(s.usage)} uses</span> : null}
           {withCategory ? <span className="set-chip bg-sf2 text-tx3">{capLabel(cat)}</span> : null}
         </>}
         action={<>
+          {upd && canUpdateOne ? (
+            <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={isBusy(`hub-up:${s.name}`)}
+              title={`Update ${s.name} from the Skills Hub to the newer version`} onClick={() => void updateHubSkill(s, upd.name || upd.identifier || s.hub_name || s.name)}>
+              {isBusy(`hub-up:${s.name}`) ? 'Updating...' : 'Update'}
+            </button>
+          ) : null}
           <button type="button" className="icon-btn !h-7 !w-7" disabled={isBusy(`lock:${s.name}`)}
             aria-label={s.locked ? `Unlock skill ${s.name}` : `Lock skill ${s.name}`}
             title={s.locked ? 'Unlock this skill so the agent may edit it again' : 'Lock this skill so the agent cannot edit it'} onClick={() => void toggleSkillLock(s)}>
@@ -1019,6 +1385,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
           <span className="set-chip bg-sf2 text-tx3">{PLUGIN_CATEGORIES[i.category]?.label ?? BUNDLED_GROUPS[i.category] ?? capLabel(i.category)}</span>
           {p && key !== name ? <span className="set-chip num bg-sf3 text-tx2">{key}</span> : null}
           {i.version ? <span className="set-chip num bg-sf3 text-tx3">v{i.version}</span> : null}
+          {commitChip(p)}
           {toolCount ? <span className="set-chip num bg-sf3 text-tx2">{toolCount} {toolCount === 1 ? 'tool' : 'tools'}</span> : null}
           {e?.hooks ? <span className="set-chip num bg-sf3 text-tx2">{e.hooks} {e.hooks === 1 ? 'hook' : 'hooks'}</span> : null}
           {e?.env.length ? <span className="set-chip num bg-sf3 text-tx2" title="Keys this plugin needs in Settings, Tools & Keys">needs {e.env.join(', ')}</span> : null}
@@ -1048,6 +1415,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
             </button>
           ) : null}
         </div>
+        {pluginProgressBar(true)}
         {pluginNoticeBar(true)}
         {i.description ? <p className="whitespace-pre-line text-sm leading-[21px] text-tx2">{i.description}</p> : null}
         {/* Hermes's own sentence for a plugin server that is not connected (its app is closed, a key is missing). */}
@@ -1180,7 +1548,10 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                   <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={isBusy('hub:update')} title="Ask Hermes to update the skills it installed from the Skills Hub. It runs in the background." onClick={async () => {
                     if (isBusy('hub:update')) return
                     setBusy('hub:update', true)
-                    try { await pollAction(await window.capabilities.skillsUpdate(), 'Skills Hub update') }
+                    try {
+                      await pollAction(await window.capabilities.skillsUpdate(), 'Skills Hub update')
+                      void loadSkillUpdates(true)
+                    }
                     catch (e) { setHubNotice({ text: ipcMessage(e), bad: true }) }
                     finally { setBusy('hub:update', false) }
                   }}>
@@ -1188,6 +1559,12 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                   </button>
                 </div>
               </div>
+
+              {skillProviderErrors.length > 0 ? (
+                <div className="set-card px-3.5 py-2 text-xs text-ng" role="status">
+                  Some skill sources could not be checked: {skillProviderErrors.map(e => `${e.source || 'a source'}: ${e.message || e.code || 'no answer'}`).join(' · ')}
+                </div>
+              ) : null}
 
               {hubNotice ? (
                 <div className={`set-card flex items-center justify-between gap-2 px-3.5 py-2 text-xs ${hubNotice.bad ? 'text-rk' : 'text-tx2'}`} role="status">
@@ -1300,8 +1677,8 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                     <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={isBusy('plugin-check') || isBusy('plugin-up-all')} title={isBusy('plugin-check') ? 'Checking installed plugins for updates' : 'Check installed plugins for updates without installing anything'} onClick={() => void checkPluginUpdates()}>
                       <RefreshCw size={12} strokeWidth={1.5} className={isBusy('plugin-check') ? 'animate-spin' : ''} />{isBusy('plugin-check') ? 'Checking...' : 'Check updates'}
                     </button>
-                    <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={isBusy('plugin-up-all') || isBusy('plugin-check')} title={isBusy('plugin-up-all') ? 'Hermes is still updating plugins. The result appears above the shelves.' : 'Check every installed plugin and update those that have an update. This can take several minutes.'} onClick={() => void updateAllPlugins()}>
-                      <RefreshCw size={12} strokeWidth={1.5} className={isBusy('plugin-up-all') ? 'animate-spin' : ''} />Update all
+                    <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={isBusy('plugin-up-all') || isBusy('plugin-check')} title={isBusy('plugin-up-all') ? 'Hermes is still updating plugins. Live progress appears above the shelves.' : 'Check every installed plugin and update those that have an update. This can take several minutes.'} onClick={() => void updateAllPlugins()}>
+                      <RefreshCw size={12} strokeWidth={1.5} className={isBusy('plugin-up-all') ? 'animate-spin' : ''} />{isBusy('plugin-up-all') ? 'Updating...' : 'Update all'}
                     </button>
                     <button type="button" className="btn btn-primary !h-7 text-xs" aria-expanded={pluginInstallOpen} title={pluginInstallOpen ? 'Close the install form without installing' : 'Show a field to install a plugin from a Git address'} onClick={() => setPluginInstallOpen(v => !v)}>
                       <Plus size={12} strokeWidth={1.6} />{pluginInstallOpen ? 'Cancel' : 'Install from Git'}
@@ -1338,6 +1715,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                 )
               })() : null}
 
+              {detailPlugin ? null : pluginProgressBar(false)}
               {detailPlugin ? null : pluginNoticeBar(false)}
 
               {browsingPlugins ? (
@@ -1475,6 +1853,17 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                   <button type="button" className="text-tx3 hover:text-tx" onClick={() => setMcpNotice(null)}>Dismiss</button>
                 </div>
               ) : null}
+              {mcpConfigChanged ? (
+                <div className="set-card mb-3 flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-ng" role="status" data-mcp-changed>
+                  <span className="min-w-0 flex-1">New conversations use the new MCP setup. Applying it now restarts the MCP servers of every open conversation and clears their prompt cache, so their next reply is slower.</span>
+                  {openSessionId ? (
+                    <button type="button" className="btn btn-quiet !h-7 shrink-0 text-xs" disabled={isBusy('mcp-reload')}
+                      title="Apply the new MCP setup to the conversation open now" onClick={() => void reloadMcp()}>
+                      {isBusy('mcp-reload') ? 'Applying...' : 'Apply to the open conversation'}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {mcpAddOpen ? (
                 <div className="set-card mb-3 space-y-2.5 p-3.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1540,6 +1929,12 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                               <KeyRound size={12} strokeWidth={1.5} />Auth
                             </button>
                           ) : null}
+                          {s.signed_in === true ? (
+                            <button type="button" className={`btn btn-quiet !h-7 text-xs ${twoClick.armed === `mcp-out:${s.name}` ? 'text-rk' : ''}`} disabled={isBusy(`mcp-auth:${s.name}`)}
+                              title={twoClick.armed === `mcp-out:${s.name}` ? `Click again: Hermes forgets its sign-in to ${s.name}` : `Sign Hermes out of ${s.name}, for example to use another account. Takes a second click.`} onClick={() => void signOutMcpServer(s.name)}>
+                              {twoClick.armed === `mcp-out:${s.name}` ? 'Sign out?' : 'Sign out'}
+                            </button>
+                          ) : null}
                           <button type="button" className="btn btn-quiet !h-7 text-xs" disabled={tested?.loading} title={tested?.loading ? 'Hermes is checking this server' : `Show live tools for ${s.name} (or connect and probe when idle)`} onClick={() => void testMcp(s.name, false)}>
                             <Zap size={12} strokeWidth={1.5} />{tested?.loading ? 'Testing...' : 'Test'}
                           </button>
@@ -1563,7 +1958,7 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                               ) : null}
                             </div>
                             {tested.tools?.length ? (
-                              <div className="num mt-1 flex flex-wrap gap-1.5 text-tx2">
+                              <div className="mt-1.5 grid gap-1 sm:grid-cols-2">
                                 {tested.tools.slice(0, 24).map(t => {
                                   const hints = [
                                     t.annotations?.readOnlyHint ? 'read-only' : '',
@@ -1572,7 +1967,15 @@ export function CapabilitiesTab({ initialTab = 'skills' }: { initialTab?: CapSec
                                     typeof t.schema_chars === 'number' ? `${t.schema_chars} schema chars` : ''
                                   ].filter(Boolean)
                                   const tip = [t.description, hints.join(' · ')].filter(Boolean).join('\n')
-                                  return <span key={t.name} className="set-chip bg-sf2" title={tip || undefined}>{t.name}</span>
+                                  const on = isToolEnabled(s, t.name)
+                                  const busyKey = `mcp-tool:${s.name}:${t.name}`
+                                  return (
+                                    <div key={t.name} className="flex items-center justify-between gap-2 rounded bg-sf2 px-2 py-1" title={tip || undefined}>
+                                      <span className={`num min-w-0 truncate text-xs ${on ? 'text-tx2' : 'text-tx3'}`} title={tip || undefined}>{t.name}</span>
+                                      <Switch checked={on} disabled={isBusy(busyKey)} busy={isBusy(busyKey)} label={`Tool ${t.name} on ${s.name}`}
+                                        tip={`${on ? 'Turn off' : 'Turn on'} ${t.name} for the agent on ${s.name}`} onChange={() => void toggleMcpTool(s, t.name)} />
+                                    </div>
+                                  )
                                 })}
                                 {tested.tools.length > 24 ? <span className="text-tx3">+{tested.tools.length - 24} more</span> : null}
                               </div>

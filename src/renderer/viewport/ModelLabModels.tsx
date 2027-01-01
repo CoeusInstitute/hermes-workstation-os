@@ -15,7 +15,7 @@ const FIELDS: ReadonlyArray<readonly [string, IndexKey]> = [
   ['Finance', 'finance'], ['Legal', 'legal'], ['Economics', 'economics'], ['Healthcare', 'healthcare']
 ]
 const READS: Record<string, [LucideIcon, string]> = { text: [Type, 'text'], image: [Image, 'images'], file: [FileText, 'files'], audio: [AudioLines, 'audio'], video: [Video, 'video'] }
-const fmtCtx = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}K`)
+const fmtCtx = (n: number) => (n >= 999_500 ? `${+(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}K`)
 /** One price for a model: three tokens in to one out, the usual mix of agent work. */
 const blended = (m: CatalogModel | undefined) => (m?.in !== undefined && m.out !== undefined ? (3 * m.in + m.out) / 4 : undefined)
 

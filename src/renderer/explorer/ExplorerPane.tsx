@@ -1,35 +1,29 @@
-import { AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, ChevronRight, ClipboardPaste, Cloud, Columns2, Columns3, Copy, Folder, FolderSearch, HardDrive, House, LayoutGrid, Link2, List, ListX, PanelTop, Pin, PinOff, Plus, RotateCcw, Search, SquareTerminal, Star, X, ZoomIn } from 'lucide-react'
+import { AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, ChevronRight, ClipboardPaste, Cloud, Columns2, Columns3, Copy, Folder, FolderSearch, HardDrive, House, LayoutGrid, Link2, List, ListX, LockKeyhole, PanelTop, Pin, PinOff, Plus, RotateCcw, Search, SquareTerminal, Star, X, ZoomIn } from 'lucide-react'
 import { type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ATTR, baseName, compileQuery, crumbs, type FxEntry, type FxSort, MAX_FOUND, parentOf, samePath, sizeText, sortEntries, thumbUrl, typeLabel, unpack } from '../../shared/explorer'
+import { ATTR, baseName, compileQuery, crumbs, type FxEntry, type FxSort, isSecret, kindOf, MAX_FOUND, parentOf, samePath, sizeText, sortEntries, typeLabel, unpack } from '../../shared/explorer'
 import { matches } from '../../shared/picker'
 import { AskRow, ContextMenu, menuAt, type MenuAt, MenuLine, MenuRow } from '../ui/ContextMenu'
 import { holdPages } from '../ui/frame'
 import { bringHome, useHost } from '../ui/host'
 import { Menu } from '../ui/Menu'
 import { useTwoClick } from '../ui/twoClick'
+import { fileTypeMeta } from '../viewport/fileIcon'
 import { referenceFor } from '../viewport/projectLogic'
 import { openFile, openTerminal } from '../viewport/useTabs'
 import { EntryMenu, FolderMenu, SizeControls } from './EntryMenu'
-import { EntryIcon, kindKey, pathKey } from './icons'
+import { forgetAsked } from './asked'
+import { FolderArt, usePeekCard } from './FolderArt'
+import { EntryIcon, TONE } from './icons'
 import { PlaceMenu } from './Places'
-import { activeTab, addTab, closeTab, copyFiles, createHere, type FxLive, type FxPane, type FxTab, type FxView, type FxWindow, go, liveOf, load, moveFolderTab, openExplorer, openOutside, openSearch, openWorkspace, pasteFiles, patchLive, patchTab, patchWindow, pick, placeName, renameFile, reopenTab, saveSearch, setQuery, setSizes, showTab, SIZES, step, stepSizes, tearTab, toast, togglePanes, togglePin, transfer, trashFiles, undoLast, up, useExplorer, visible } from './useExplorer'
+import { Thumb } from './Thumb'
+import { activeTab, addTab, closeTab, copyFiles, createHere, type FxLive, type FxPane, type FxTab, type FxView, type FxWindow, go, liveOf, load, moveFolderTab, openExplorer, openOutside, openSearch, openWorkspace, pasteFiles, patchLive, patchTab, patchWindow, pick, placeName, renameFile, reopenTab, saveSearch, setQuery, setSizes, showTab, SIZES, step, stepSizes, tearTab, TILE, toast, togglePanes, togglePin, transfer, trashFiles, undoLast, up, useExplorer, visible } from './useExplorer'
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const
 const dim = (e: FxEntry) => (e.attr & (ATTR.hidden | ATTR.system) ? 'opacity-55' : '')
-export { EntryIcon }
 
 const today = new Date().toDateString()
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 export const when = (ms: number) => { const d = new Date(ms); return d.toDateString() === today ? `Today ${clock.format(d)}` : `${day.format(d)} ${clock.format(d)}` }
-
-/** Windows' own picture of a file, or its icon while there is none. */
-export function Thumb({ e, px, icon }: { e: FxEntry; px: 96 | 256 | 512; icon: number }) {
-  const [none, setNone] = useState(false)
-  const src = thumbUrl(e, px), own = useExplorer(s => Boolean(s.icons[pathKey(e.path)] ?? s.icons[kindKey(e)]))
-  useEffect(() => setNone(false), [src])
-  if (e.dir || none || own) return <EntryIcon e={e} size={icon} />
-  return <img src={src} alt="" draggable={false} loading="lazy" decoding="async" className="max-h-full max-w-full rounded-sm object-contain" onError={() => setNone(true)} />
-}
 
 // ---- only what is on screen is drawn ----
 
@@ -93,10 +87,11 @@ function NameField({ tab, e }: { tab: FxTab; e: FxEntry }) {
 }
 const useRow = ({ tab, e, sel, onPress, onOpen, onMenu, onDrag }: RowProps) => {
   const { over, drop } = useDrop(e.dir ? e.path : '')
+  const { hover, card } = usePeekCard(e)
   return {
-    over,
+    over, card,
     props: {
-      role: 'option', 'aria-selected': sel, 'data-fx-path': e.path, id: `fx-${tab.id}-${e.path}`, draggable: true, ...drop,
+      ...hover, role: 'option', 'aria-selected': sel, 'data-fx-path': e.path, id: `fx-${tab.id}-${e.path}`, draggable: true, ...drop,
       onMouseDown: (ev: MouseEvent) => { if (ev.button === 1) ev.preventDefault() },
       onClick: (ev: MouseEvent) => onPress(ev, e), onDoubleClick: () => onOpen(e, false), onContextMenu: (ev: MouseEvent) => onMenu(ev, e),
       onAuxClick: (ev: MouseEvent) => { if (ev.button === 1) onOpen(e, true) },
@@ -108,11 +103,12 @@ const mark = (sel: boolean, cur: boolean, over: boolean) => (over ? 'bg-ac/25 sh
 
 function DetailRow(p: RowProps & { width: number; height: number; under: string; text: number; icon: number }) {
   const { e, sel, cur, renaming, width, height, under, text, icon } = p
-  const { over, props } = useRow(p)
+  const { over, card, props } = useRow(p)
   const where = under && e.path.length > under.length + e.name.length + 2 ? e.path.slice(under.length + (under.endsWith('\\') ? 0 : 1), -e.name.length - 1) : ''
   return (
     <div {...props} style={{ height, fontSize: text }} className={`flex cursor-default select-none items-center gap-2 rounded px-2 text-tx ${mark(sel, cur, over)} ${dim(e)}`}>
-      <EntryIcon e={e} size={icon} />
+      {icon >= 24 && !e.dir ? <span className="flex shrink-0 items-center justify-center overflow-hidden rounded-sm" style={{ width: icon, height: icon }}><Thumb e={e} px={96} icon={icon} /></span> : <EntryIcon e={e} size={icon} />}
+      {card}
       {renaming ? <NameField tab={p.tab} e={e} /> : <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="truncate" title={e.name.length > 40 ? e.name : undefined}>{e.name}</span>{where ? <span className="min-w-0 flex-1 truncate text-xs text-tx3">{where}</span> : null}</span>}
       {e.attr & ATTR.cloud ? <Cloud size={12} strokeWidth={1.5} className="shrink-0 text-tx3" aria-label="Only in the cloud" /> : null}
       {e.attr & ATTR.link ? <Link2 size={12} strokeWidth={1.5} className="shrink-0 text-tx3" aria-label="Link" /> : null}
@@ -122,13 +118,21 @@ function DetailRow(p: RowProps & { width: number; height: number; under: string;
     </div>
   )
 }
+/** A picture names itself. Everything else says in a corner what it is: a long name is cut before its ending. */
+const badged = (e: FxEntry) => !e.dir && e.ext && e.ext.length <= 6 && !['image', 'app'].includes(kindOf(e))
 function Tile(p: RowProps & { size: number; text: number }) {
   const { e, sel, cur, renaming, size, text } = p
-  const { over, props } = useRow(p)
+  const { over, card, props } = useRow(p)
+  const w = size - 12, h = Math.round(size * 0.74)
   return (
-    <div {...props} style={{ width: size }} className={`flex cursor-default select-none flex-col gap-1.5 rounded p-1.5 ${mark(sel, cur, over)} ${dim(e)}`}>
-      <div className={`flex items-center justify-center overflow-hidden rounded-sm ${e.dir ? '' : 'bg-sunk'}`} style={{ height: Math.round(size * 0.74) }}><Thumb e={e} px={size > 180 ? 512 : 256} icon={Math.round(size / 3.4)} /></div>
-      {renaming ? <NameField tab={p.tab} e={e} /> : <span className="line-clamp-2 shrink-0 break-all text-center text-tx" style={{ fontSize: text, lineHeight: `${Math.round(text * 1.4)}px`, height: Math.round(text * 1.4) * 2 }} title={e.name}>{e.name}</span>}
+    <div {...props} style={{ width: size }} className={`flex shrink-0 cursor-default select-none flex-col gap-1.5 rounded p-1.5 ${mark(sel, cur, over)} ${dim(e)}`}>
+      <div className={`relative flex items-center justify-center overflow-hidden rounded-sm ${e.dir ? '' : 'bg-sunk'}`} style={{ height: h }}>
+        {e.dir ? <FolderArt e={e} w={w} h={h} /> : <Thumb e={e} px={size > 180 ? 512 : 256} icon={Math.round(h * 0.56)} w={w} h={h} />}
+        {badged(e) && size >= 112 ? <span aria-hidden="true" className={`absolute bottom-1 left-1 rounded-sm bg-bg/90 px-1 font-mono text-xs leading-4 flex items-center gap-1 ${TONE[fileTypeMeta(e.path).tone]}`}>{isSecret(e.path) ? <LockKeyhole size={11} strokeWidth={1.8} /> : null}{e.ext.toUpperCase()}</span> : null}
+        {e.attr & ATTR.cloud ? <span className="absolute bottom-1 right-1 rounded-sm bg-bg/90 p-0.5 text-tx2"><Cloud size={13} strokeWidth={1.5} aria-label="Only in the cloud" /></span> : null}
+      </div>
+      {card}
+      {renaming ? <NameField tab={p.tab} e={e} /> : <span className="line-clamp-2 shrink-0 text-center text-tx [overflow-wrap:anywhere]" style={{ fontSize: text, lineHeight: `${Math.round(text * 1.4)}px`, height: Math.round(text * 1.4) * 2 }} title={e.dir ? undefined : e.name}>{e.ext ? <>{e.name.slice(0, -e.ext.length - 1)}<wbr />.{e.name.slice(-e.ext.length)}</> : e.name}</span>}
     </div>
   )
 }
@@ -329,6 +333,8 @@ export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: F
   const rowH = Math.max(w.compact || columns ? 28 : 36, icon + 8, Math.round(text * 1.5) + 8), tileH = Math.round(w.tile * 0.74) + 18 + Math.round(text * 1.4) * 2
   const per = grid ? Math.max(1, Math.floor((width - 12) / (w.tile + 6))) : 1
   const size = grid ? tileH : rowH
+  const spare = per > 1 ? 6 + Math.max(0, Math.floor((width - 12 - per * w.tile - (per - 1) * 6) / (per - 1))) : 6
+  const gap = per > 3 ? spare : Math.min(28, spare) // the room left at the end of a row goes between its tiles
   const { from, to } = inView(view, Math.ceil(rows.length / per), size)
   const { over, drop } = useDrop(tab.path)
   // Ctrl and the wheel, as in Windows: the thumbnails in their view, the text and icons elsewhere. By hand, because React listens passively and the page would zoom too.
@@ -336,7 +342,7 @@ export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: F
   const hold = useCallback((el: HTMLDivElement | null) => { ref(el); setListEl(el) }, [ref])
   useEffect(() => {
     if (!listEl) return
-    const onWheel = (ev: WheelEvent) => { if (!ev.ctrlKey || !ev.deltaY) return; ev.preventDefault(); ev.stopPropagation(); const by = ev.deltaY < 0 ? 1 : -1; if (grid) patchWindow(w.id, { tile: Math.max(96, Math.min(256, w.tile + by * 16)) }); else stepSizes(by) }
+    const onWheel = (ev: WheelEvent) => { if (!ev.ctrlKey || !ev.deltaY) return; ev.preventDefault(); ev.stopPropagation(); const by = ev.deltaY < 0 ? 1 : -1; if (grid) patchWindow(w.id, { tile: Math.max(TILE.min, Math.min(TILE.max, w.tile + by * 16)) }); else stepSizes(by) }
     listEl.addEventListener('wheel', onWheel, { passive: false })
     return () => listEl.removeEventListener('wheel', onWheel)
   }, [listEl, grid, w.id, w.tile])
@@ -369,13 +375,13 @@ export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: F
     const page = Math.max(1, Math.floor((box.current?.clientHeight ?? 400) / size) - 1) * per
     const acts: Record<string, () => void> = ctrl ? {
       a: () => { if (!one) patchLive(tab.id, { sel: new Set(rows.map(e => e.path)) }) }, c: () => void copyFiles(paths(), false), x: () => void copyFiles(paths(), true), v: () => void pasteFiles(tab.path), z: () => void undoLast(),
-      t: () => (ev.shiftKey ? reopenTab(pane.id) : addTab(pane.id, tab.path)), w: () => closeTab(w.id, pane.id, tab.id), n: () => (ev.shiftKey ? void createHere(tab.id, 'folder') : void openExplorer(tab.path)), r: () => void load(tab.id, true),
+      t: () => (ev.shiftKey ? reopenTab(pane.id) : addTab(pane.id, tab.path)), w: () => closeTab(w.id, pane.id, tab.id), n: () => (ev.shiftKey ? void createHere(tab.id, 'folder') : void openExplorer(tab.path)), r: () => { forgetAsked(); void load(tab.id, true) },
       '=': () => stepSizes(1), '+': () => stepSizes(1), '-': () => stepSizes(-1), 0: () => setSizes({ text: SIZES.text.usual, icon: SIZES.icon.usual }),
       f: () => focusIn('[data-fx-search]'), l: () => (box.current?.closest('[data-fx-pane]')?.querySelector<HTMLElement>('[data-fx-crumbs]')?.click())
     } : ev.altKey ? { ArrowLeft: () => step(tab.id, 'back'), ArrowRight: () => step(tab.id, 'fwd'), ArrowUp: () => up(tab.id) } : {
       ArrowDown: () => move(at < 0 ? 0 : at + per), ArrowUp: () => move(at < 0 ? 0 : at - per), PageDown: () => move(at + page), PageUp: () => move(at - page), Home: () => move(0), End: () => move(rows.length - 1),
       ...(grid ? { ArrowRight: () => move(at + 1), ArrowLeft: () => move(at - 1) } : columns ? { ArrowRight: () => { if (rows[at]?.dir) go(tab.id, rows[at].path) }, ArrowLeft: () => up(tab.id) } : {}),
-      Enter: () => { if (w.pick && chosen().some(e => !e.dir)) { if (!ev.repeat) onChoose?.() } else for (const e of chosen().slice(0, 10)) open(e, false) }, Backspace: () => step(tab.id, 'back'), F2: () => { if (live.cur) patchLive(tab.id, { rename: live.cur }) }, F5: () => void load(tab.id, true),
+      Enter: () => { if (w.pick && chosen().some(e => !e.dir)) { if (!ev.repeat) onChoose?.() } else for (const e of chosen().slice(0, 10)) open(e, false) }, Backspace: () => step(tab.id, 'back'), F2: () => { if (live.cur) patchLive(tab.id, { rename: live.cur }) }, F5: () => { forgetAsked(); void load(tab.id, true) },
       Delete: () => { const all = paths(); if (all.length && !ev.repeat && two.confirm(all.join('|'))) void trashFiles(all) }, ' ': () => patchWindow(w.id, { preview: !w.preview })
     }
     const act = acts[ctrl ? key.toLowerCase() : key]
@@ -400,7 +406,7 @@ export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: F
       onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.fxSpace) patchLive(tab.id, { sel: new Set(), cur: null }) }}>
       <div data-fx-space="1" style={{ height: Math.ceil(rows.length / per) * size, paddingTop: from * size }}>
         {grid
-          ? Array.from({ length: Math.max(0, to - from) }, (_, i) => <div key={from + i} data-fx-space="1" className="flex gap-1.5" style={{ height: tileH }}>{rows.slice((from + i) * per, (from + i + 1) * per).map(e => <Tile key={e.path} e={e} size={w.tile} text={text} {...shared(e)} />)}</div>)
+          ? Array.from({ length: Math.max(0, to - from) }, (_, i) => <div key={from + i} data-fx-space="1" className="flex" style={{ height: tileH, columnGap: gap }}>{rows.slice((from + i) * per, (from + i + 1) * per).map(e => <Tile key={e.path} e={e} size={w.tile} text={text} {...shared(e)} />)}</div>)
           : rows.slice(from, to).map(e => <DetailRow key={e.path} e={e} width={columns ? 0 : width} height={rowH} under={tab.deep ? tab.path : ''} text={text} icon={icon} {...shared(e)} />)}
       </div>
       {!rows.length && !live.busy ? (
@@ -441,7 +447,7 @@ export function ExplorerPane({ w, pane, only, onChoose }: { w: FxWindow; pane: F
         {live.found ? <span className="num min-w-0 truncate">{live.busy ? `Searching, ${live.found.scanned.toLocaleString()} looked at` : [`${live.found.scanned.toLocaleString()} looked at`, live.found.capped ? `stopped at ${MAX_FOUND.toLocaleString()}` : '', live.found.skipped ? `${live.found.skipped} code folders (node_modules, .git) left out` : '', live.found.denied ? `${live.found.denied} locked folders` : ''].filter(Boolean).join(', ')}</span> : null}
         <span className="flex-1" />
         {tab.deep && tab.query.trim() && !bad ? <button type="button" className="flex shrink-0 items-center gap-1 hover:text-tx" title="Keep this search in the sidebar. It runs again each time you open it." onClick={() => { saveSearch(tab, tab.query); toast('Search saved to the sidebar') }}><Star size={12} strokeWidth={1.5} />Save search</button> : null}
-        {grid ? <input type="range" min={96} max={256} step={16} value={w.tile} aria-label="Thumbnail size" title="Thumbnail size" className="w-24 accent-[var(--ac)]" onChange={ev => patchWindow(w.id, { tile: Number(ev.target.value) })} /> : null}
+        {grid ? <input type="range" min={TILE.min} max={TILE.max} step={16} value={w.tile} aria-label="Thumbnail size" title="Thumbnail size" className="w-24 accent-[var(--ac)]" onChange={ev => patchWindow(w.id, { tile: Number(ev.target.value) })} /> : null}
         <Menu bare up width={236} title="Text and icon size" tip="Text and icon size (Ctrl+wheel over the list)" icon={<ZoomIn size={13} strokeWidth={1.5} />}>{() => <SizeControls />}</Menu>
       </footer>
 

@@ -1,10 +1,11 @@
 import { Check, ChevronDown, Search, ShieldCheck, Star } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import type { ModelCatalog } from '../../shared/types'
 import { Menu } from '../ui/Menu'
 import { clampEffort, effortsFor, findProvider, type GwProvider, groupRows, modelRows, platforms, providerMatches } from './models'
 import { useChatStore } from './ChatContext'
+import { ipcMessage } from '../ui/ipcMessage'
 
 export const shortModel = (slug: string | null | undefined) => (slug ?? '').split('/').pop() ?? ''
 const cap = (s: string) => (s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1))
@@ -26,7 +27,7 @@ interface ModelCatalogStore {
   favourites: string[]
   ensure(onError?: (text: string) => void): void
   ensurePrices(onError?: (text: string) => void): void
-  refresh(onError?: (text: string) => void): void
+  refresh(onError?: (text: string) => void): Promise<{ ok: boolean; count: number }>
   toggleFavourite(id: string): void
 }
 
@@ -46,14 +47,17 @@ export const useModelCatalog = create<ModelCatalogStore>((set, get) => {
     if (refresh) pricingOptions = true
     return window.gw.request<Options>('model.options', refresh ? { refresh: true } : {})
       .then(r => {
-        if (gen !== optionsGen) return
+        if (gen !== optionsGen) return { ok: false, count: 0 }
         if (refresh) optionsPricedAt = Date.now()
-        set({ options: { providers: r.providers ?? [], model: r.model ?? '', provider: r.provider ?? '' } })
+        const providers = r.providers ?? []
+        set({ options: { providers, model: r.model ?? '', provider: r.provider ?? '' } })
+        return { ok: true, count: providers.reduce((n, p) => n + (p.models?.length ?? 0), 0) }
       })
       .catch(e => {
-        if (gen !== optionsGen) return
+        if (gen !== optionsGen) return { ok: false, count: 0 }
         if (refresh) optionsPricedAt = 0
-        onError?.(`Models did not load: ${(e as Error).message}`)
+        onError?.(`Models did not load: ${ipcMessage(e)}`)
+        return { ok: false, count: 0 }
       })
       .finally(() => { if (gen === optionsGen) pricingOptions = false })
   }
@@ -103,12 +107,11 @@ export const useModelCatalog = create<ModelCatalogStore>((set, get) => {
       }
     },
     refresh: onError => {
-      if (typeof window === 'undefined') return
-      if (typeof window.gw?.request === 'function') {
-        set({ priced: true })
-        void fetchOptions(true, onError)
-      }
+      if (typeof window === 'undefined') return Promise.resolve({ ok: false, count: 0 })
       void fetchCatalog(true)
+      if (typeof window.gw?.request !== 'function') return Promise.resolve({ ok: false, count: 0 })
+      set({ priced: true })
+      return fetchOptions(true, onError)
     },
     toggleFavourite: id => set(state => {
       const next = state.favourites.includes(id) ? state.favourites.filter(x => x !== id) : [...state.favourites, id]
@@ -147,8 +150,11 @@ export function ModelPicker({
   const favourites = useModelCatalog(s => s.favourites)
   const ensure = useModelCatalog(s => s.ensure)
   const ensurePrices = useModelCatalog(s => s.ensurePrices)
+  const refreshModels = useModelCatalog(s => s.refresh)
   const toggleFavourite = useModelCatalog(s => s.toggleFavourite)
   const [query, setQuery] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshed, setRefreshed] = useState<string | null>(null)
 
   useEffect(() => { ensure(onError) }, [ensure, onError])
 
@@ -168,6 +174,13 @@ export function ModelPicker({
   const exactHit = Boolean(trimmed && rows.some(r => r.id.toLowerCase() === trimmed.toLowerCase()))
   const active = value ?? ''
   const openList = () => ensurePrices(onError)
+  // Once per open: a search or a star remounts the current row, and the list must not jump under the user then.
+  const showCurrent = useCallback((row: HTMLElement | null) => {
+    const list = row?.closest<HTMLElement>('[data-model-list]')
+    if (!row || !list || list.dataset.placed) return
+    list.dataset.placed = '1'
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.clientHeight) / 2
+  }, [])
 
   const defaultLabel = label ?? (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
@@ -192,7 +205,7 @@ export function ModelPicker({
               </div>
             </div>
             <div className="divider" />
-            <div className="max-h-[380px] overflow-y-auto py-1">
+            <div className="max-h-[380px] overflow-y-auto py-1" data-model-list>
               {clearLabel ? (
                 <>
                   <button type="button" role="menuitem" className="menu-item" aria-current={!active}
@@ -218,7 +231,7 @@ export function ModelPicker({
                           title={starred ? 'Remove this model from your favourites' : 'Add this model to your favourites, listed first in this menu'} onClick={() => toggleFavourite(row.id)}>
                           <Star size={12} strokeWidth={1.5} className={starred ? 'fill-current text-ac' : 'text-tx3'} />
                         </button>
-                        <button type="button" role="menuitem" className="menu-item min-w-0 flex-1 !gap-2 !py-1.5" aria-current={current} title={row.hint || row.id}
+                        <button ref={current ? showCurrent : undefined} type="button" role="menuitem" className="menu-item min-w-0 flex-1 !gap-2 !py-1.5" aria-current={current} title={row.hint || row.id}
                           onClick={() => { close(); setQuery(''); onSelect(row.id) }}>
                           <span className="min-w-0 flex-1 truncate text-tx">{shortModel(row.id)}</span>
                           {row.price ? <span className="num shrink-0 text-right text-xs text-tx2">{row.price}</span> : null}
@@ -243,6 +256,20 @@ export function ModelPicker({
               {(options !== null || Boolean(catalog?.models.length)) && groups.length === 0 && !(allowCustom && trimmed) ? <p className="px-2 py-2 text-xs text-tx2">No model matches.</p> : null}
             </div>
             <div className="divider" />
+            <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-tx2">
+              <button type="button" className="btn btn-quiet !h-6 !px-1.5 text-xs" disabled={refreshing}
+                title="Ask Hermes for the current model list and prices again"
+                onClick={async () => {
+                  setRefreshing(true); setRefreshed(null)
+                  let errorText = ''
+                  const res = await refreshModels(text => { errorText = text; onError?.(text) })
+                  setRefreshing(false)
+                  setRefreshed(res.ok ? `Models refreshed: ${res.count} listed.` : (errorText || 'Models did not refresh.'))
+                }}>
+                {refreshing ? 'Refreshing…' : 'Refresh models'}
+              </button>
+              {refreshed ? <span role="status" className="min-w-0 flex-1 truncate text-xs text-tx3">{refreshed}</span> : null}
+            </div>
             <p className="px-2.5 py-1.5 text-xs text-tx2">
               {platform?.is_user_defined && !rows.some(r => r.price)
                 ? `Local or custom endpoint${platform.api_url ? ` (${platform.api_url})` : ''}.`

@@ -16,7 +16,8 @@ import { humanSchedule, isFinished, isPaused, nextRunLabel, statusTone, type Cro
 import { MemoryWikiTab } from '../src/renderer/plugins/MemoryWikiTab'
 import { ObsidianTab } from '../src/renderer/plugins/ObsidianTab'
 import { PluginSettings } from '../src/renderer/plugins/CapabilitiesTab'
-import { GatewaySettingsSubpage, ProfilesSubpage, ProvidersSubpage } from '../src/renderer/settings/DesktopExtraPages'
+import { GatewaySettingsSubpage, ProvidersSubpage } from '../src/renderer/settings/DesktopExtraPages'
+import { ProfilesSubpage } from '../src/renderer/settings/ProfilesSubpage'
 import { useGatewayStatus } from '../src/renderer/shell/ConnectionBanner'
 
 const read = (path: string) => readFileSync(path, 'utf8')

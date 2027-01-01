@@ -32,7 +32,7 @@ function fitRapidFrame(saved: Partial<Frame> | null, v: { width: number; height:
 
 const fmtMs = (ms: number | undefined) => (ms === undefined ? '' : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`)
 const fmtCost = (usd: number | undefined) => (usd === undefined || usd <= 0 ? '' : usd < 0.0001 ? '<$0.0001' : `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`)
-const fmtTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+const fmtTok = (n: number) => (n >= 999_950 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
 const RAPID_MD_COMPONENTS = {
   a: ({ node: _node, href, children, ...props }: any) => {

@@ -156,6 +156,11 @@ window.addEventListener('wheel', e => {
 window.addEventListener('pointerdown', e => {
   if (e.button !== 2) ipcRenderer.send('guest:pointer-down')
 }, { capture: true, passive: true })
+// Where a press on a link leads: a page that then asks to stay never says it itself (`main/leaveQuestion.ts`). Enter on a link is a click too.
+window.addEventListener('click', e => {
+  const link = e.composedPath().find(node => node instanceof HTMLAnchorElement && node.href)
+  if (link) ipcRenderer.send('guest:link', (link as HTMLAnchorElement).href)
+}, { capture: true, passive: true })
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape') ipcRenderer.send('guest:pointer-down')
 }, { capture: true, passive: true })

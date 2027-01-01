@@ -60,6 +60,13 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .session-dot-pulse { position: relative; will-change: opacity; animation: hw-dot-pulse 1.8s ease-in-out infinite; }
   .session-dot-pulse::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--dot-glow, var(--g-new)); pointer-events: none; will-change: transform, opacity; animation: hw-dot-halo 1.8s ease-out infinite; }
   @media (prefers-reduced-motion: reduce) { .session-dot-pulse, .session-dot-pulse::after { animation: none; } .session-dot-pulse::after { display: none; } }
+  /* A session whose background process runs while no turn does: dashes marching slowly round a terminal, in steps (mechanical,
+     and fewer repaints than a smooth sweep). One lap is 48 units, the rect's pathLength. */
+  .job-mark { position: relative; display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; color: var(--tx2); }
+  .job-mark > svg:first-child { position: absolute; inset: 0; }
+  .job-mark rect { fill: none; stroke: color-mix(in oklab, var(--ac) 55%, transparent); stroke-width: 1.25; stroke-dasharray: 3 3; animation: hw-march 2.5s steps(48) infinite; }
+  @keyframes hw-march { to { stroke-dashoffset: -48; } }
+  @media (prefers-reduced-motion: reduce) { .job-mark rect { animation: none; } }
   /* Docked frame parts sit one step below the page and cast an edge shadow instead of drawing a border. */
   .dock { background: var(--sb); }
   .card { background: var(--sf); border-radius: var(--r-card); box-shadow: var(--shc); }
@@ -357,7 +364,7 @@ input[type='checkbox'] { accent-color: var(--ac); }
   .know-grid { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   @container (min-width: 840px) { .know-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); overflow: hidden; } }
   /* E1: looping CSS motion rests while the window is not focused (main.tsx sets data-focus); it runs again the moment focus returns. */
-  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] .hw-loader::before, :root[data-focus='false'] :is(.hw-loader-strand-a, .hw-loader-strand-b), :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after { animation-play-state: paused; }
+  :root[data-focus='false'] :is(.route-track, .animate-pulse, .animate-spin, .session-dot-pulse), :root[data-focus='false'] .session-dot-pulse::after, :root[data-focus='false'] .hw-loader::before, :root[data-focus='false'] :is(.hw-loader-strand-a, .hw-loader-strand-b), :root[data-focus='false'] .alert-ring::before, :root[data-focus='false'] .tab::after, :root[data-focus='false'] .voice-split::after, :root[data-focus='false'] .stream-caret::after, :root[data-focus='false'] .job-mark rect { animation-play-state: paused; }
   /* Session metrics: the right slot holds the 2x2 metrics grid and crossfades cleanly to the circular voice visualizer
      while voice is active, without shifting the center column. Below 547 px it wraps under the band as a full-width strip. */
   .status-block { container-type: inline-size; }

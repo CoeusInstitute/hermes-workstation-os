@@ -16,8 +16,8 @@ import { FastVoiceControlCard } from './FastVoiceControlCard'
 import { SettingRow, useElevenlabsVoices } from './SettingRow'
 import { useSettings } from './useSettings'
 import {
-  desktopCallSummary, type EnvInfoLite, LIVE_ENGINE_NAMES, LOCAL_TTS_PROVIDERS, needsAction, providerAvailability, STT_PROVIDERS,
-  TTS_PROVIDERS, type VoiceEngineStatus, type VoiceProviderSpec
+  desktopCallSummary, type EnvInfoLite, geminiTakesTags, LIVE_ENGINE_NAMES, LOCAL_TTS_PROVIDERS, needsAction, providerAvailability,
+  STT_PROVIDERS, TTS_PROVIDERS, type VoiceEngineStatus, type VoiceProviderSpec
 } from './voiceProviders'
 
 interface AudioDevice { deviceId: string; label: string }
@@ -387,7 +387,7 @@ export function VoiceSetupCards({ fields }: { fields: SettingField[] }) {
         <div className="set-row flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-medium text-tx">Transcription (STT)</div>
-            <p className="num mt-0.5 text-xs text-tx2">{sttProvider || 'Automatic (Nous Subscription when signed in, else Local Whisper)'}{sttModel ? ` · ${sttModel}` : ''}</p>
+            <p className="num mt-0.5 text-xs text-tx2">{sttProvider || 'Automatic (Nous Subscription when signed in, else on-device)'}{sttModel ? ` · ${sttModel}` : ''}</p>
           </div>
           <button type="button" className="btn btn-quiet !h-7 px-2.5 text-xs" onClick={() => setPage('voice', 'stt')}>
             <span>Configure STT</span><ArrowUpRight size={13} strokeWidth={1.5} />
@@ -683,9 +683,12 @@ export function VoiceProviderSection({ kind, fields, changedOnly, env = {}, engi
   const visibleAdvanced = filterChanged(advanced)
   const advancedOpen = showAdvanced || (changedOnly && visibleAdvanced.length > 0)
 
-  const geminiModel = String(fields.find(f => f.key === 'tts.gemini.model')?.value ?? '')
+  const geminiField = fields.find(f => f.key === 'tts.gemini.model')
+  const geminiModel = String(geminiField?.value ?? '')
+  const geminiDefault = String(geminiField?.fallback ?? '')
+  const geminiOffers38 = /gemini-3\.8/i.test(geminiDefault)
   const geminiAudioTags = fields.find(f => f.key === 'tts.gemini.audio_tags')?.value === true
-  const geminiTagsMismatch = kind === 'tts' && activeProvider === 'gemini' && geminiAudioTags && !geminiModel.toLowerCase().includes('gemini-3.1')
+  const geminiTagsMismatch = kind === 'tts' && activeProvider === 'gemini' && geminiAudioTags && !geminiTakesTags(geminiModel, geminiDefault)
   const elevenlabsModel = String(fields.find(f => f.key === 'tts.elevenlabs.model_id')?.value ?? '')
   const elevenlabsV3Note = kind === 'tts' && activeProvider === 'elevenlabs' && /^eleven_(ttv_)?v3$/i.test(elevenlabsModel)
 
@@ -728,7 +731,7 @@ export function VoiceProviderSection({ kind, fields, changedOnly, env = {}, engi
           </div>
           <p className="mt-1 text-xs leading-5 text-tx2">
             {automatic
-              ? 'Not set, so Hermes picks: the Nous Subscription when this profile is signed in to an entitled Nous account, else Local Whisper. An API key alone never selects a paid service.'
+              ? 'Not set, so Hermes picks: the Nous Subscription when this profile is signed in to an entitled Nous account, else Local (on-device). An API key alone never selects a paid service.'
               : activeSpec ? `${activeSpec.tagline}${activeSpec.note ? ` · ${activeSpec.note}` : ''}` : `Using ${activeProvider}.`}
           </p>
         </div>
@@ -778,8 +781,13 @@ export function VoiceProviderSection({ kind, fields, changedOnly, env = {}, engi
       {geminiTagsMismatch ? (
         <div className="set-row flex flex-wrap items-center gap-2 bg-ng/10 py-2.5 text-xs text-ng" role="status">
           <AlertTriangle size={14} strokeWidth={1.6} className="shrink-0" />
-          <span className="min-w-0 flex-1">Gemini audio tags only work with <code className="num text-tx">gemini-3.1-flash-tts-preview</code>. Switch Gemini TTS Model below or turn Audio tags off.</span>
-          <button type="button" className="btn !h-6 px-2 text-xs" onClick={() => void store('tts.gemini.model', 'gemini-3.1-flash-tts-preview')}>Switch to Gemini 3.1 TTS</button>
+          <span className="min-w-0 flex-1">
+            Gemini audio tags only work with a Gemini 3.8 or 3.1 TTS model. Switch Gemini TTS Model below or turn Audio tags off.
+            {!geminiOffers38 ? ' This Hermes does not offer a Gemini 3.8 model.' : ''}
+          </span>
+          {geminiOffers38 ? (
+            <button type="button" className="btn !h-6 px-2 text-xs" onClick={() => void store('tts.gemini.model', geminiDefault)}>Switch to Gemini 3.8 TTS</button>
+          ) : null}
         </div>
       ) : null}
 
@@ -873,8 +881,11 @@ export function TtsSubpage({ fields, changedOnly, env: envProp, onEnvUpdate }: {
   const { env, engines, updateEnv } = useVoiceEnv(fields, envProp, onEnvUpdate)
   const ttsProvider = String(fields.find(f => f.key === 'tts.provider')?.value ?? 'edge').toLowerCase()
   const ttsModel = String(fields.find(f => f.key === `tts.${ttsProvider}.model`)?.value ?? '')
+  const geminiDefault = String(fields.find(f => f.key === 'tts.gemini.model')?.fallback ?? '')
   const supportsTags = ttsProvider === 'gemini' || ttsProvider === 'xai'
-  const tagsEnabled = (ttsProvider === 'gemini' && fields.find(f => f.key === 'tts.gemini.audio_tags')?.value === true && ttsModel.toLowerCase().includes('gemini-3.1'))
+  // Gemini 3.8 only inserts momentary <events>; it never rewrites words or delivery.
+  const vocalEvents = ttsProvider === 'gemini' && /gemini-3\.8/i.test(ttsModel || geminiDefault)
+  const tagsEnabled = (ttsProvider === 'gemini' && fields.find(f => f.key === 'tts.gemini.audio_tags')?.value === true && geminiTakesTags(ttsModel, geminiDefault))
     || (ttsProvider === 'xai' && fields.find(f => f.key === 'tts.xai.auto_speech_tags')?.value === true)
   const tagTaskFields = useMemo(() => fields.filter(f => f.known && f.key.startsWith('auxiliary.tts_audio_tags.')), [fields])
   const showTagCard = supportsTags && tagTaskFields.length > 0 && (!changedOnly || tagTaskFields.some(f => f.changed))
@@ -891,7 +902,11 @@ export function TtsSubpage({ fields, changedOnly, env: envProp, onEnvUpdate }: {
                 <span className={`set-chip ${tagsEnabled ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{tagsEnabled ? 'Active' : 'Off · turn Audio tags on above'}</span>
               </div>
               <p className="mt-0.5 text-xs leading-5 text-tx2">
-                Optional <strong>text LLM</strong> (not the TTS audio model above) that rewrites reply scripts with cues like <code className="num text-tx">[laughs]</code> or <code className="num text-tx">[sighs]</code> before speech synthesis. Use a fast model with low or none effort.
+                Optional <strong>text LLM</strong> (not the TTS audio model above) that{' '}
+                {vocalEvents
+                  ? <>adds vocal sounds and pauses like <code className="num text-tx">&lt;laugh&gt;</code> or <code className="num text-tx">&lt;short pause&gt;</code> to reply scripts before speech synthesis. The words stay as they are; tone and pace come from Style, under Advanced.</>
+                  : <>rewrites reply scripts with cues like <code className="num text-tx">[laughs]</code> or <code className="num text-tx">[sighs]</code> before speech synthesis.</>}
+                {' '}Use a fast model with low or none effort.
               </p>
             </div>
           </div>
@@ -1057,8 +1072,10 @@ export function UnifiedSpeechPage({ fields, changedOnly, env: envProp, onEnvUpda
     return v === null || v === undefined || v === '' ? fallback : String(v)
   }
 
+  const localModelField = fields.find(f => f.key === 'stt.local.model')
+  const localModel = String(localModelField?.value || localModelField?.fallback || '')
   const sttProvider = readVal('stt.provider', engines?.stt?.auto || 'automatic').toLowerCase()
-  const sttModel = readVal(sttProvider === 'elevenlabs' ? 'stt.elevenlabs.model_id' : `stt.${sttProvider === 'nous' ? 'openai' : sttProvider}.model`, sttProvider === 'local' ? 'base' : 'auto')
+  const sttModel = readVal(sttProvider === 'elevenlabs' ? 'stt.elevenlabs.model_id' : `stt.${sttProvider === 'nous' ? 'openai' : sttProvider}.model`, sttProvider === 'local' ? localModel : 'auto')
   const voiceChatModel = readVal('auxiliary.voice_chat.model', 'Inherits main model')
   const voiceChatEffort = readVal('auxiliary.voice_chat.reasoning_effort', '')
   const speechTagsModel = readVal('auxiliary.tts_audio_tags.model', 'Inherits main model')
@@ -1067,7 +1084,8 @@ export function UnifiedSpeechPage({ fields, changedOnly, env: envProp, onEnvUpda
   const section = ttsProvider === 'nous' ? 'openai' : ttsProvider
   const ttsModel = readVal(ttsProvider === 'elevenlabs' ? 'tts.elevenlabs.model_id' : `tts.${section}.model`, '')
   const ttsVoice = readVal(`tts.${section}.voice`, readVal(`tts.${section}.voice_id`, ''))
-  const tagsActive = (ttsProvider === 'gemini' && fields.find(f => f.key === 'tts.gemini.audio_tags')?.value === true && ttsModel.toLowerCase().includes('gemini-3.1'))
+  const geminiDefault = String(fields.find(f => f.key === 'tts.gemini.model')?.fallback ?? '')
+  const tagsActive = (ttsProvider === 'gemini' && fields.find(f => f.key === 'tts.gemini.audio_tags')?.value === true && geminiTakesTags(ttsModel, geminiDefault))
     || (ttsProvider === 'xai' && fields.find(f => f.key === 'tts.xai.auto_speech_tags')?.value === true)
   const sttSpec = STT_PROVIDERS.find(p => p.id === sttProvider)
   const sttAvail = sttSpec ? providerAvailability(sttSpec, env, engines, 'stt') : null
@@ -1109,7 +1127,7 @@ export function UnifiedSpeechPage({ fields, changedOnly, env: envProp, onEnvUpda
               <span className={`set-chip ${tagsActive ? 'bg-ps/15 text-ps' : 'bg-sf3 text-tx3'}`}>{tagsActive ? 'Active' : 'Inactive'}</span>
             </div>
             <p className="num mt-1 truncate text-xs text-tx">{speechTagsModel}{speechTagsEffort ? ` · effort ${speechTagsEffort}` : ''}</p>
-            <p className="mt-0.5 text-xs text-tx3">Runs only when Gemini 3.1 or xAI audio tags are On (set low/none effort for speed).</p>
+            <p className="mt-0.5 text-xs text-tx3">Runs only when audio tags are On for Gemini 3.8, Gemini 3.1 or xAI (set low/none effort for speed).</p>
           </div>
           <div className="rounded-md bg-bg3/70 px-3 py-2 shadow-[inset_0_0_0_1px_var(--ln-soft)]">
             <div className="flex items-center justify-between gap-2">

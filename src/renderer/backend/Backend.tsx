@@ -62,6 +62,7 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
   const checkingUpdate = useOps(s => s.checkingUpdate)
   const updateMessage = useOps(s => s.updateMessage)
   const driftNotice = useOps(s => s.driftNotice)
+  const gate = useOps(s => s.gate)
   const checkUpdates = useOps(s => s.checkUpdates)
   const restartingGw = useOps(s => s.restartingGw)
   const setRestartingGw = useOps(s => s.setRestartingGw)
@@ -175,7 +176,7 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
         <ArrowUpCircle size={14} strokeWidth={1.6} className={updateInfo?.update_available ? 'shrink-0 text-ac' : 'shrink-0 text-tx2'} />
         <div className="min-w-0 flex-1">
           <div className="font-medium text-tx">
-            {updateCheckFailed ? 'Update check failed' : updateInfo?.can_apply === false ? 'Externally managed' : updateInfo?.rollback_to ? 'Older release selected' : updateInfo?.held ? 'Holding current build' : updateInfo?.update_available ? 'Hermes update available' : updateInfo ? 'Hermes is up to date' : 'Updates'}
+            {gate ? 'Update waits for Hermes' : updateCheckFailed ? 'Update check failed' : updateInfo?.can_apply === false ? 'Externally managed' : updateInfo?.rollback_to ? 'Older release selected' : updateInfo?.held ? 'Holding current build' : updateInfo?.update_available ? 'Hermes update available' : updateInfo ? 'Hermes is up to date' : 'Updates'}
           </div>
           <div
             className="num truncate text-tx2"
@@ -228,8 +229,8 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
         <div className="float-card-ng flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs" data-workstation-drift>
           <Stethoscope size={14} strokeWidth={1.6} className="shrink-0 text-ng" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-tx">Workstation sync recommended</div>
-            <div className="num truncate text-tx2">Gateway {driftNotice.toSha?.slice(0, 8)} is ahead of this build ({driftNotice.clientSha?.slice(0, 8)})</div>
+            <div className="font-medium text-tx">Different Hermes versions</div>
+            <div className="num truncate text-tx2">Yours is {driftNotice.toSha?.slice(0, 8)}, this build was made with {driftNotice.clientSha?.slice(0, 8)}</div>
           </div>
           <button type="button" className="btn btn-primary !h-6 whitespace-nowrap !px-2 text-xs" onClick={() => { close(); void runWorkstationDoctor(driftNotice) }}>
             Run Doctor
@@ -284,7 +285,7 @@ export function BackendPanel({ close, conn }: { close(): void; conn: ConnStatus 
                 {pulse.hitRatePct}% cache ({pulse.totalHits} {pulse.totalHits === 1 ? 'hit' : 'hits'}{pulse.coalesced > 0 ? ` · ${pulse.coalesced} coalesced` : ''})
               </span>
               {pulse.voice?.lastTranscribeMs !== undefined ? (
-                <span className={`num ${pulse.voice.slowCpuFallback ? 'text-ng' : 'text-ps'}`} title={pulse.voice.slowCpuFallback ? 'Local speech took >550 ms; check GPU CUDA availability' : 'Last speech transcription latency'}>
+                <span className={`num ${pulse.voice.slowCpuFallback ? 'text-ng' : 'text-ps'}`} title={pulse.voice.slowCpuFallback ? 'Local speech took longer than expected for this engine' : 'Last speech transcription latency'}>
                   STT {pulse.voice.lastTranscribeMs}ms{pulse.voice.slowCpuFallback ? ' (slow)' : ''}
                 </span>
               ) : null}

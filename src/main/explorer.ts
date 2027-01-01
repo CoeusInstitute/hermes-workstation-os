@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { decodeMediaUrl, extension, isRunnable, viewerFor } from '../shared/canvasFiles'
-import type { FxDrive, FxFound, FxMenuItem, FxPacked, FxPlaces, FxSize } from '../shared/explorer'
+import type { FxDrive, FxFound, FxMenuItem, FxMini, FxPacked, FxPeek, FxPlaces, FxSize } from '../shared/explorer'
 import type { FxAsk } from './fxHelper'
 import type { FxMenuAsk } from './fxMenu'
 import { showInExplorer } from './picker'
@@ -21,7 +21,9 @@ import { applyChanges, checkChanges, compress, create, extract, localPath, recyc
 
 interface Wait { resolve(value: unknown): void; reject(error: Error): void; part?(value: unknown): void; timer?: ReturnType<typeof setTimeout> }
 interface Helper { child: UtilityProcess; waits: Map<string, Wait> }
-type Seat = 'files' | 'thumb0' | 'thumb1' | 'menu'
+type Seat = 'files' | 'thumb0' | 'thumb1' | 'peek' | 'mini' | 'menu'
+/** The process ended before it answered, so nothing was learnt about the file. */
+class Stopped extends Error { constructor(why: string, readonly closed: boolean) { super(why) } }
 const helpers = new Map<Seat, Helper>()
 
 function helper(seat: Seat): Helper {
@@ -40,14 +42,14 @@ function helper(seat: Seat): Helper {
   made.child.on('exit', () => end(seat, made, 'The file helper stopped. Try again.'))
   return made
 }
-function end(seat: Seat, which: Helper, why: string): void {
+function end(seat: Seat, which: Helper, why: string, closed = false): void {
   if (helpers.get(seat) === which) helpers.delete(seat) // the next call starts a new one
-  for (const wait of which.waits.values()) { clearTimeout(wait.timer); wait.reject(new Error(why)) }
+  for (const wait of which.waits.values()) { clearTimeout(wait.timer); wait.reject(new Stopped(why, closed)) }
   which.waits.clear()
   which.child.kill()
 }
 /** `menu` too only when the app goes: Windows' own Properties and Extract windows live in that process, and the user may have closed the explorer over them. */
-const endAll = (all = true) => { for (const [seat, h] of [...helpers]) if (all || seat !== 'menu') end(seat, h, 'The explorer was closed.') }
+const endAll = (all = true) => { for (const [seat, h] of [...helpers]) if (all || seat !== 'menu') end(seat, h, 'The explorer was closed.', true) }
 
 function call<T>(seat: Seat, ask: (Omit<FxAsk, 'id'> | Omit<FxMenuAsk, 'id'>) & { id?: string }, timeout = 0, part?: (value: unknown) => void): Promise<T> {
   const h = helper(seat)
@@ -87,14 +89,15 @@ export async function thumbResponse(rawUrl: string): Promise<Response> {
   if (![96, 256, 512].includes(px)) return none(400)
   let path: string
   try { path = localPath(decodeMediaUrl(rawUrl.replace('//thumb/', '//local/'))).replace(/\//g, '\\') } catch { return none(403) }
-  const key = `${path}|${px}|${url.searchParams.get('v')}`
+  const app = url.searchParams.get('app') === '1' || ['exe', 'msi', 'lnk'].includes(extension(path))
+  const key = `${path}|${px}|${url.searchParams.get('v')}|${app}`
   const found = cache.get(key)
   if (found !== undefined) { cache.delete(key); cache.set(key, found) } // read: it becomes the newest
   const bmp = found !== undefined ? found : await (async () => {
     for (const wait of [0, 150, 400, 1200]) {
       if (wait) await pause(wait)
-      const got = await turn(seat => call<{ bmp?: Uint8Array; pending?: boolean }>(seat, { op: 'thumb', path, px, icon: ['exe', 'msi', 'lnk'].includes(extension(path)) }, 15_000)).catch(() => ({ pending: false, bmp: undefined }))
-      if (!got) return undefined // let go while it waited: asked again when it is on screen again
+      const got = await turn(seat => call<{ bmp?: Uint8Array; pending?: boolean }>(seat, { op: 'thumb', path, px, icon: app }, 15_000)).catch(e => (e instanceof Stopped && e.closed ? null : { pending: false, bmp: undefined }))
+      if (!got) return undefined // let go while it waited, or the explorer closed: asked again when it is on screen again
       if (got.bmp || !got.pending) { const made = got.bmp ? Buffer.from(got.bmp) : null; keep(key, made); return made }
     }
     return undefined // still being made: not remembered, so the next look asks again
@@ -126,7 +129,17 @@ export function registerExplorerIpc(ipcMain: Electron.IpcMain, getWindow: () => 
   handle('fx:list', (_win, path) => call<FxPacked>('files', { op: 'list', path: folder(path) }, 12_000))
   handle('fx:stamp', async (_win, path) => (await stat(folder(path))).mtimeMs)
   handle('fx:search', (_win, id, root, query, all) => call<void>('files', { id: String(id), op: 'search', path: folder(root), query: String(query ?? ''), all: all === true }, 0, part => send('fx:found', String(id), part as FxFound)))
-  handle('fx:size', (_win, id, path) => call<FxSize>('files', { id: String(id), op: 'size', path: folder(path) }))
+  handle('fx:size', (_win, id, path) => call<FxSize>('files', { id: String(id), op: 'size', path: folder(path) }, 60_000))
+  // A process of its own: a slow folder on screen holds up neither the one being opened nor the thumbnails. Null: Windows does not let us look.
+  handle('fx:peek', (_win, path) => call<FxPeek>('peek', { op: 'peek', path: folder(path) }, 15_000).catch(e => { if (e instanceof Stopped) throw e; return null }))
+  // Reading a file made to be slow must not hold up the app: its own process, a deadline, and one file at a time, so that only the slow one goes without.
+  let line: Promise<unknown> = Promise.resolve()
+  handle('fx:mini', (_win, raw) => {
+    const path = folder(raw)
+    const mine = line.then(() => call<FxMini | null>('mini', { op: 'mini', path }, 5_000)).catch(e => { if (e instanceof Stopped && e.closed) throw e; return null })
+    line = mine.catch(() => undefined)
+    return mine
+  })
   ipcMain.on('fx:stop-search', (event, id) => { theWindow(event); helpers.get('files')?.child.postMessage({ id: String(id), op: 'stop' }) })
 
   // Quitting stops what is being copied or moved and waits for the file in hand, so nothing is left under a half-way name.

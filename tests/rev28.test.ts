@@ -94,8 +94,8 @@ describe('Rev 28 audit remediation pins', () => {
     const extra = read('src/renderer/settings/DesktopExtraPages.tsx')
     expect(extra).toMatch(/checkpointsPrune\(\)/)
     expect(extra).toMatch(/oauthStart\(/)
-    expect(extra).toMatch(/profileActivate\(name\)/)
     expect(extra).toMatch(/pollAction\('backup'/)
+    expect(read('src/renderer/settings/ProfilesSubpage.tsx')).toMatch(/profileActivate\(name\)/)
 
     const mem = read('src/renderer/plugins/MemoryTab.tsx')
     expect(mem).toMatch(/query:\s*q/)

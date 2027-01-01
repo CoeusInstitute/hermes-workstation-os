@@ -3,6 +3,8 @@
  *  Stop took back from Hermes's queue: it is only here, and goes nowhere until it is resumed. */
 export interface QueueEntry {
   id: string; text: string; status: 'sending' | 'queued' | 'unknown' | 'held'
+  /** A skill command of this window: shown under this, while `text` is the expanded body Hermes runs. */
+  label?: string
   /** The images a message of this window carried: Hermes's list does not say, and a held message is sent again with them. */
   images?: Array<{ path: string; mime: string }>
   /** Staged audio/video clip paths (`media.attach`) carried by this queued message so `textOnly` blocks plain steer and Resume re-stages them. */
@@ -14,6 +16,8 @@ export interface QueueEntry {
   /** The execution generation Hermes lists the row under: a lost turn (`unknown`) is acknowledged with its own, not the live one. */
   generation?: number
   canSteer: boolean; canReplace: boolean
+  /** Hermes lists `send_next` for it (`prompt.send_queued_next`); absent from an older gateway. */
+  canSendNext?: boolean
   /** Sent from this window, so a held message of the live turn stands for it; the rest come from Hermes's list. */
   local: boolean
 }
@@ -23,7 +27,7 @@ export interface QueueEntry {
  *  `started` is the entries that began running: a waiting message is shown in the queue only, and gets its place in
  *  the conversation when its turn starts. */
 /** What this window sent behind a reply, by submission id (kept per conversation outside the store: `sentIn` below). */
-export type Sent = ReadonlyMap<string, { images?: QueueEntry['images']; media?: string[]; refs?: string[] }>
+export type Sent = ReadonlyMap<string, { images?: QueueEntry['images']; media?: string[]; refs?: string[]; label?: string }>
 export function applyPending(queue: QueueEntry[], pending: unknown, shown: ReadonlySet<string> = new Set(), sent: Sent = new Map()): { queue: QueueEntry[]; started: QueueEntry[] } {
   if (!Array.isArray(pending)) return { queue, started: [] }
   const idOf = (row: any): string => String(row.input_id ?? row.admission_id)
@@ -31,6 +35,8 @@ export function applyPending(queue: QueueEntry[], pending: unknown, shown: Reado
   const running = new Set<string>()
   for (const row of pending) {
     if (!row || typeof row !== 'object' || typeof row.admission_id !== 'string') continue
+    // Hermes queued it itself (a finished process or sub-agent), or no person may see it: not a message of the user's, waiting or started.
+    if (row.automation === true || row.display_kind) continue
     // A message sent while nothing ran is on screen at once (`shown`: the ids of the messages drawn), and Hermes still
     // lists it as queued for an instant before it starts: it never waited, so it is not an entry.
     if (shown.has(idOf(row)) && !queue.some(e => e.id === idOf(row))) continue
@@ -39,8 +45,8 @@ export function applyPending(queue: QueueEntry[], pending: unknown, shown: Reado
     const controls: unknown[] = Array.isArray(row.controls) ? row.controls : []
     // A conversation left and opened again has an empty queue: what this window sent is known from `sent`.
     const mine = queue.find(e => e.id === idOf(row)), own = sent.get(idOf(row))
-    const images = mine?.images ?? own?.images, media = mine?.media ?? own?.media, refs = mine?.refs ?? own?.refs
-    listed.push({ id: idOf(row), text: String(row.text ?? row.user ?? ''), status: row.status, admissionId: row.admission_id, ...(typeof row.execution_generation === 'number' ? { generation: row.execution_generation } : {}), canSteer: controls.includes('steer'), canReplace: controls.includes('replace'), local: Boolean(mine?.local || own), ...(images ? { images } : {}), ...(media ? { media } : {}), ...(refs ? { refs } : {}) })
+    const images = mine?.images ?? own?.images, media = mine?.media ?? own?.media, refs = mine?.refs ?? own?.refs, label = mine?.label ?? own?.label
+    listed.push({ id: idOf(row), text: String(row.text ?? row.user ?? ''), ...(label ? { label } : {}), status: row.status, admissionId: row.admission_id, ...(typeof row.execution_generation === 'number' ? { generation: row.execution_generation } : {}), canSteer: controls.includes('steer'), canReplace: controls.includes('replace'), ...(controls.includes('send_next') ? { canSendNext: true } : {}), local: Boolean(mine?.local || own), ...(images ? { images } : {}), ...(media ? { media } : {}), ...(refs ? { refs } : {}) })
   }
   // An answer to a send can still be on its way: that entry is not in the list yet.
   const waiting = queue.filter(e => e.status === 'sending' && !listed.some(l => l.id === e.id))
@@ -51,12 +57,12 @@ export function applyPending(queue: QueueEntry[], pending: unknown, shown: Reado
 
 const SENT_KEY = 'hermes-workstation:v1:sent'
 const SENT_SESSIONS = 50
-export type Carried = { images?: QueueEntry['images']; media?: string[]; refs?: string[] }
+export type Carried = { images?: QueueEntry['images']; media?: string[]; refs?: string[]; label?: string }
 const carried = (c: any): Carried => {
   const images = Array.isArray(c?.images) ? c.images.filter((i: any) => i && typeof i.path === 'string' && typeof i.mime === 'string').map((i: any) => ({ path: i.path, mime: i.mime })) : []
   const media = Array.isArray(c?.media) ? c.media.filter((m: unknown) => typeof m === 'string') : []
   const refs = Array.isArray(c?.refs) ? c.refs.filter((r: unknown) => typeof r === 'string') : []
-  return { ...(images.length ? { images } : {}), ...(media.length ? { media } : {}), ...(refs.length ? { refs } : {}) }
+  return { ...(images.length ? { images } : {}), ...(media.length ? { media } : {}), ...(refs.length ? { refs } : {}), ...(typeof c?.label === 'string' ? { label: c.label } : {}) }
 }
 /** What this window sent behind a reply and Hermes may still hold waiting, per conversation and submission id: what each
  *  carried, never its text. Stored so a restart of the window (a release does one) still knows them as its own: Stop holds
@@ -107,13 +113,13 @@ export function heldFor(sessionId: string): QueueEntry[] {
     const images = Array.isArray(e.images) ? e.images.filter((i: any) => i && typeof i.path === 'string' && typeof i.mime === 'string').map((i: any) => ({ path: i.path, mime: i.mime })) : []
     const media = Array.isArray(e.media) ? e.media.filter((m: unknown) => typeof m === 'string') : []
     const refs = Array.isArray(e.refs) ? e.refs.filter((r: unknown) => typeof r === 'string') : []
-    return { id: e.id, text: e.text, status: 'held' as const, canSteer: false, canReplace: false, local: true, ...(images.length ? { images } : {}), ...(media.length ? { media } : {}), ...(refs.length ? { refs } : {}) }
+    return { id: e.id, text: e.text, ...(typeof e.label === 'string' ? { label: e.label } : {}), status: 'held' as const, canSteer: false, canReplace: false, local: true, ...(images.length ? { images } : {}), ...(media.length ? { media } : {}), ...(refs.length ? { refs } : {}) }
   })
 }
 export function keepHeld(sessionId: string, queue: QueueEntry[]): void {
   try {
     const all = readHeld()
-    const held = queue.filter(e => e.status === 'held').map(({ id, text, images, refs }) => ({ id, text, ...(images?.length ? { images } : {}), ...(refs?.length ? { refs } : {}) }))
+    const held = queue.filter(e => e.status === 'held').map(({ id, text, label, images, refs }) => ({ id, text, ...(label ? { label } : {}), ...(images?.length ? { images } : {}), ...(refs?.length ? { refs } : {}) }))
     if (held.length) all[sessionId] = held; else delete all[sessionId]
     localStorage.setItem(HELD_KEY, JSON.stringify(all))
   } catch { /* a blocked store loses them only at a reload */ }

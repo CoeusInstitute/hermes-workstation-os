@@ -30,6 +30,15 @@ export function withLiveSubs(rows: SubRow[], active: ActiveSub[]): SubRow[] {
   }))]
 }
 
+/** "2 of 3 done · 1 running · 1 waiting" over a fan-out, counted as native Desktop's delegate card does (a failed child is
+ *  done too: its orb says it failed); nothing for a single child. */
+export function subSummary(subs: ReadonlyArray<Pick<SubRow, 'status'>>): string {
+  if (subs.length < 2) return ''
+  const running = subs.filter(s => s.status === 'running').length
+  const waiting = subs.filter(s => s.status === 'queued').length
+  return [`${subs.length - running - waiting} of ${subs.length} done`, running ? `${running} running` : '', waiting ? `${waiting} waiting` : ''].filter(Boolean).join(' · ')
+}
+
 export function useSubs(): SubRow[] {
   const rows = useChat(s => s.turn.subs)
   const sessionId = useChat(s => s.sessionId)

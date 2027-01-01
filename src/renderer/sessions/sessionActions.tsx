@@ -16,15 +16,25 @@ import { applyToSession, checkTitle, type MutateAction, terminalCommand } from '
 import { useSessions } from './useSessions'
 
 const toast = (text: string) => window.dispatchEvent(new CustomEvent('hw:toast', { detail: text }))
+const gatewayRequest = async <T,>(method: string, params: Record<string, unknown>): Promise<T> => {
+  try { return await window.gw.request<T>(method, params) } catch (error) { throw parseGatewayError(error) }
+}
+
+/** Tells Hermes a conversation was read, or marks it unread, for every device. Never attaches (reading must not): an unknown revision is guessed, and
+ *  the refusal brings the right one. `atOnce` (the user's own click) changes the row before Hermes answers, and a write that fails puts Hermes's answer back. The automatic report leaves the row alone:
+ *  changed and put back, it would look newly unread and be reported again without end. */
+export async function shareRead(row: SessionRow, read: boolean, atOnce: boolean): Promise<void> {
+  const live = liveStores().map(s => s.getState()).find(s => s.sessionId === row.session_id)
+  // shortcut: a list already on its way when this lands shows the old state until the next one; guard the row for a few seconds if that is ever seen.
+  if (atOnce) useSessions.setState(s => ({ rows: s.rows.map(r => (r.session_id === row.session_id ? { ...r, unread: !read, last_read_at: read ? Date.now() / 1000 : 0 } : r)) }))
+  try { await applyToSession(gatewayRequest, row.session_id, read ? 'read' : 'unread', { known: live?.revision ?? 0 }) } catch (error) { if (atOnce) void useSessions.getState().load(); throw error }
+}
 
 /** Runs a revision/generation-fenced gateway mutation on a session (pin, rename, branch, archive, delete) and syncs UI state across right column + beside panes. */
 export async function mutateSession(row: SessionRow, action: MutateAction, title?: string): Promise<void> {
   // Look up fences across all live stores (right column + beside panes) so mutating a beside-pane session never triggers a redundant `session.resume`.
   const live = liveStores().map(s => s.getState()).find(s => s.sessionId === row.session_id)
-  const request = async <T,>(method: string, params: Record<string, unknown>): Promise<T> => {
-    try { return await window.gw.request<T>(method, params) } catch (error) { throw parseGatewayError(error) }
-  }
-  const done = await applyToSession(request, row.session_id, action, {
+  const done = await applyToSession(gatewayRequest, row.session_id, action, {
     title,
     known: live?.revision ?? undefined,
     generation: live?.generation ?? undefined

@@ -238,7 +238,7 @@ export function FastVoiceControlCard() {
       <div className="set-row grid grid-cols-1 gap-2 sm:grid-cols-2">
         {([
           ['deepUseSessionModel', 'Deep voice turns use selected session model', 'Keeps full reasoning quality instead of downgrading to the smaller auxiliary voice model.'],
-          ['prewarmOnStart', 'Pre-warm local GPU speech on startup', 'Loads local Whisper onto your GPU in the background so your first command is instant.'],
+          ['prewarmOnStart', 'Pre-warm local speech on startup', 'Loads the local speech engine in the background so your first command is instant.'],
           ['keepMicHot', 'Keep microphone hot while armed', 'Cuts microphone open latency at the cost of keeping the Windows taskbar mic indicator visible.'],
           ['privacyPaused', 'Privacy pause (block page reads)', 'Prevents Quick Answer from reading active browser page excerpts on sensitive tabs.']
         ] as const).map(([key, label, desc]) => {
@@ -296,12 +296,12 @@ export function FastVoiceControlCard() {
       <div className="set-row flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-[200px] flex-1">
           <div className="text-xs font-medium text-tx">Personal vocabulary hints</div>
-          <p className="text-xs text-tx3">Restore the default Hermes proper-noun vocabulary hints (Hermes, Workstation, Obsidian, OpenRouter, PowerShell, etc.) in local Whisper.</p>
+          <p className="text-xs text-tx3">Restore the default Hermes proper-noun vocabulary hints (Hermes, Workstation, Obsidian, OpenRouter, PowerShell, etc.) in the local speech engine.</p>
         </div>
         <button
           type="button"
           className={`btn btn-quiet !h-7 px-2.5 text-xs ${twoClick.armed === 'restore-vocab' ? '!text-rk' : ''}`}
-          title={twoClick.armed === 'restore-vocab' ? 'Click again to overwrite stt.local.initial_prompt with the recommended vocabulary list.' : 'Restore recommended proper-noun hints in local Whisper. Takes a second click.'}
+          title={twoClick.armed === 'restore-vocab' ? 'Click again to overwrite stt.local.initial_prompt with the recommended vocabulary list.' : 'Restore recommended proper-noun hints in the local speech engine. Takes a second click.'}
           onClick={() => {
             if (!twoClick.confirm('restore-vocab')) return
             void useSettings.getState().set('stt.local.initial_prompt', DEFAULT_PERSONAL_VOCABULARY).then(() => {

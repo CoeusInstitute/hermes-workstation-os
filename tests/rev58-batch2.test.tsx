@@ -141,7 +141,7 @@ describe('rev 58 batch 2: slash command filtering and native /compact, /compress
       '/memory-graph': { slash_exec: false }
     }
     expect(isRunnableSlash('/status', commands, OWN_SLASH_NAMES)).toBe(true)
-    expect(isRunnableSlash('/model', commands, OWN_SLASH_NAMES)).toBe(false)
+    expect(isRunnableSlash('/model', commands, OWN_SLASH_NAMES)).toBe(true)
     expect(isRunnableSlash('exit', commands, OWN_SLASH_NAMES)).toBe(false)
     expect(isRunnableSlash('/MEMORY_GRAPH', commands, OWN_SLASH_NAMES)).toBe(false)
     // Locally handled commands stay runnable even though gateway marks slash_exec: false.
@@ -163,7 +163,7 @@ describe('rev 58 batch 2: slash command filtering and native /compact, /compress
       ['/reset', 'Reset chat'],
       ['/model', 'Switch model']
     ]
-    expect(filterRunnableCommands(pairs, commands, OWN_SLASH_NAMES).map(x => x.cmd)).toEqual(['/status', '/compact', '/reset'])
+    expect(filterRunnableCommands(pairs, commands, OWN_SLASH_NAMES).map(x => x.cmd)).toEqual(['/status', '/compact', '/reset', '/model'])
   })
 
   it('runs /compact, /reset, /s locally and guards /compact notice across session switch', async () => {

@@ -98,6 +98,8 @@ describe('Kanban shared workflow & board helpers', () => {
     expect(cardNote(makeTask({ status: 'running', last_heartbeat_at: now - 30, current_run_started_at: now - 600 }), ctx)).toMatchObject({ tone: 'ps', text: 'Working for 10m' })
     expect(cardNote(makeTask({ status: 'running', last_heartbeat_at: now - 200 }), ctx)).toMatchObject({ tone: 'ng', text: 'No signal for 3m' })
     expect(cardNote(makeTask({ status: 'blocked', block_kind: 'needs_input', latest_summary: 'Which one?' }), ctx)).toMatchObject({ tone: 'rk', text: 'Needs your answer', detail: 'Which one?' })
+    expect(cardNote(makeTask({ status: 'triage' }), ctx)).toMatchObject({ text: 'Hermes plans and starts this next', quiet: true })
+    expect(cardNote(makeTask({ status: 'triage', block_recurrences: 2 }), ctx)).toEqual({ text: 'Blocked again for the same reason, waiting for you', tone: 'rk', detail: undefined })
     expect(cardNote(makeTask({ status: 'todo', link_counts: { parents: 2, children: 0 } }), ctx).text).toBe('Waits for 2 other cards')
     expect(cardNote(makeTask({ status: 'scheduled', latest_summary: 'On hold until started by hand' }), ctx)).toEqual({ text: 'On hold until you start it' })
   })
@@ -164,6 +166,7 @@ describe('Kanban shared workflow & board helpers', () => {
     expect(filterAndSortBoard(wire, DEFAULT_KANBAN_FILTERS).find(c => c.status === 'triage')?.count).toBe(1)
     expect(eventProse({ id: 1, task_id: 't_1', kind: 'status', payload: { status: 'ready', requested_status: 'ready' }, created_at: 1 })).toBe('Moved to Ready')
     expect(eventProse({ id: 2, task_id: 't_1', kind: 'heartbeat', payload: null, created_at: 1 })).toBe('Heartbeat')
+    expect(eventProse({ id: 3, task_id: 't_1', kind: 'completed', payload: { summary: 'Report written', missing_artifacts: ['report.pdf'] }, created_at: 1 })).toBe('Finished: Report written (file not found: report.pdf)')
 
     const board = makeBoard([makeTask({ id: 't_99', title: 'Audit gateway', status: 'blocked', block_kind: 'capability', priority: 2 })])
     const detail: KanbanTaskDetail = {

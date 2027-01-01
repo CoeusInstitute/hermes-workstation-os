@@ -130,7 +130,8 @@ describe('rev 51 B, tab icons before the page loads', () => {
 
   it('persistableFavicon keeps https and loopback addresses of at most 2,048 characters and never a data: address', () => {
     expect(persistableFavicon('https://example.com/favicon.ico')).toBe('https://example.com/favicon.ico')
-    expect(persistableFavicon('http://127.0.0.1:3000/f.ico')).toBe('http://127.0.0.1:3000/f.ico')
+    expect(persistableFavicon('http://127.0.0.1:3000/f.ico', 'http://127.0.0.1:3000/')).toBe('http://127.0.0.1:3000/f.ico')
+    expect(persistableFavicon('http://127.0.0.1:3000/f.ico')).toBeUndefined()
     expect(persistableFavicon('data:image/png;base64,AAAA')).toBeUndefined()
     expect(persistableFavicon('http://example.com/f.ico')).toBeUndefined()
     expect(persistableFavicon(`https://example.com/${'a'.repeat(2048)}`)).toBeUndefined()

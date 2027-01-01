@@ -8,6 +8,7 @@ import { hostOf, loginMatches } from '../../shared/loginFill'
 import { Orb } from '../context/Orb'
 import { GlassSelect } from '../ui/GlassSelect'
 import { Menu } from '../ui/Menu'
+import { Modal } from '../ui/Modal'
 import { setTabSleepHold } from './activated'
 import { AnnotateCard, AnnotateControls } from './AnnotateUI'
 import { bookmarkKey, useBookmarks } from './bookmarks'
@@ -51,6 +52,7 @@ export function nextZoomPercent(currentPct: number, mode: 'in' | 'out' | 'reset'
 
 const LOADABLE = /^(https?|file|about):/i
 const VALID_SECTIONS = new Set<DockSection>(['bookmarks', 'logins', 'history', 'downloads', 'console'])
+type PendingLeave = { kind: 'load'; url: string } | { kind: 'reload' } | { kind: 'back' } | { kind: 'forward' } | null
 
 export function toUrl(text: string): string {
   const t = text.trim()
@@ -86,6 +88,9 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   }
   const [ready, setReady] = useState(false)
   const [contentsId, setContentsId] = useState<number | null>(null)
+  const contentsIdRef = useRef<number | null>(null)
+  const [leaveAsk, setLeaveAsk] = useState<{ contentsId: number; url: string; again: boolean } | null>(null)
+  const pendingLeaveRef = useRef<PendingLeave>(null)
   const [nav, setNav] = useState({ back: false, forward: false })
   const [hoverUrl, setHoverUrl] = useState('')
   const [zoomPct, setZoomPct] = useState(100)
@@ -474,7 +479,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     const onReady = () => {
       setReady(true)
       setHoverUrl('')
-      try { setContentsId(wv.getWebContentsId()) } catch { /* ignore */ }
+      try { const cid = wv.getWebContentsId(); contentsIdRef.current = cid; setContentsId(cid) } catch { /* ignore */ }
       sync()
       syncZoom()
       finishLoad(false)
@@ -535,6 +540,8 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       if (e.url.startsWith('chrome-error://')) return
       committedNavRef.current = true
       failedNavRef.current = false
+      setLeaveAsk(null)
+      pendingLeaveRef.current = null
       visit(e.url, true)
       setFailure(null)
       setHoverUrl('')
@@ -553,7 +560,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       } catch { /* ignore */ }
     }
     const onFavicon = (e: Electron.PageFaviconUpdatedEvent) => {
-      const best = pickBestFavicon(e.favicons)
+      const best = pickBestFavicon(e.favicons, safeUrl() || pageUrlRef.current)
       if (best) {
         patch(id, { favicon: best })
         try { rememberFavicon(hostOf(wv.getURL()), best) } catch { /* page already gone */ }
@@ -586,6 +593,9 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       inspectSeqRef.current += 1
       setReady(false)
       setContentsId(null)
+      contentsIdRef.current = null
+      setLeaveAsk(null)
+      pendingLeaveRef.current = null
       setHoverUrl('')
       wv.removeEventListener('did-start-navigation', onStartNav)
       wv.removeEventListener('did-redirect-navigation', onRedirect)
@@ -627,12 +637,14 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       return
     }
     startLoad(url)
+    pendingLeaveRef.current = { kind: 'load', url }
     try { wv.loadURL(url).catch(() => {}) } catch { wv.setAttribute('src', url) } // aborted loads (a redirect, a stop) reject; nothing to report
   }, [startLoad, resetRetryState])
 
   const reloadPage = useCallback(() => {
     const wv = webview.current
     if (!wv) return
+    pendingLeaveRef.current = { kind: 'reload' }
     resetRetryState()
     const cur = (() => { try { return wv.getURL() } catch { return '' } })()
     const pending = loadingUrlRef.current
@@ -669,9 +681,54 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
   const goBackPage = useCallback(() => {
     const wv = webview.current
     if (!wv || !nav.back) return
+    pendingLeaveRef.current = { kind: 'back' }
     // Let did-start-navigation / did-navigate clear `failure` atomically so Chromium's chrome-error:// page never flashes.
     try { wv.goBack() } catch { /* ignore */ }
   }, [nav.back])
+
+  const stayOnPage = () => {
+    resetRetryState()
+    pendingLeaveRef.current = null
+    setLeaveAsk(null)
+    loadingUrlRef.current = null
+    setLoadingUrl(null)
+    setFailure(null)
+    committedNavRef.current = true
+    try { setField(blankToEmpty(webview.current?.getURL() || pageUrlRef.current)) } catch { setField(blankToEmpty(pageUrlRef.current)) }
+  }
+
+  /** After Leave: let this one unload through and do the action again once. Where nothing says what the page was about to open, the next press goes through instead. */
+  const repeatLeave = (ask: { contentsId: number; url: string }) => {
+    const pending = pendingLeaveRef.current
+    pendingLeaveRef.current = null
+    setLeaveAsk(null)
+    const repeat = () => {
+      const wv = webview.current
+      if (!wv) return
+      if (pending?.kind === 'load') { load(pending.url); return }
+      if (pending?.kind === 'reload') { try { wv.reload() } catch { /* ignore */ }; return }
+      if (pending?.kind === 'back') { try { wv.goBack() } catch { /* ignore */ }; return }
+      if (pending?.kind === 'forward') { try { wv.goForward() } catch { /* ignore */ }; return }
+      try { void wv.loadURL(ask.url).catch(() => {}) } catch { /* ignore */ }
+    }
+    if (!pending && !ask.url) { void window.shell.allowLeave?.(ask.contentsId, true); return }
+    const allowed = window.shell.allowLeave?.(ask.contentsId)
+    if (allowed) void allowed.then(repeat, repeat)
+    else repeat()
+  }
+  const repeatLeaveRef = useRef(repeatLeave)
+  repeatLeaveRef.current = repeatLeave
+
+  // A page's own beforeunload question: the agent's navigation goes on by itself; the user is asked.
+  useEffect(() => {
+    const off = window.shell.onLeaveQuestion?.(question => {
+      if (question.contentsId !== contentsIdRef.current) return
+      // Only while Hermes drives the page (the shield keeps every other click out then), not for the minute after it read it.
+      if (getAgentUseSnapshot()[id]?.mode === 'drive') { repeatLeaveRef.current(question); return }
+      setLeaveAsk({ ...question, again: !question.url && !pendingLeaveRef.current })
+    })
+    return () => off?.()
+  }, [id])
 
   const updateSuggestRect = useCallback(() => {
     const el = input.current
@@ -708,7 +765,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
       else if (key === 'l' && !mail) focusAddress()
       else if (key === 'r' && (ready || Boolean(failure))) reloadPage()
       else if (key === 'alt+left' && ready && nav.back) goBackPage()
-      else if (key === 'alt+right' && ready && nav.forward) webview.current?.goForward()
+      else if (key === 'alt+right' && ready && nav.forward) { pendingLeaveRef.current = { kind: 'forward' }; webview.current?.goForward() }
       else if (key === 'zoom+') applyZoom('in')
       else if (key === 'zoom-') applyZoom('out')
       else if (key === 'zoom0') applyZoom('reset')
@@ -848,6 +905,7 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
     if (next === profile || mail) return
     initialSrc.current = pageUrl || 'about:blank'
     setReady(false)
+    contentsIdRef.current = null
     setContentsId(null)
     setHoverUrl('')
     useTabs.getState().patchTab(id, { profile: next })
@@ -1392,6 +1450,25 @@ export function BrowserTab({ tab, active }: { tab: Extract<Tab, { kind: 'web' | 
             onSave={andFlush => void annotate.saveDraft(andFlush)}
             onCancel={() => void annotate.cancelDraft()}
           />
+        ) : null}
+        {leaveAsk ? (
+          <Modal
+            title="Leave this page?"
+            subtitle="Unsaved text"
+            ariaLabel="Leave this page?"
+            icon={<AlertTriangle size={15} strokeWidth={1.6} />}
+            scrimClass="absolute inset-0 z-40"
+            widthClass="w-[min(410px,92%)]"
+            onClose={stayOnPage}
+            footer={
+              <>
+                <button type="button" className="btn btn-secondary" autoFocus onClick={stayOnPage}>Stay</button>
+                <button type="button" className="btn btn-danger" onClick={() => repeatLeaveRef.current(leaveAsk)}>Leave</button>
+              </>
+            }
+          >
+            <p className="text-tx2">Your text on this page will be lost if you leave.{leaveAsk.again ? ' Press Leave, then press the button on the page again.' : ''}</p>
+          </Modal>
         ) : null}
         {agentControlling ? (
           <div

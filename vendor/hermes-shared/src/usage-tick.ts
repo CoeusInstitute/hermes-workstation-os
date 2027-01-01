@@ -1,5 +1,5 @@
 // @ts-nocheck
-import type { PlanGauge, SessionStats, SessionUsagePayload, Usage } from './gateway-contract.generated.js'
+import type { PlanGauge, PromptCacheMiss, SessionStats, SessionUsagePayload, Usage } from './gateway-contract.generated.js'
 
 /** The owner's `session.usage` tick (`SessionUsagePayload`, canonical counters at the top level or the classic sidecar ticker's nested `usage`) or its `session.stats` reply (`SessionStats`). */
 export type UsageTickPayload = SessionStats | SessionUsagePayload
@@ -10,6 +10,7 @@ export interface TickUsage {
   avg_latency_s?: number
   avg_tps?: number
   cache_hit_pct?: number
+  cache_miss?: PromptCacheMiss
   cache_warm_until?: number
   calls: number
   completion: number
@@ -141,6 +142,10 @@ export function usageFromTick<Nested = Usage>(
     derived.cache_warm_until = warmUntil
   }
 
+  if (payload.prompt_cache_miss) {
+    derived.cache_miss = payload.prompt_cache_miss
+  }
+
   if (Object.keys(derived).length === 0) {
     return undefined
   }
@@ -152,6 +157,7 @@ export function usageFromTick<Nested = Usage>(
 export function mergeUsage<
   P extends object,
   N extends {
+    cache_miss?: unknown
     cache_warm_until?: unknown
     calls?: number
     compressions?: unknown
@@ -162,7 +168,7 @@ export function mergeUsage<
   const merged = { ...previous, ...next }
 
   if (next?.calls !== undefined) {
-    for (const key of ['plan_gauge', 'cache_warm_until'] as const) {
+    for (const key of ['plan_gauge', 'cache_warm_until', 'cache_miss'] as const) {
       if (next[key] == null) {
         delete (merged as Record<string, unknown>)[key]
       }

@@ -10,8 +10,8 @@ import { useModalDrag } from '../ui/Modal'
 import { getCachedPreview, rememberPreview } from '../ui/previewCache'
 import { TerminalSpinner } from '../ui/TerminalLoader'
 import { FileIcon, type FileTone, fileTypeMeta } from '../viewport/fileIcon'
-import { openFile } from '../viewport/useTabs'
 import { useFolds } from './folds'
+import { openChatFile, otherMachine, useElsewhere } from './remoteFile'
 
 /** Hover delay before opening the side file preview pane (0.4 seconds). */
 export const PREVIEW_HOVER_MS = 400
@@ -173,7 +173,8 @@ function SessionFileRow({
   const meta = fileTypeMeta(file.path)
   const [imgState, setImgState] = useState<'media' | 'thumb' | 'broken'>('media')
   const isImage = meta.viewer === 'image'
-  const mediaSrc = isImage ? mediaUrl(file.path) : undefined
+  const remote = useElsewhere(s => s.name)
+  const mediaSrc = isImage && !remote ? mediaUrl(file.path) : undefined
   const imgSrc = imgState === 'media' ? mediaSrc : imgState === 'thumb' ? file.thumb : undefined
 
   return (
@@ -286,6 +287,7 @@ export function SessionFilesPanel({ files, onContextMenu }: {
 
   const handleHoverStart = useCallback((file: SessionFile) => {
     clearTimers()
+    if (otherMachine()) return // a preview would read this computer's file of the same path
     openTimer.current = window.setTimeout(() => {
       openTimer.current = 0
       const place = measurePlacement()
@@ -325,7 +327,7 @@ export function SessionFilesPanel({ files, onContextMenu }: {
 
   const handleOpen = useCallback((path: string) => {
     closePreviewNow()
-    openFile(path)
+    openChatFile(path)
   }, [closePreviewNow])
 
   const handleContextMenu = useCallback((target: LinkMenuTarget, e: React.MouseEvent) => {

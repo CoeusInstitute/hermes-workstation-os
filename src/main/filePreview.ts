@@ -28,11 +28,12 @@ const MAX_FULL_TOTAL_BYTES = 24 * 1024 * 1024
 const MAX_ARCHIVE_MEDIA_BYTES = 40 * 1024 * 1024
 const MAX_ZIP_CD_BYTES = 4 * 1024 * 1024
 const EMU_PER_PT = 12_700
+const DECK_PARTS = /^ppt\/(?:presentation\.xml|_rels\/|slides\/|notesSlides\/)/i
 
 const MD_EXT = new Set(['md', 'mdx', 'markdown'])
 const CSV_EXT = new Set(['csv', 'tsv'])
 const OFFICE_EXT = new Set(['docx', 'pptx', 'ppsx', 'xlsx'])
-const maxZip = (ext: string): number => (viewerFor(`x.${ext}`) === 'slides' ? MAX_SLIDES_ZIP_BYTES : MAX_OFFICE_ZIP_BYTES)
+export const maxZip = (ext: string): number => (viewerFor(`x.${ext}`) === 'slides' ? MAX_SLIDES_ZIP_BYTES : MAX_OFFICE_ZIP_BYTES)
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 const openedOfficeFiles = new Set<string>()
@@ -104,15 +105,15 @@ function readZipBuffers(buf: Buffer, match: (name: string) => boolean, maxEntryB
   return out
 }
 
-function readZipEntries(buf: Buffer, match: (name: string) => boolean, maxEntryBytes: number, maxTotalBytes = MAX_FULL_TOTAL_BYTES): Map<string, string> {
+export function readZipEntries(buf: Buffer, match: (name: string) => boolean, maxEntryBytes: number, maxTotalBytes = MAX_FULL_TOTAL_BYTES): Map<string, string> {
   const raw = readZipBuffers(buf, match, maxEntryBytes, maxTotalBytes)
   const out = new Map<string, string>()
   for (const [k, v] of raw) out.set(k, v.toString('utf8'))
   return out
 }
 
-/** A deck without its pictures: the slide text through the file handle, packed as a small ZIP that lists every entry, so a deck of hundreds of MB is never read whole. */
-async function readDeck(real: string, size: number): Promise<Buffer> {
+/** An Office file without its pictures: the parts that `want` names through the file handle, packed as a small ZIP that lists every entry, so a deck of hundreds of MB is never read whole. */
+export async function readOfficeParts(real: string, size: number, want: RegExp): Promise<Buffer> {
   const none = Buffer.alloc(0)
   if (size < 22) return none
   const fh = await open(real, 'r')
@@ -131,7 +132,7 @@ async function readDeck(real: string, size: number): Promise<Buffer> {
       const name = cd.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
       pos += 46 + nameLen + cd.readUInt16LE(pos + 30) + cd.readUInt16LE(pos + 32)
       cd.writeUInt32LE(0xffffffff, here + 42) // named only, unless it is packed below
-      if (!/^ppt\/(?:presentation\.xml|_rels\/|slides\/|notesSlides\/)/i.test(name) || comp > MAX_FULL_ENTRY_BYTES || length + comp > MAX_FULL_TOTAL_BYTES || local + 30 > size) continue
+      if (!want.test(name) || comp > MAX_FULL_ENTRY_BYTES || length + comp > MAX_FULL_TOTAL_BYTES || local + 30 > size) continue
       const head = Buffer.alloc(30)
       await fh.read(head, 0, 30, local)
       const from = local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28)
@@ -291,7 +292,7 @@ export function scanXmlChildren(xml: string, tag: string): Array<{ start: number
   return out
 }
 
-function parseRels(xml: string | undefined, baseDir: string): Map<string, { target: string; type: string }> {
+export function parseRels(xml: string | undefined, baseDir: string): Map<string, { target: string; type: string }> {
   const map = new Map<string, { target: string; type: string }>()
   if (!xml) return map
   for (const m of xml.matchAll(/<Relationship\b([^>]*)\/?>/gi)) {
@@ -882,7 +883,7 @@ export async function readFilePreview(rawPath: unknown, mode: FilePreviewMode = 
     if (info.size > maxZip(ext)) {
       throw new Error(`This Office file is larger than ${maxZip(ext) / 1024 / 1024} MB. Open it in its desktop app.`)
     }
-    const buf = viewer === 'slides' ? await readDeck(real, info.size) : await readFile(real)
+    const buf = viewer === 'slides' ? await readOfficeParts(real, info.size, DECK_PARTS) : await readFile(real)
     if (ext === 'docx') {
       if (safeMode === 'full' && !hermesOwned) openedOfficeFiles.add(officeKey(real))
       const parsed = parseDocx(buf, safeMode)

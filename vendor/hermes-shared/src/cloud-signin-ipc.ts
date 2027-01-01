@@ -26,6 +26,7 @@ export interface CloudSignInIpcFacts {
 export type HermesIpcResult<T> =
   | { hermesIpc: 'transfer-target-changed' }
   | { facts: CloudSignInIpcFacts; hermesIpc: 'cloud-signin' }
+  | { hermesIpc: 'gateway-reauth'; message: string }
   | { hermesIpc: 'not-found'; message: string }
   | { hermesIpc: 'ok'; value: T }
 
@@ -40,6 +41,12 @@ export interface CloudSignInIpcRejection {
 
 export function ipcOk<T>(value: T): HermesIpcResult<T> {
   return { hermesIpc: 'ok', value }
+}
+
+/** The gateway rejected the OAuth session; only a new sign-in ends it. Carried as a variant because an
+ *  Error's `needsOauthLogin` does not survive the invoke. */
+export function ipcGatewayReauth(message: string): HermesIpcResult<never> {
+  return { hermesIpc: 'gateway-reauth', message }
 }
 
 export function ipcNotFound(message: string): HermesIpcResult<never> {
@@ -85,6 +92,12 @@ export function unwrapCloudSignInIpc<T>(result: HermesIpcResult<T>): T {
 
   if (result.hermesIpc === 'transfer-target-changed') {
     throw result
+  }
+
+  if (result.hermesIpc === 'gateway-reauth') {
+    // A plain object, like the cloud refusal: an Error's own fields do not cross contextBridge, and
+    // `isGatewayReauthRequired` reads `needsOauthLogin` off any object.
+    throw { message: result.message, name: 'GatewayReauthRequiredError', needsOauthLogin: true }
   }
 
   const rejection: CloudSignInIpcRejection = {

@@ -46,6 +46,8 @@ describe('platform model lists', () => {
     // Hermes features claude-fable-5.2 for OpenRouter, so it leads; the rest keep the catalogue order.
     expect(rows.map(r => r.id)).toEqual(['anthropic/claude-fable-5.2', 'deepseek/deepseek-v4.1-flash-1017', 'z-ai/glm-5.3-flash', 'openrouter/pareto-code'])
     expect(rows[1]).toMatchObject({ vendor: 'deepseek', price: '$0.15–$0.3 / $0.6–$1.2', policy: true })
+    const almost = modelRows(openrouter, { ...catalog, models: [{ ...catalog.models[1], context: 999_900 }] })[0]
+    expect(almost.hint).toContain('1M context') // it read "1000k"
     expect(rows[0]).toMatchObject({ price: '$8 / $40', policy: false })
     expect(rows[3].price).toBe('free')
   })

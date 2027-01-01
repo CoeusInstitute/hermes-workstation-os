@@ -199,6 +199,22 @@ describe('rev 69: Hold Left Alt push-to-talk & Voice popup menu (adversarial edg
     expect(screen.queryByText(/Release L-Alt/i)).toBeNull()
   })
 
+  it('Esc while holding throws the recording away: nothing is read, nothing is sent', async () => {
+    const sendSpy = vi.fn().mockResolvedValue(undefined)
+    useChat.setState({ send: sendSpy as never })
+    render(createElement(Composer))
+    const textarea = screen.getByRole('textbox', { name: 'Message' })
+    textarea.focus()
+    fireEvent.keyDown(textarea, { key: 'Alt', code: 'AltLeft', altKey: true })
+    await waitMs(PTT_HOLD_DELAY_MS + 40)
+    await waitFor(() => expect(screen.getByText(/Release L-Alt/i)).toBeTruthy())
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Escape', code: 'Escape', altKey: true }) })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Alt', code: 'AltLeft' }) })
+    await waitMs(60)
+    expect(window.voice.transcribe).not.toHaveBeenCalled()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
   it('Alt+Tab (blur), Alt+key combo, and quick tap never open mic, never transcribe, and never arm pttSpeech', async () => {
     const sendSpy = vi.fn().mockResolvedValue(undefined)
     useChat.setState({ send: sendSpy as never })

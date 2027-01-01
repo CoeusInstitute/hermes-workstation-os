@@ -28,12 +28,12 @@ Auto-updated index of web clips, highlights, links, and excerpts captured from H
 
 const clipQueue = serialQueue()
 
-export const defaultNotesVaultDir = (): string => {
+export const defaultNotesVaultDir = (home: string = homedir()): string => {
   const override = process.env.HERMES_WORKSTATION_NOTES_VAULT?.trim()
   if (override) return override
-  const oneDriveDocs = join(homedir(), 'OneDrive', 'Documents')
-  if (existsSync(oneDriveDocs)) return join(oneDriveDocs, 'Notes-Vault')
-  return join(homedir(), 'Documents', 'Notes-Vault')
+  const oneDrive = join(home, 'OneDrive', 'Documents')
+  // An existing vault at the OneDrive place is kept; a machine without OneDrive uses Documents.
+  return join(existsSync(oneDrive) ? oneDrive : join(home, 'Documents'), 'Notes-Vault')
 }
 
 let customVaultDir: string | null = null

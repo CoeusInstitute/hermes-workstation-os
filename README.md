@@ -5,7 +5,7 @@
 <a href="https://hermes-workstation.app"><b>hermes-workstation.app</b></a> &nbsp;·&nbsp; <a href="https://hermes-workstation.app/#walkthrough">Watch the 20 minute walkthrough</a> &nbsp;·&nbsp; <a href="#easy-install">Install</a>
 </p>
 <p align="center">
-<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.1.7-8f6b2c?labelColor=1c1a19" alt="Version 1.1.7"></a>
+<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.1.8-8f6b2c?labelColor=1c1a19" alt="Version 1.1.8"></a>
 <a href="#what-it-needs"><img src="https://img.shields.io/badge/Windows%2011-x64-8f6b2c?labelColor=1c1a19" alt="Windows 11, x64"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-8f6b2c?labelColor=1c1a19" alt="License: MITNC-1.0"></a>
 </p>
@@ -22,8 +22,8 @@ already have and shares its sessions, skills and settings.
 
 <p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/loops/explorer.jpg"><img src="docs/images/loops/explorer.webp" width="100%" alt="The file explorer: browsing photographs with a preview, searching by size, cropping a picture, then applying a list of changes that Hermes proposed"></picture></p>
 
-**Everything you open a folder for** is in one floating window: tabs, two panes, thumbnails, and a preview that can edit.
-Crop, resize or convert a picture and the original stays as it was.
+**Everything you open a folder for** is in one floating window: tabs, two panes, thumbnails drawn from what is
+in the file, and a preview that can edit. Crop, resize or convert a picture and the original stays as it was.
 
 **Search takes plain rules.** Type `type:image size:>10mb modified:7d` to find the large pictures from this week, or `*.pdf` for every PDF.
 
@@ -69,7 +69,11 @@ answers without knowing who wrote them, and every result is saved.
 **Live metrics** sit beside it. You see how full the context is, how much came from cache, the speed, and the cost split between
 the main model, its helpers and its sub-agents.
 
-**Sub-agents** appear as small orbs of their own. Open one to read its task, its steps and what it handed back.
+**Sub-agents** appear as small orbs of their own. Open one to read its task, its steps and what it handed back, send it a note
+while it works, or stop it alone.
+
+**Background work stays in sight.** Commands that keep going after a reply are listed above the message field, each with a Stop.
+A turn that fails says why and offers to try again.
 
 <p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/loops/composer.jpg"><img src="docs/images/loops/composer.webp" width="100%" alt="The message field: fixing every misspelling with one click, choosing a saved prompt, switching model and thinking level, and asking a side question in Rapid Response"></picture></p>
 
@@ -101,8 +105,8 @@ came from. Click a note to open it, follow its links or ask Hermes about it.
 
 ### And the rest of the desk
 
-A Kanban board that you and your agents share, PowerShell tabs, scheduled jobs, your other Hermes machines, clipboard history,
-and four looks: warm or cool, dark or light. The [feature catalog](docs/FEATURES.md) lists all of it, next to what Hermes Desktop does.
+A Kanban board that you and your agents share, PowerShell tabs, scheduled jobs with an inbox, Hermes projects, messaging and
+webhooks, your other Hermes machines, clipboard history, and four looks: warm or cool, dark or light. The [feature catalog](docs/FEATURES.md) lists all of it, next to what Hermes Desktop does.
 
 | Keys | |
 |---|---|
@@ -170,7 +174,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -All
 | | |
 |---|---|
 | Windows | 11, on x64. It does not run on macOS or Linux |
-| Hermes Agent | installed and working, so that `hermes --version` answers |
+| Hermes Agent | installed and working, so that `hermes --version` answers. Tested on the official 1.1.2, and it works with newer builds |
 | Screen | 1920 × 1080 or larger. It is at its best from 2560 wide |
 | Models | made with OpenRouter and Nous Portal in mind. Other Hermes providers and local models work too. Rapid Response and Model Lab need an OpenRouter key |
 | Tools | Node.js and Git. Setup can install them |

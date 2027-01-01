@@ -1,5 +1,7 @@
-import { statSync } from 'node:fs'
-import { ATTR, compileQuery, joinPath, MAX_FOUND, NOT_A_FOLDER, SKIPPED, type FxDrive, type FxPacked } from '../shared/explorer'
+import { readlinkSync, statSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { ATTR, compileQuery, joinPath, kindOf, isSecret, MAX_FOUND, NOT_A_FOLDER, pickShown, pictured, SKIPPED, unpack, type FxDrive, type FxEntry, type FxPacked, type FxPeek } from '../shared/explorer'
+import { miniOf } from './fxMini'
 
 /**
  * The file explorer's helper: a process of its own (Electron `utilityProcess`), started by `explorer.ts` when an explorer
@@ -103,6 +105,40 @@ async function size(id: string, root: string) {
   return { ...sum, denied, done: !stopped.has(id) }
 }
 
+const SHOWN = 3
+const LOOKS_IN = 6 // folders further in that are looked at when nothing here makes a picture
+const TELLING = /^(public|assets?|images?|img|media|static|docs?|screenshots?|pictures|photos)$/i
+const MADE = /^(dist|build|out|target|bin|obj|release|coverage|vendor)$/i // what a tool wrote, not what the folder is about
+/** Where a link leads, read from the link itself: following it would already call the server of a network share. */
+function leadsAway(path: string): boolean {
+  let at = path
+  for (let i = 0; i < 8; i += 1) {
+    try { at = resolve(dirname(at), readlinkSync(at)) } catch { return false } // not a link: the end of the way
+    if (/^[\\/]{2}/.test(at)) return true
+  }
+  return true
+}
+function peek(path: string): FxPeek {
+  if (leadsAway(path)) throw new Error('This folder is a link to another machine.')
+  const entries = (dir: string) => unpack(dir, pack(rows(dir))).filter(e => !(e.attr & (ATTR.hidden | ATTR.system)))
+  const here = rows(path), all = unpack(path, pack(here)).filter(e => !(e.attr & (ATTR.hidden | ATTR.system))), files = all.filter(e => !e.dir), folders = all.filter(e => e.dir)
+  const kinds = new Map<string, number>()
+  for (const e of files) kinds.set(kindOf(e), (kinds.get(kindOf(e)) ?? 0) + 1)
+  let show = pickShown(files, SHOWN)
+  if (show.length < SHOWN || !show.some(pictured)) {
+    const first = (e: FxEntry) => Number(TELLING.test(e.name))
+    const inner = folders.filter(e => !(e.attr & ATTR.link) && !e.name.startsWith('.') && !SKIPPED.has(e.name.toLowerCase()) && !MADE.test(e.name) && !isSecret(e.path)).sort((a, b) => first(b) - first(a) || b.mtime - a.mtime).slice(0, LOOKS_IN)
+    const deeper = pickShown(inner.flatMap(e => { try { return entries(e.path) } catch { return [] } }), SHOWN)
+    // Something to look at further in goes before code that lies here.
+    show = [...show.filter(pictured), ...deeper.filter(pictured), ...show.filter(e => !pictured(e)), ...deeper.filter(e => !pictured(e))].slice(0, SHOWN)
+  }
+  return {
+    files: files.length, folders: folders.length, bytes: files.reduce((sum, e) => sum + e.size, 0), git: here.some(e => e.name === '.git'),
+    kinds: [...kinds].map(([kind, count]) => ({ kind, count })).sort((a, b) => Number(a.kind === 'other') - Number(b.kind === 'other') || b.count - a.count),
+    newest: [...all].sort((a, b) => b.mtime - a.mtime).slice(0, 5), show
+  }
+}
+
 // ---- drives ----
 
 const GetLogicalDrives = kernel.func('uint32_t GetLogicalDrives()')
@@ -157,8 +193,23 @@ const IMAGE_FACTORY = Buffer.from('798bc1bc16ba2f4480c48a59c30c463b', 'hex')
 const slot = (object: unknown, i: number) => koffi.decode(koffi.decode(object, 'void *'), i * 8, 'void *')
 const PENDING = 0x8004b205 // Windows is still making it
 
+const FileInfo = shell.func('uintptr_t SHGetFileInfoW(const char16_t *, uint32_t, void *, uint32_t, uint32_t)')
+const iconNumbers = new Map<string, number>()
+function iconNumber(ext: string): number {
+  const known = iconNumbers.get(ext)
+  if (known !== undefined) return known
+  const info = Buffer.alloc(696)
+  FileInfo(`x.${ext}`, 0x80, info, info.length, 0x4010) // by the ending alone: no file is touched
+  const at = info.readInt32LE(8)
+  iconNumbers.set(ext, at)
+  return at
+}
+/** Whether Windows has an icon for this kind that is more than its blank page. */
+const hasOwnIcon = (path: string): boolean => { const ext = /\.([^.\\]+)$/.exec(path)?.[1].toLowerCase(); return Boolean(ext) && ext !== 'ico' && (['exe', 'msi', 'lnk'].includes(ext!) || iconNumber(ext!) !== iconNumber('hw-no-such-kind')) }
+
 /** `bmp`: a bitmap file in memory (the window's own decoder reads it, nothing is compressed on the way). `pending`: ask again. */
 function thumb(path: string, px: number, icon: boolean): { bmp?: Buffer; pending?: boolean } {
+  if (icon && !hasOwnIcon(path)) return {}
   const item: unknown[] = [null]
   if (CreateItem(path, null, IMAGE_FACTORY, item)) return {}
   try {
@@ -191,6 +242,8 @@ function thumb(path: string, px: number, icon: boolean): { bmp?: Buffer; pending
         if (clear) pixels[i + 3] = 255
         else if (a && a < 255) for (let c = 0; c < 3; c += 1) pixels[i + c] = Math.min(255, Math.round((pixels[i + c] * 255) / a))
       }
+      // A file can carry an empty picture of itself (Office files other programs made do): one flat colour is no picture.
+      if (!icon) { const one = pixels.readUInt32LE(0); let flat = true; for (let i = 4; i < bytes && flat; i += 4) flat = pixels.readUInt32LE(i) === one; if (flat) return {} }
       return { bmp }
     } finally { DeleteObject(bitmap[0]) }
   } finally { koffi.call(slot(item[0], 2), Release, item[0]) }
@@ -246,7 +299,7 @@ const readFiles = () => clipboard(() => {
 
 // ---- messages ----
 
-export interface FxAsk { id: string; op: 'list' | 'search' | 'size' | 'drives' | 'thumb' | 'copy' | 'paste' | 'stop'; path?: string; query?: string; all?: boolean; px?: number; icon?: boolean; paths?: string[]; cut?: boolean }
+export interface FxAsk { id: string; op: 'list' | 'search' | 'size' | 'peek' | 'mini' | 'drives' | 'thumb' | 'copy' | 'paste' | 'stop'; path?: string; query?: string; all?: boolean; px?: number; icon?: boolean; paths?: string[]; cut?: boolean }
 const port = (process as unknown as { parentPort: { postMessage(value: unknown): void; on(event: 'message', listener: (e: { data: FxAsk }) => void): void } }).parentPort
 const post = (value: unknown) => port.postMessage(value)
 
@@ -255,6 +308,8 @@ const run = (ask: FxAsk): unknown => {
     case 'list': return pack(rows(ask.path!))
     case 'search': return search(ask.id, ask.path!, ask.query ?? '', ask.all === true)
     case 'size': return size(ask.id, ask.path!)
+    case 'peek': return peek(ask.path!)
+    case 'mini': return miniOf(ask.path!)
     case 'drives': return drives()
     case 'thumb': return thumb(ask.path!, ask.px ?? 256, ask.icon === true)
     case 'copy': return copyFiles(ask.paths ?? [], ask.cut === true)

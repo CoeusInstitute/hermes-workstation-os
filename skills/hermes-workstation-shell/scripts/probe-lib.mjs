@@ -40,7 +40,7 @@ export async function connect(logFile) {
   await ev(`
     const T = el => (el?.innerText ?? '').replace(/\\s+/g, ' ').trim()
     const scoped = scope => { const root = document.querySelector('[data-chat-pane]'); return el => (scope === 'pane' ? Boolean(root?.contains(el)) : !el.closest('[data-chat-pane]')) }
-    const field = scope => [...document.querySelectorAll('textarea')].filter(t => /Message Hermes|Adjust or continue/.test(t.placeholder)).filter(scoped(scope))[0]
+    const field = scope => [...document.querySelectorAll('textarea')].filter(t => t.getAttribute('aria-label') === 'Message').filter(scoped(scope))[0]
     window.__p = { T, scoped, field, state: scope => {
       const inScope = scoped(scope)
       const users = [...document.querySelectorAll('[data-query]')].filter(inScope)

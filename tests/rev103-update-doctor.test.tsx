@@ -157,12 +157,15 @@ describe('rev103 hardened Hermes update handoff and post-update Workstation Doct
       await useOps.getState().checkPostUpdate() // deduped per SHA: only one toast!
       expect(toasts).toHaveLength(1)
       expect((toasts[0] as { actionLabel?: string }).actionLabel).toBe('Run Doctor')
+      expect((toasts[0] as { text: string }).text).not.toMatch(/updated/) // different is not newer: nothing was updated
+      expect(buildPostUpdateDoctorCommand(driftNotice)).toMatch(/made with Hermes 1111aaaa, and 2222bbbb is running.*never sync it back/)
 
       useOps.setState({ updateInfo: { update_available: true, can_apply: true, current_version: '1.0.6+324.g58d57a5', branch: 'main', behind: -1 } })
       render(<BackendPanel close={() => {}} conn={{ state: 'ready' }} />)
       expect(screen.getByText(/Installed 1\.0\.6\+324\.g58d57a5/)).toBeTruthy()
       expect(screen.getByText(/newer commits ready/)).toBeTruthy()
-      expect(document.querySelector('[data-workstation-drift]')).not.toBeNull()
+      expect(document.querySelector('[data-workstation-drift]')?.textContent).toMatch(/Yours is 2222bbbb/)
+      expect(document.querySelector('[data-workstation-drift]')?.textContent).not.toMatch(/ahead/)
     } finally {
       window.removeEventListener('hw:toast', onToast)
     }

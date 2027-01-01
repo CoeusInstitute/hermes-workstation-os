@@ -148,7 +148,7 @@ describe('D15: file: addresses', () => {
 const stubWindow = () => {
   w.viewportKeys = { onShortcut: () => noop }
   w.files = { reveal: async () => {} }
-  w.shell = new Proxy({}, { get: (_t, k) => (k === 'logins' ? new Proxy({}, { get: () => (k2: unknown) => (typeof k2 === 'function' ? noop : Promise.resolve([])) }) : async () => undefined) })
+  w.shell = new Proxy({}, { get: (_t, k) => (k === 'logins' ? new Proxy({}, { get: () => (k2: unknown) => (typeof k2 === 'function' ? noop : Promise.resolve([])) }) : String(k).startsWith('on') ? () => noop : async () => undefined) })
 }
 const mountTab = (url?: string) => {
   stubWindow()

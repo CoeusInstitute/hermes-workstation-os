@@ -15,7 +15,7 @@ import { useGraphData } from '../graph/graphStore'
 import { useSessions } from '../sessions/useSessions'
 import { useGatewayEpoch } from '../shell/ConnectionBanner'
 import { setAppearance } from '../ui/appearance'
-import { useModalDrag, useScrimClose } from '../ui/Modal'
+import { useModalDrag, useModalFocus, useScrimClose } from '../ui/Modal'
 import { useStatusBarPrefs } from '../shell/statusBarPrefs'
 import { useVoicePrefs } from '../chat/voicePrefs'
 import { restoreFocus } from '../ui/restoreFocus'
@@ -66,6 +66,7 @@ export function Palette() {
   )
   const list = useRef<HTMLDivElement>(null)
   const drag = useModalDrag(open)
+  useModalFocus(drag.panelRef, open)
   const opened = useRef(false)
   const lastEpoch = useRef(gatewayEpoch)
 

@@ -44,6 +44,7 @@ Search the lesson files for the symptom or function name first, then load only t
 | Dev copy, CDP, main inspector, tab bridge | `references/probing.md` |
 | Guest pages, cron Run now, fake gateway events | `references/probing-2.md` |
 | Synthetic input, DOM/clip/tooltip audits, cleanup | `references/probing-3.md` |
+| Approval cards, renderer crashes, LAN peers, CSS animations | `references/probing-4.md` |
 | Whole-window audit | `references/audit-sweep.md`, `references/audit-sweep-2.md` |
 | Plugin install, update, consent, remove | `references/plugin-lifecycle-contract.md` |
 | Browser, tab and popup windows of their own; corners, drags, xterm moves | `references/second-window-lessons.md`, `references/second-window-lessons-2.md` |

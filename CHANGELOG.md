@@ -6,6 +6,127 @@ For a complete side-by-side capability comparison against native `hermes-desktop
 
 ---
 
+## v1.1.8 (2027-01-01)
+
+Made for the official **Hermes 1.1.2** and tested on it. It also works with newer Hermes builds: what an older Hermes lacks falls back or stays hidden.
+
+### Major Feature Additions
+- **What Hermes Desktop had and this window lacked (`src/renderer/settings/`):** Messaging with pairing, Webhooks, creating and switching Hermes profiles, memory writes that wait for your approval, keys of your own, a choice of notifications, and importing Claude Code and Codex conversations.
+- **Hermes projects (`src/renderer/sessions/useProjects.ts`):** Group the session list by project, and create, rename, archive or delete one there. Deleting a project keeps its sessions and files.
+- **Background work on screen:** A strip above the message field lists the processes a conversation left running, with their latest line and Stop. The session list marks them too.
+- **Scheduled jobs and the Inbox (`src/renderer/cron/`):** Start from a template, give a job its own model or a number of runs, and deliver to several places or to the Inbox above the session list.
+- **Explorer thumbnails from the contents:** Word files, spreadsheets, text, code and ZIP files show what is in them, and folders show up to three of their files. Documents whose name or contents look like passwords or keys are not drawn.
+- **Updating Hermes:** The window lists what Hermes is still working on and waits for a quiet moment, or stops the work after two clicks. An update that fails says why.
+
+### Enhancements & Bug Fixes
+- **In the conversation:** `/btw` for a side question, `/bg` for a background prompt, and `/stop`, `/history`, `/agents`, `/model`, `/branch`, `/save` and `/resume`. A failed turn offers Retry, Copy details and Switch model.
+- **Sub-agents** can be given a note while they work, or stopped one at a time.
+- **Two approvals at once** wait for each other instead of one replacing the other, and schedule cards can be allowed.
+- **Read on one device, read on all:** unread marks are shared with Hermes Desktop and your other devices.
+- **Single MCP tools** can be switched on and off, and plugin updates show their progress one by one.
+- **Messages after reopening:** steered, stopped and background messages read as what they were, and steps no longer appear twice.
+- **Spreadsheet saves** keep edits made while the save runs.
+- **A web page with unsaved text** asks before you leave it.
+- **Settings on a new Hermes** show its defaults instead of an error while no settings file exists yet.
+- **Setup and the doctor** no longer ask for a sync, and `npm run sync` refuses one, when your Hermes is an official release older than the client shipped here. Syncing then would have taken the client back. Settings, About says that different versions are normal there.
+
+### Security
+- **Every known vulnerability in the packages is patched,** with `tar`, `minimatch`, `semver` and `js-yaml` raised and Electron 44.13.4.
+- A website can no longer reach a service on your computer through its page icon, and a program beside an opened file cannot pass for `hermes`.
+
+---
+
+<details>
+<summary>Detailed Revision Log (Revisions 129–136)</summary>
+
+---
+
+## Revision 136 (2026-12-31): level with Hermes Desktop, and proven on the official Hermes 1.1.2
+
+- **In the conversation:** side questions with `/btw` and background prompts with `/bg`; `/stop`, `/history`, `/agents`, `/model`, `/branch`, `/save` and `/resume` work here too. A failed turn offers Retry, Copy details and Switch model. A running sub-agent takes a note from you, and its window shows its transcript. Two requests for approval wait for each other instead of one replacing the other.
+- **In Settings:** Messaging with pairing, Webhooks, profiles, memory writes that wait for your approval, keys of your own, which notifications you get, automatic archiving, deleting empty conversations, importing Claude Code and Codex conversations, and a copy of a backup to a place you choose.
+- **In the session list:** group by Hermes project, and create, rename, archive or delete a project from there. Deleting one keeps its sessions and files. Older sessions load on request.
+- **Scheduled jobs:** start from a template, give a job its own model, stop it after a number of runs, and deliver to several places or to the Inbox, which shows its unread count above the session list.
+- **Capabilities:** switch single MCP tools on and off, apply an MCP change to the open conversation with one button, and update skills from the hub.
+- **Repaired:** buttons Hermes 1.1.2 refused (approving memory writes, running the curator, pruning checkpoints, removing a signed-in account); a finished background process no longer looks like a message from you; errors read as sentences; a failed turn no longer says it was stopped when you come back to it; a website with unsaved text asks before you leave it.
+- **Safer:** every known vulnerability in the packages is patched (10 to 0), with Electron 44.13.4. A website can no longer make the app call a service on your computer through its icon.
+
+---
+
+## Revision 135 (2026-12-30): the session list shows background jobs
+
+- **A job without a turn has its own mark:** where the orb or the age stands, a prompt sign inside a square of dashes that march slowly round it (still, like every animation here, while the window is not focused). It shows only while nothing else is at work in that conversation, also for one that is not open, and its hover says what runs.
+- **The row says it:** "1 background job" leads its second line, and the Status filter Running includes it.
+- **The dot pulses blue** whenever a model or a background process is at work in the conversation.
+- **Only while needed:** read when a conversation changes, and every 5 seconds only while one runs. It is there again after the app restarts.
+
+---
+
+## Revision 134 (2026-12-30): background processes are on screen
+
+- **What runs after a reply ends:** a strip above the message field lists the conversation's background processes, with what each runs, how long, the latest line it printed and Stop (two clicks). A finished one says Done, Stopped or Failed with its exit code, can be dismissed, and leaves by itself (30 seconds; a failure 5 minutes).
+- **The header no longer says Ready while a job runs:** it says Running, what runs, and for how long.
+- **Only while needed:** the list is read when a conversation opens, after a terminal tool, a turn's end and a reconnect, and every 5 seconds only while something runs. It is there again after the app restarts.
+
+---
+
+## Revision 133 (2026-12-29): what the Hermes update offers, put to use
+
+- **Read on one device, read on all:** the session list uses Hermes's own read state, so a conversation read here is read on the phone and in Desktop, and the other way round. Mark as read and unread work everywhere too. Marking never attaches to the conversation.
+- **Stop one sub-agent:** its window has a Stop (two clicks); Hermes and the other sub-agents keep working.
+- **MCP sign-out:** a server Hermes is signed in to has a Sign out (two clicks), for changing the account.
+- **Paid videos:** the card a coming Hermes shows before an expensive video says "Start this paid video?" with the price.
+- **Keys inside lists:** an API key written into a fallback route no longer reaches the window, and comes back unchanged when the list is saved. Importing an exported settings file no longer writes "[REDACTED]" over such a key.
+- **Conversations:** one whose last turn is longer than a page opens with its question; a diagram stands at once on reopening; one that no longer opens can be deleted.
+- **Pinning a conversation on a LAN machine** works again.
+- **After a crash of the window:** Close asks about unsaved files in separate windows, and Cancel brings back a working window. The "not responding" box says how many tabs have unsaved edits.
+- **Speech to text:** OpenAI's Whisper-1 and GPT-4o transcribe models are marked as retiring on 26 February 2027, and GPT Transcribe comes first.
+
+---
+
+## Revision 132 (2026-12-29): the Hermes updater, and aligned with Hermes 1b8559415c
+
+- **Updating Hermes:** the window lists what Hermes is still working on (background commands and sub-agents too), and waits for a quiet moment with a Cancel, or stops the work on two clicks. It stays open until Hermes really stops, so an update that gives up is reported with its reason. Native Desktop is told apart from the `hermes` command line and closed by process, never by name.
+- **Conversations:** steered, stopped and peer messages read as messages after reopening; a running chat no longer shows its steps twice after a tab switch; Send next is one call; a message that quotes an attachment header is no longer cut; an approval answered elsewhere says so; the turn clock starts at the send; background wakes without a reply leave nothing behind; the `/` highlight holds still.
+- **Files and links:** Windows paths keep their backslashes, relative and `path:line` links open, Artifacts names Windows files, a typed commit message survives a folder change.
+- **Settings:** Gemini 3.8 and OpenAI Realtime voices (the older ones retire in January 2027), a sign-in that could not be checked says so, Test on a saved endpoint uses its key, a changed fallback platform drops the old address and key.
+- **After reading the rest of the update:** a LAN conversation no longer shows hidden rows and background reports as your messages; a Kanban card Hermes holds after repeated blocks says it waits for you; a finished card names a result file that is missing; a scheduled script cannot drive the canvas; a count just under a million reads "1M", not "1000k".
+- **Safety:** Electron 44.13.3; the app works from the home folder, so a program beside an opened file cannot pass for `hermes`; a refused link leaves terminals running; `git diff` no longer takes the index lock.
+- Vendored client and help moved 3,176 upstream commits.
+
+---
+
+## Revision 131 (2026-12-28): the file explorer shows what is inside
+
+- **Contents as thumbnails:** Word files show their first page with its own colours, tables and pictures. Spreadsheets, CSV, Markdown, text, code, ZIP and slides without a picture of their own are drawn too. What is left shows its program's icon, and only then a generic one, sized to the tile with a thinner line.
+- **Folders show what is in them:** up to three real files stand between the folder's back and flap, with the number of items and a mark for Git repositories; empty folders say so. A folder of folders looks one level further in. Resting on a folder opens a card with the kinds of files, their share, the size and what changed last.
+- **Private by default:** documents that look like passwords or keys, by name or by content, are not drawn, and files that are only in the cloud are not downloaded for a picture.
+- **Polish:** tiles up to 384 px, the spare room of a row goes between its tiles, names break at words and before the ending, a badge names the file type, large icons in the list show pictures, and the preview panel draws the folder. Fixed: "1 folders".
+
+---
+
+## Revision 130 (2026-12-27): live plugin update progress and inline review
+
+- **Live update progress (`Capabilities -> Plugins`):** `Update all`, `Check updates`, single-plugin `Update`, `Install` and `Rescan` now show live progress with the elapsed time. `Update all` checks plugins first and updates each eligible plugin sequentially so users can watch each plugin move from Waiting to Updating to Updated, Needs review, or Failed in real time (falling back to the monolithic route on older gateways).
+- **Inline review and quieter local plugins:** plugins needing review get inline **Review & update** buttons right on their run row (and 1-click **Update** buttons directly on plugin cards with available updates), while local plugins without provenance sit in a quiet muted footer line instead of a red error paragraph.
+
+---
+
+## Revision 129 (2026-12-27): aligned with Hermes fe37c106ab
+
+The vendored client and help moved 3,366 upstream commits. What the update broke or left behind, and what was taken from it:
+
+- **Schedule cards:** Hermes's new "Schedule these jobs?" card could not be allowed (only denied). It now lists the jobs with ticks, sends the ones kept, and reads as a schedule; "Always allow new jobs" takes two clicks. A job saved without a card gets an Undo line.
+- **Conversations:** messages sent from Desktop, the phone or a peer show up live; the turn timer no longer restarts on reattach; a reply joined mid-stream ends whole; a failed first message returns to the field; a refresh leaves no hole in a long transcript; sub-agents no longer stay "running" after a gateway restart; a skill command sent mid-turn queues; Stop holds the queue; streamed text is drawn once a frame.
+- **Files:** a spreadsheet save no longer loses edits made while it runs, and a second Save shares the first.
+- **Other machines:** file chips, attachments, the workspace menu and the Project tab never act on this computer's disk for another machine's chat; switching machines closes side conversations; LAN peers page back through history and stream replies.
+- **New:** stale sign-in warning with Refresh, background results open in the transcript, a sub-agent count line, plugin commit on its card, browser and profile pickers for real-profile browsing, the last prompt-cache miss explained, "May have run" on an app call with no answer. Kanban reads no longer stall or go backwards.
+- **Not taken:** upstream's compiled-script cache for `file:` (it drops a browser security check for web tabs) and its renderer heap flag (it would also slow web tabs; not measured).
+
+</details>
+
+---
+
 ## v1.1.7 (2026-12-24)
 
 ### Major Feature Additions
